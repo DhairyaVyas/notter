@@ -11,9 +11,11 @@ A calm, fast notes app for Windows, macOS, Linux and Android.
 - **Free sync** between your devices through your own storage (Cloudflare R2 or WebDAV), with
   optional end-to-end encryption.
 
-The full product spec is in [docs/SPEC.md](docs/SPEC.md). Version 0.1.0 covered all eight milestones; 0.2.0 adds
+The full product spec is in [docs/SPEC.md](docs/SPEC.md). Version 0.1.0 covered all eight milestones; 0.2.0 added
 locked notes, slash commands, an outline, back/forward history, the Ctrl+/ command list, sharing, folder colours,
-sorting and the optional AI add-on. Speed measurements are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+sorting and the optional AI add-on; 0.3.0 adds links between notes, #tags, version history, quick capture,
+search filters, smart (meaning) search, selecting several notes, favourite folders, text size and file attachments.
+Speed measurements are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ---
 
@@ -80,6 +82,9 @@ Download the file for your system from the **Releases** page of this repository.
 | Undo / Redo | Ctrl+Z / Ctrl+Y | ⌘Z / ⌘⇧Z |
 | Settings | Ctrl+, | ⌘, |
 | Delete selected note (from the list) | Delete | ⌘⌫ |
+| Quick Note from anywhere (even when Notter is in the background) | Ctrl+Alt+N | ⌥⌘N |
+| Select several notes | Ctrl+click / Shift+click | ⌘-click / ⇧-click |
+| Make everything bigger / smaller | Ctrl + / Ctrl − (Ctrl+0 resets) | ⌘+ / ⌘− |
 
 - **The first line is the title.** It's shown large and bold, and the note's file is named after it.
 - **Folders:** click the folder icon next to "Folders". Right-click a folder to rename, nest, colour or delete it.
@@ -100,6 +105,32 @@ Download the file for your system from the **Releases** page of this repository.
   (`5 km to miles =`), percentages (`15% of 80 =`, `80 + 15% =`), functions (`sqrt(2) =`),
   and currencies (`100 USD to EUR =`, using daily rates that keep working offline). Press **Tab**
   to write a result into the note. Turn math off in Settings, or for one note in its ••• menu.
+
+### Links, tags and search
+- **Link notes:** type `[[` and pick a note (or type a new title). Ctrl/⌘+click a link to open it. Under each note,
+  **Linked from** lists the notes that link to it. Renaming a note updates the links to it.
+- **Tags:** write `#idea`, `#work/meetings` anywhere in a note. Tags appear in the sidebar; click one to see its notes.
+- **Search filters:** `in:Work`, `#idea`, `is:pinned`, `is:locked`, `has:todo`, `has:image`, `has:attachment`,
+  `edited:week`, `created:2026-11`, and `-` to exclude (`-in:Archive`). Click the search box to see them all.
+- **Smart search (optional):** Settings → AI → Smart search → Turn On (a one-time 31 MB download). Searches then also
+  show notes with a **similar meaning** ("ideas for the trip" finds "Lisbon plans"). Runs offline on your device.
+
+### Version history
+Every note keeps earlier versions: ••• → **Version History…** shows them with a preview; **Restore** puts one back
+(and keeps today's text too). Versions are saved about every 10 minutes of editing and before sync, AI edits,
+restores and deletes, and kept for up to 90 days. Notes deleted permanently can be recovered from
+**Recently Deleted → Recover notes deleted permanently…**
+
+### Quick capture
+- **Desktop:** press **Ctrl+Alt+N** (Mac: ⌥⌘N) anywhere to jot a note in a small window; Ctrl+Enter saves it. Change the
+  shortcut and the folder for quick notes in Settings → General.
+- **Android:** in any app, **Share → Notter** saves the shared text or link as a new note.
+
+### More
+- **Attach files:** drop any file (PDF, document…) into a note, or ••• → Attach File. Ctrl/⌘+click opens it.
+- **Several notes at once:** Ctrl/⌘-click or Shift-click notes in the list, then move, pin or delete them together.
+- **Favourite folders:** right-click a folder → Add to Favourites.
+- **Text size, font and line width:** Settings → Editor.
 
 ### Locked notes
 Lock a note from its ••• menu. The first time, you create a password (with an optional hint). Locked notes are
