@@ -90,7 +90,10 @@ impl Notes {
 /// field, return that here instead of reading the file.
 pub fn is_locked(lib: &Library, meta: &NoteMeta) -> bool {
     // The index knows; the file check also covers a file changed since the last scan.
-    meta.locked || lib.read_raw(&meta.id).is_ok_and(|text| front_matter_says_locked(&text))
+    meta.locked
+        || lib
+            .read_raw(&meta.id)
+            .is_ok_and(|text| front_matter_says_locked(&text))
 }
 
 /// Looks for a top-level `locked: true` line in the file's front matter.

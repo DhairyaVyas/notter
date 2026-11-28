@@ -538,14 +538,22 @@ pub async fn export_note(
 /// Opens a file linked from a note (e.g. a PDF in _attachments) with the system's
 /// default program. Only files inside the notes folder can be opened this way.
 #[tauri::command]
-pub async fn open_attachment(app: AppHandle, state: State<'_, AppState>, id: String, href: String) -> CmdResult<()> {
+pub async fn open_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    href: String,
+) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
     let (root, dir) = {
         let lib = state.library()?;
         let lib = lib.lock().map_err(err)?;
         let meta = lib.get(&id).ok_or("Note not found")?;
         let abs = lib.abs(&meta.path);
-        (lib.root().to_path_buf(), abs.parent().map(|p| p.to_path_buf()).unwrap_or_default())
+        (
+            lib.root().to_path_buf(),
+            abs.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+        )
     };
     let rel = percent_decode(href.split(['?', '#']).next().unwrap_or(""));
     let mut path = dir;
@@ -558,12 +566,16 @@ pub async fn open_attachment(app: AppHandle, state: State<'_, AppState>, id: Str
             p => path.push(p),
         }
     }
-    let path = path.canonicalize().map_err(|_| "That file isn't there any more.".to_string())?;
+    let path = path
+        .canonicalize()
+        .map_err(|_| "That file isn't there any more.".to_string())?;
     let root = root.canonicalize().map_err(err)?;
     if !path.starts_with(&root) {
         return Err("Only files inside your notes folder can be opened.".into());
     }
-    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(err)
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(err)
 }
 
 fn percent_decode(s: &str) -> String {

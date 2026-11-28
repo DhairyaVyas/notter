@@ -23,3 +23,8 @@ opt-level = 3
 
 [profile.release.package.notter-core]
 opt-level = 3
+
+# Math results have a 30 ms time limit per line. Unoptimised fend is slow enough
+# that tests could hit it on a busy machine, so optimise it in test builds too.
+[profile.dev.package.fend-core]
+opt-level = 3

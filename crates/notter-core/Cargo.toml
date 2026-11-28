@@ -10,7 +10,7 @@ publish = false
 [features]
 # Everything on by default (the app uses all of it). Small tools such as the
 # notter-mcp add-on turn the defaults off to skip the network/crypto stack.
-default = ["sync", "math"]
+default = ["sync", "math", "semantic"]
 # Sync over S3-compatible storage / WebDAV, with optional end-to-end encryption.
 sync = [
     "dep:object_store",
@@ -23,6 +23,9 @@ sync = [
 ]
 # Inline math results (fend).
 math = ["dep:fend-core"]
+# Smart (meaning-based) search with a downloaded Model2Vec model. Pure Rust,
+# no new dependencies (WordPiece tokenizer and safetensors reader built in).
+semantic = []
 
 [dependencies]
 blake3 = { version = "1.8", features = ["pure"] }
@@ -70,6 +73,14 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 name = "sync"
 required-features = ["sync"]
 
+[[test]]
+name = "semantic"
+required-features = ["semantic"]
+
 [[example]]
 name = "synccli"
 required-features = ["sync"]
+
+[[example]]
+name = "smartsearch"
+required-features = ["semantic"]

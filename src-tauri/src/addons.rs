@@ -427,8 +427,11 @@ mod tests {
     #[ignore]
     fn published_addon_signature() {
         let file = std::env::var("NOTTER_ADDON").expect("set NOTTER_ADDON");
-        let conf: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json")).unwrap()).unwrap();
+        let conf: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json"))
+                .unwrap(),
+        )
+        .unwrap();
         let key = conf["plugins"]["updater"]["pubkey"].as_str().unwrap();
         let data = std::fs::read(&file).unwrap();
         let sig = std::fs::read(format!("{file}.sig")).unwrap();
