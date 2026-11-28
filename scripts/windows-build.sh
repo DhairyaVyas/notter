@@ -37,10 +37,27 @@ WIN_HOME=$(wslpath -u "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r
 DEST_DIR="$WIN_HOME/${PRODUCT_NAME// /}"
 DEST_EXE="$DEST_DIR/$PRODUCT_NAME.exe"
 
-# A running copy locks the file, so close it first.
-taskkill.exe /IM "$PRODUCT_NAME.exe" /F >/dev/null 2>&1 || true
+# A running copy locks the file, so close it first: politely (it saves your
+# note on the way out), and only force it if it hasn't closed after a few seconds.
+if tasklist.exe /FI "IMAGENAME eq $PRODUCT_NAME.exe" 2>/dev/null | grep -qi "$PRODUCT_NAME"; then
+  echo "==> Closing the running $PRODUCT_NAME…"
+  taskkill.exe /IM "$PRODUCT_NAME.exe" >/dev/null 2>&1 || true
+  for _ in $(seq 1 20); do
+    tasklist.exe /FI "IMAGENAME eq $PRODUCT_NAME.exe" 2>/dev/null | grep -qi "$PRODUCT_NAME" || break
+    sleep 0.25
+  done
+  taskkill.exe /IM "$PRODUCT_NAME.exe" /F >/dev/null 2>&1 || true
+fi
 mkdir -p "$DEST_DIR"
-cp "$EXE_SRC" "$DEST_EXE"
+copied=0
+for _ in $(seq 1 20); do
+  if cp "$EXE_SRC" "$DEST_EXE" 2>/dev/null; then copied=1; break; fi
+  sleep 0.5
+done
+if [[ $copied != 1 ]]; then
+  echo "Couldn't replace $DEST_EXE (is it still open?)" >&2
+  exit 1
+fi
 
 WIN_EXE=$(wslpath -w "$DEST_EXE")
 SIZE=$(du -h "$DEST_EXE" | cut -f1)

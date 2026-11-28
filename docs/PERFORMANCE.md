@@ -20,7 +20,8 @@ deliberately common: half of all notes match most queries, the worst case for ra
 | Search, 1–2 letters | **9–15 ms** | < 30 ms |
 | Save a note (autosave, includes fsync) | 8 ms | — |
 | Re-check the folder for outside changes (no changes) | 20 ms | background |
-| First-ever index build (one time, background) | 3.7 s | background |
+| First-ever index build (one time, background) | 2.9 s in the app (files read in parallel; the first notes show after ~0.3 s, with a progress bar) | background |
+| Switching back to a folder opened before | instant (each folder keeps its own index) | — |
 
 ## Linux (WSL2, ext4)
 

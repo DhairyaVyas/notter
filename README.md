@@ -11,7 +11,9 @@ A calm, fast notes app for Windows, macOS, Linux and Android.
 - **Free sync** between your devices through your own storage (Cloudflare R2 or WebDAV), with
   optional end-to-end encryption.
 
-The full product spec is in [docs/SPEC.md](docs/SPEC.md). Version 0.1.0 covers all eight milestones; speed measurements are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+The full product spec is in [docs/SPEC.md](docs/SPEC.md). Version 0.1.0 covered all eight milestones; 0.2.0 adds
+locked notes, slash commands, an outline, back/forward history, the Ctrl+/ command list, sharing, folder colours,
+sorting and the optional AI add-on. Speed measurements are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ---
 
@@ -98,6 +100,17 @@ Download the file for your system from the **Releases** page of this repository.
   (`5 km to miles =`), percentages (`15% of 80 =`, `80 + 15% =`), functions (`sqrt(2) =`),
   and currencies (`100 USD to EUR =`, using daily rates that keep working offline). Press **Tab**
   to write a result into the note. Turn math off in Settings, or for one note in its ••• menu.
+
+### Locked notes
+Lock a note from its ••• menu. The first time, you create a password (with an optional hint). Locked notes are
+encrypted in the file, in sync and in exports; the list, search, other programs and AI apps only see the title.
+One password opens all locked notes; they lock again after 15 minutes or when the app closes (or with the
+open-padlock button). **A forgotten password can't be recovered.**
+
+### AI connection (optional add-on)
+**Settings → AI → Install** downloads a small add-on (about 3 MB, checked against the app's signing key), then
+**Connect to Claude** sets up the Claude desktop app. For Claude Code, copy the command shown there into a
+terminal. Claude can then search and read your notes (and, if you allow it, create and edit them, never delete).
 
 ### Where your notes are
 - **Desktop:** the folder you chose on first start (default: `Documents/Notter`).
