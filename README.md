@@ -11,7 +11,7 @@ A calm, fast notes app for Windows, macOS, Linux and Android.
 - **Free sync** between your devices through your own storage (Cloudflare R2 or WebDAV), with
   optional end-to-end encryption.
 
-The full product spec is in [docs/SPEC.md](docs/SPEC.md).
+The full product spec is in [docs/SPEC.md](docs/SPEC.md). Version 0.1.0 covers all eight milestones; speed measurements are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ---
 
