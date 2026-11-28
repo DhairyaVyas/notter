@@ -316,6 +316,49 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
+/* ------------------------------------------------ note links and #tags */
+
+/* [[Note title]]: the text in the note is unchanged; "[[", "]]" (and
+   "Title|" before shown text) are hidden unless the caret is in the link. */
+.notter-editor .notter-note-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: rgba(217, 119, 43, 0.45);
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-decoration-thickness: from-font;
+  text-underline-offset: 0.15em;
+}
+/* No note with that title yet (Ctrl/Cmd+click offers to create it). */
+.notter-editor .notter-note-link.is-unresolved {
+  color: var(--text-muted);
+  text-decoration-style: dashed;
+  text-decoration-color: currentColor;
+}
+.notter-editor .notter-link-syntax {
+  display: none;
+}
+.notter-editor .notter-link-syntax.is-editing {
+  display: inline;
+  color: var(--text-muted);
+  opacity: 0.75;
+}
+
+.notter-editor .notter-tag {
+  color: var(--accent);
+  border-radius: 4px;
+  background: rgba(217, 119, 43, 0.1);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: 0 0 0 1px rgba(217, 119, 43, 0.1);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+/* The "[[query" / "#query" being typed while its popup is open. */
+.notter-editor .notter-link-query {
+  border-radius: 4px;
+  background: rgba(217, 119, 43, 0.12);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .notter-editor * {
     transition: none !important;

@@ -141,6 +141,29 @@ export interface Reencrypted {
   skipped: string[]
 }
 
+/** A tag (display form, without "#") and the number of notes using it.
+ *  Nested tags also count for their parents: `#work/meetings` counts under
+ *  "work/meetings" and "work" (once per note). */
+export interface TagCount {
+  tag: string
+  count: number
+}
+
+/** A note linking to another one. */
+export interface Backlink {
+  id: string
+  title: string
+  folder: string
+  /** The line with the link, as plain text (links shown as their text). */
+  snippet: string
+}
+
+/** A [[link]] in a note: the title as written, and the note it opens (null: no such note yet). */
+export interface OutgoingLink {
+  target: string
+  id: string | null
+}
+
 export const LOCK_STATUS_EVENT = 'lock-status'
 
 /** Why a version was saved:
@@ -297,6 +320,25 @@ export const api = {
    *  state differs from the note's, with a message saying what to do. */
   restoreVersion: (id: string, ts: number) => call<NoteMeta>('restore_version', { id, ts }),
   deletedNotesWithHistory: () => call<DeletedNoteWithHistory[]>('deleted_notes_with_history'),
+  // [[Note links]] and #tags. Notes in Recently Deleted and locked notes have
+  // none; notes in Recently Deleted are never link targets.
+  /** Every tag with its note count, in tree order ("work", "work/meetings", "work-x"). */
+  listTags: () => call<TagCount[]>('list_tags'),
+  /** Ids of the notes tagged `tag` (with or without "#", any case/accents) or a tag nested under it, most recent first. */
+  notesWithTag: (tag: string) => call<string[]>('notes_with_tag', { tag }),
+  /** Notes whose links open note `id`, most recent first (empty when another note
+   *  with the same title was edited more recently: the links open that one). */
+  backlinks: (id: string) => call<Backlink[]>('backlinks', { id }),
+  /** The distinct links in note `id`, in order. */
+  outgoingLinks: (id: string) => call<OutgoingLink[]>('outgoing_links', { id }),
+  /** The note `[[title]]` opens (case/accent-insensitive; the most recently edited
+   *  if several notes have the title), or null. */
+  resolveLink: (title: string) => call<string | null>('resolve_link', { title }),
+  /** After a note's title changed (and was saved): points `[[oldTitle]]` links in
+   *  other notes to `newTitle`, keeping their shown text. Returns the notes that
+   *  changed (update the list; reload the open note if it is one of them). Does
+   *  nothing if another note still has the old title. */
+  renameLinks: (oldTitle: string, newTitle: string) => call<NoteMeta[]>('rename_links', { oldTitle, newTitle }),
 }
 
 /** Lets the user pick a folder (desktop). Returns null if cancelled. */

@@ -31,6 +31,7 @@ import { createExtensions } from './extensions'
 import { findKey, findPlugin, type FindMeta } from './find'
 import { acceptGhost, mathPlugin, setMathEnabled as dispatchMathEnabled, type EvaluateMath } from './math'
 import { parseMarkdown, serializeMarkdown } from './markdown'
+import { createNoteLinks, type NoteLinkOptions } from './notelinks'
 import { extractOutline, headingDOM, sameOutline, scrollToTop, type OutlineItem } from './outline'
 import { progressiveSelectAll, type SelectAllMode } from './selectall'
 import { createSlash, DEFAULT_SLASH_OPTIONS, type SlashOptions } from './slash'
@@ -49,6 +50,10 @@ export { DEFAULT_SLASH_OPTIONS, slashCommandList } from './slash'
 export type { SlashCommandInfo, SlashGroup, SlashOptions, Snippet } from './slash'
 export type { OutlineItem } from './outline'
 export type { SelectAllMode } from './selectall'
+export type { NoteLinkOptions, NoteSuggestion } from './notelinks'
+// Keys for matching note titles and tags exactly like the core does
+// (case-, accent- and spacing-insensitive): e.g. the app's title Set for `linkExists`.
+export { isLinkableTitle, tagKey, titleKey as noteLinkKey } from './linkscan'
 
 export interface EditorOptions {
   element: HTMLElement
@@ -73,6 +78,17 @@ export interface EditorOptions {
   onLinkRequest?: () => void
   /** The "/image" command: pick an image, then call insertImage(). Without it the command is hidden. */
   onImageRequest?: () => void
+  // [[Note links]] and #tags (see notelinks.ts). All optional; change them later with setLinkOptions().
+  /** Ctrl/Cmd+click on a [[link]]: the title as written (shown text removed, spaces collapsed). */
+  openNoteLink?: (title: string) => void
+  /** Whether a note with this title exists; unresolved links are dimmed. Called for every link drawn, so keep it cheap (e.g. a Set of noteLinkKey(title)). After the answers change, call refreshLinks(). */
+  linkExists?: (title: string) => boolean
+  /** Notes for the "[[" popup (at most 8 shown). Without it, "[[" shows no popup. */
+  suggestNotes?: (query: string) => { title: string; folder: string }[]
+  /** Ctrl/Cmd+click on a #tag: the tag as written, without "#". */
+  openTag?: (tag: string) => void
+  /** Tags (without "#") for the "#" popup (at most 8 shown). Without it, "#" shows no popup. */
+  suggestTags?: (query: string) => string[]
 }
 
 export interface ActiveState {
@@ -115,6 +131,10 @@ export interface NotterEditor {
   /** Read-only mode (e.g. notes in Recently Deleted). */
   setEditable(on: boolean): void
   setSlashOptions(o: SlashOptions): void
+  /** Replaces the given link/tag callbacks (others stay) and redraws the links. */
+  setLinkOptions(o: Partial<NoteLinkOptions>): void
+  /** Redraws [[links]] as resolved/unresolved (call when notes were created, renamed or deleted). */
+  refreshLinks(): void
   setSelectAllMode(m: SelectAllMode): void
   /** Inserts plain text at the caret (replacing the selection), e.g. today's date. */
   insertText(text: string): void
@@ -151,6 +171,15 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     onImageRequest: opts.onImageRequest,
   })
 
+  let linkOptions: NoteLinkOptions = {
+    openNoteLink: opts.openNoteLink,
+    linkExists: opts.linkExists,
+    suggestNotes: opts.suggestNotes,
+    openTag: opts.openTag,
+    suggestTags: opts.suggestTags,
+  }
+  const noteLinks = createNoteLinks({ options: () => linkOptions })
+
   const behaviour = Extension.create({
     name: 'notterBehaviour',
     priority: 1000,
@@ -178,6 +207,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       ...createExtensions({ resolveImage: opts.resolveImage, placeholder: opts.placeholder }),
       behaviour,
       slash.extension,
+      noteLinks.extension,
     ],
     editorProps: {
       attributes: { class: 'notter-editor', spellcheck: 'true', autocapitalize: 'sentences' },
@@ -328,12 +358,20 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       dispatchFind({ type: 'clear' })
     },
     setEditable: (on: boolean) => {
-      if (!on) slash.close()
+      if (!on) {
+        slash.close()
+        noteLinks.close()
+      }
       if (editor.isEditable !== on) editor.setEditable(on, false)
     },
     setSlashOptions: (o) => {
       slashOptions = normalizeSlashOptions(o)
     },
+    setLinkOptions: (o) => {
+      linkOptions = { ...linkOptions, ...o }
+      noteLinks.refresh()
+    },
+    refreshLinks: () => noteLinks.refresh(),
     setSelectAllMode: (m) => {
       selectAllMode = m === 'all' ? 'all' : 'progressive'
     },

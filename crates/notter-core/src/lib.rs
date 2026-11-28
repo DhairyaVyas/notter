@@ -14,6 +14,7 @@ pub mod fold;
 pub mod history;
 pub mod index;
 pub mod library;
+pub mod links;
 pub mod lock;
 #[cfg(feature = "math")]
 pub mod math;
@@ -27,6 +28,7 @@ pub mod sync;
 pub use history::HistoryStore;
 pub use index::SearchHit;
 pub use library::{Changes, Library, NoteDoc, NoteMeta};
+pub use links::{Backlink, OutgoingLink, TagCount};
 
 /// Version of the core library (same as the app version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

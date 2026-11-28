@@ -13,8 +13,10 @@ use serde::Serialize;
 use crate::Result;
 use crate::fold::{fold, fold_with_map};
 use crate::library::NoteMeta;
+use crate::links::{self, Backlink, NoteLinks, OutgoingLink, TagCount};
 
-const SCHEMA_VERSION: &str = "2";
+// 3: note links and tags (note_tags, note_links).
+const SCHEMA_VERSION: &str = "3";
 
 pub struct Index {
     conn: Connection,
@@ -72,7 +74,9 @@ impl Index {
             conn.execute_batch(
                 "DROP TABLE IF EXISTS notes_fts;
                  DROP TABLE IF EXISTS notes;
-                 DROP TABLE IF EXISTS folders;",
+                 DROP TABLE IF EXISTS folders;
+                 DROP TABLE IF EXISTS note_tags;
+                 DROP TABLE IF EXISTS note_links;",
             )?;
         }
         conn.execute_batch(
@@ -109,7 +113,30 @@ impl Index {
                 INSERT INTO notes_fts(notes_fts, rowid, title_f, body_f) VALUES ('delete', old.rowid, old.title_f, old.body_f);
                 INSERT INTO notes_fts(rowid, title_f, body_f) VALUES (new.rowid, new.title_f, new.body_f);
              END;
-             CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY);",
+             CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY);
+             -- Links and tags (see crate::links). `note` is notes.rowid; parents
+             -- of nested tags get their own rows (work/meetings also adds work).
+             CREATE TABLE IF NOT EXISTS note_tags(
+                note INTEGER NOT NULL,
+                tag TEXT NOT NULL,
+                name TEXT NOT NULL,
+                PRIMARY KEY(note, tag)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS note_tags_tag ON note_tags(tag, name);
+             CREATE TABLE IF NOT EXISTS note_links(
+                note INTEGER NOT NULL,
+                target TEXT NOT NULL,
+                name TEXT NOT NULL,
+                snippet TEXT NOT NULL,
+                pos INTEGER NOT NULL,
+                PRIMARY KEY(note, target)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS note_links_target ON note_links(target);
+             CREATE INDEX IF NOT EXISTS notes_title_f ON notes(title_f);
+             CREATE TRIGGER IF NOT EXISTS notes_links_ad AFTER DELETE ON notes BEGIN
+                DELETE FROM note_tags WHERE note = old.rowid;
+                DELETE FROM note_links WHERE note = old.rowid;
+             END;",
         )?;
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema', ?1), ('root', ?2)",
@@ -327,6 +354,173 @@ impl Index {
         Ok(self
             .conn
             .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))?)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Links and tags (see crate::links). Only notes outside Recently Deleted have
+// rows: moving a note to or from the trash always rewrites it (write_note ->
+// set_links), so tags() can count rows without looking at the notes table.
+// ---------------------------------------------------------------------------
+
+impl Index {
+    /// Replaces the tags and link targets stored for note `m` (call after
+    /// [`Index::upsert`], also when only `deleted` changed). Notes in Recently
+    /// Deleted get none.
+    pub fn set_links(&self, m: &NoteMeta, found: &NoteLinks) -> Result<()> {
+        let rowid: Option<i64> = self
+            .conn
+            .prepare_cached("SELECT rowid FROM notes WHERE id=?1")?
+            .query_row([&m.id], |r| r.get(0))
+            .optional()?;
+        let Some(rowid) = rowid else {
+            return Ok(());
+        };
+        self.conn
+            .prepare_cached("DELETE FROM note_tags WHERE note=?1")?
+            .execute([rowid])?;
+        self.conn
+            .prepare_cached("DELETE FROM note_links WHERE note=?1")?
+            .execute([rowid])?;
+        if m.deleted.is_some() {
+            return Ok(());
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT OR IGNORE INTO note_tags(note, tag, name) VALUES (?1, ?2, ?3)",
+        )?;
+        for t in links::with_parents(&found.tags) {
+            stmt.execute(params![rowid, t.key, t.name])?;
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT OR IGNORE INTO note_links(note, target, name, snippet, pos) VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        for (pos, l) in found.links.iter().enumerate() {
+            stmt.execute(params![rowid, l.key, l.target, l.snippet, pos as i64])?;
+        }
+        Ok(())
+    }
+
+    /// Every tag (nested ones also counted under their parents), ordered like
+    /// a tree: "work", "work/meetings", "work-x". The display name is the
+    /// spelling most notes use.
+    pub fn tags(&self) -> Result<Vec<TagCount>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT tag, name, count(*) FROM note_tags GROUP BY tag, name")?;
+        // key -> (count, best name, notes using the best name)
+        let mut by_key: std::collections::HashMap<String, (usize, String, usize)> =
+            std::collections::HashMap::new();
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)? as usize,
+            ))
+        })?;
+        for row in rows {
+            let (key, name, n) = row?;
+            let e = by_key.entry(key).or_insert((0, String::new(), 0));
+            e.0 += n;
+            if n > e.2 || (n == e.2 && name < e.1) {
+                e.1 = name;
+                e.2 = n;
+            }
+        }
+        let mut out: Vec<(String, TagCount)> = by_key
+            .into_iter()
+            .map(|(key, (count, tag, _))| (key, TagCount { tag, count }))
+            .collect();
+        out.sort_by(|a, b| a.0.split('/').cmp(b.0.split('/')));
+        Ok(out.into_iter().map(|(_, t)| t).collect())
+    }
+
+    /// Notes tagged with `key` ([`links::tag_key`]) or a tag nested under it, most recent first.
+    pub fn notes_with_tag(&self, key: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT n.id FROM note_tags t JOIN notes n ON n.rowid = t.note
+             WHERE t.tag = ?1 AND n.deleted IS NULL ORDER BY n.updated DESC, n.id",
+        )?;
+        let ids = stmt
+            .query_map([key], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        Ok(ids)
+    }
+
+    /// The note a link with title `key` ([`links::title_key`]) opens: the most
+    /// recently edited note with that title.
+    pub fn resolve_title(&self, key: &str) -> Result<Option<String>> {
+        if key.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT id FROM notes WHERE title_f = ?1 AND deleted IS NULL
+                 ORDER BY updated DESC, id DESC LIMIT 1",
+            )?
+            .query_row([key], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// Notes (not in Recently Deleted) with a link to the title `key`.
+    pub fn linking_to(&self, key: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT n.id FROM note_links l JOIN notes n ON n.rowid = l.note
+             WHERE l.target = ?1 AND n.deleted IS NULL ORDER BY n.id",
+        )?;
+        let ids = stmt
+            .query_map([key], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        Ok(ids)
+    }
+
+    /// Notes whose links open note `id`, most recent first (see [`Index::resolve_title`]).
+    pub fn backlinks(&self, id: &str) -> Result<Vec<Backlink>> {
+        let key: Option<String> = self
+            .conn
+            .prepare_cached("SELECT title_f FROM notes WHERE id = ?1 AND deleted IS NULL")?
+            .query_row([id], |r| r.get(0))
+            .optional()?;
+        let Some(key) = key else {
+            return Ok(Vec::new());
+        };
+        // Another note with the same title, edited more recently, gets the links.
+        if self.resolve_title(&key)?.as_deref() != Some(id) {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT n.id, n.title, n.folder, l.snippet FROM note_links l JOIN notes n ON n.rowid = l.note
+             WHERE l.target = ?1 AND n.deleted IS NULL AND n.id <> ?2 ORDER BY n.updated DESC, n.id",
+        )?;
+        let out = stmt
+            .query_map(params![key, id], |r| {
+                Ok(Backlink {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    folder: r.get(2)?,
+                    snippet: r.get(3)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(out)
+    }
+
+    /// The links in note `id`, in order, with the notes they open.
+    pub fn outgoing_links(&self, id: &str) -> Result<Vec<OutgoingLink>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT l.name, (SELECT r.id FROM notes r WHERE r.title_f = l.target AND r.deleted IS NULL
+                             ORDER BY r.updated DESC, r.id DESC LIMIT 1)
+             FROM note_links l JOIN notes n ON n.rowid = l.note WHERE n.id = ?1 ORDER BY l.pos",
+        )?;
+        let out = stmt
+            .query_map([id], |r| {
+                Ok(OutgoingLink {
+                    target: r.get(0)?,
+                    id: r.get(1)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(out)
     }
 }
 

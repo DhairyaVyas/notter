@@ -3,7 +3,8 @@
 //!   cargo run --release -p notter-core --example bench -- <empty-folder> [count]
 //!   cargo run --release -p notter-core --example bench -- <empty-folder> 10000 --generate-only
 //!
-//! Targets (from the spec): open a note < 50 ms, search < 30 ms.
+//! Targets (from the spec): open a note < 50 ms, search < 30 ms; tag and
+//! link lists in a few ms.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -143,6 +144,46 @@ fn fake_note(r: &mut Rng, i: usize) -> String {
     body
 }
 
+const TAGS: &[&str] = &[
+    "work",
+    "work/meetings",
+    "work/projects/alpha",
+    "Work/Projects/Beta",
+    "personal",
+    "ideas",
+    "recipes",
+    "travel/japan",
+    "travel/portugal",
+    "reading",
+    "todo",
+    "café",
+    "health",
+];
+
+/// Tags and [[links]] to earlier notes for about half the notes. Uses its own
+/// random stream, so the rest of each note is the same as without it.
+fn links_part(r: &mut Rng, titles: &[String]) -> String {
+    let mut s = String::new();
+    if r.below(2) == 0 {
+        for _ in 0..(1 + r.below(3)) {
+            s.push_str(&format!("#{} ", r.pick(TAGS)));
+        }
+        s.push('\n');
+    }
+    if !titles.is_empty() && r.below(3) == 0 {
+        for _ in 0..(1 + r.below(3)) {
+            // Earlier notes get more links, like real notes.
+            let j = r.below(titles.len()).min(r.below(titles.len()));
+            s.push_str(&format!("See [[{}]] for more. ", titles[j]));
+        }
+        s.push('\n');
+    }
+    if r.below(25) == 0 {
+        s.push_str("A link to [[Something not written yet]].\n");
+    }
+    if s.is_empty() { s } else { format!("\n{s}") }
+}
+
 fn ms(d: Duration) -> String {
     format!("{:.2} ms", d.as_secs_f64() * 1000.0)
 }
@@ -162,6 +203,9 @@ fn main() {
     // 1. Generate files (as another program would write them, then adopted by the app).
     let t = Instant::now();
     let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut lr = Rng(0x2545_F491_4F6C_DD1D);
+    let mut titles: Vec<String> = Vec::with_capacity(count);
+    let mut bodies: Vec<String> = Vec::with_capacity(count);
     let now = notter_core::note::now_ms();
     for i in 0..count {
         let folder = r.pick(FOLDERS);
@@ -169,15 +213,39 @@ fn main() {
         std::fs::create_dir_all(&dir).unwrap();
         let age = (r.below(800) as i64) * 86_400_000 + r.below(86_400_000) as i64;
         let ts = notter_core::note::format_time(now - age);
+        let mut body = fake_note(&mut r, i);
+        body.push_str(&links_part(&mut lr, &titles));
+        titles.push(
+            body.lines()
+                .next()
+                .unwrap_or("")
+                .trim_start_matches("# ")
+                .to_string(),
+        );
         let text = format!(
             "---\nid: {}\ncreated: {ts}\nupdated: {ts}\npinned: {}\n---\n{}",
             ulid::Ulid::generate(),
             i % 400 == 0,
-            fake_note(&mut r, i)
+            body
         );
         std::fs::write(dir.join(format!("note {i}.md")), text).unwrap();
+        bodies.push(body);
     }
     println!("generated {count} notes in {}", ms(t.elapsed()));
+    // CPU cost of finding links and tags (part of indexing every note).
+    let t = Instant::now();
+    let found: usize = bodies
+        .iter()
+        .map(|b| {
+            let x = notter_core::links::extract(b);
+            x.tags.len() + x.links.len()
+        })
+        .sum();
+    println!(
+        "links + tags extraction, all notes: {} ({found} distinct per-note tags/links)",
+        ms(t.elapsed())
+    );
+    drop(bodies);
     if generate_only {
         println!("notes folder: {}", notes_dir.display());
         return;
@@ -376,4 +444,58 @@ fn main() {
         .map(|m| m.len())
         .sum();
     println!("history folder: {} KB", size / 1024);
+
+    // 9. Links and tags.
+    let time = |label: &str, runs: u32, f: &mut dyn FnMut() -> usize| {
+        let mut worst = Duration::ZERO;
+        let t = Instant::now();
+        let mut n = 0;
+        for _ in 0..runs {
+            let t1 = Instant::now();
+            n = f();
+            worst = worst.max(t1.elapsed());
+        }
+        println!(
+            "{label}: avg {} / worst {} ({n} results)",
+            ms(t.elapsed() / runs),
+            ms(worst)
+        );
+    };
+    time("tags()", 20, &mut || lib.tags().unwrap().len());
+    time("notes_with_tag(\"work\")", 20, &mut || {
+        lib.notes_with_tag("work").unwrap().len()
+    });
+    time("notes_with_tag(\"travel/japan\")", 20, &mut || {
+        lib.notes_with_tag("travel/japan").unwrap().len()
+    });
+    let ids: Vec<String> = titles
+        .iter()
+        .take(200)
+        .filter_map(|t| lib.resolve_link(t).unwrap())
+        .collect();
+    let mut k = 0;
+    time(
+        "backlinks() of an early (much linked) note",
+        200,
+        &mut || {
+            k += 1;
+            lib.backlinks(&ids[k % ids.len()]).unwrap().len()
+        },
+    );
+    let mut k = 0;
+    time("resolve_link()", 200, &mut || {
+        k += 1;
+        usize::from(
+            lib.resolve_link(&titles[(k * 7919) % titles.len()])
+                .unwrap()
+                .is_some(),
+        )
+    });
+    let mut k = 0;
+    time("outgoing_links()", 200, &mut || {
+        k += 1;
+        lib.outgoing_links(&list[(k * 31) % list.len()].id)
+            .unwrap()
+            .len()
+    });
 }

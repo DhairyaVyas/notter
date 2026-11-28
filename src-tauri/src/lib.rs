@@ -1,6 +1,7 @@
 mod addons;
 mod commands;
 mod history;
+mod links;
 mod lock;
 mod mobile;
 mod secrets;
@@ -155,6 +156,12 @@ pub fn run() {
             history::read_locked_version,
             history::restore_version,
             history::deleted_notes_with_history,
+            links::list_tags,
+            links::notes_with_tag,
+            links::backlinks,
+            links::outgoing_links,
+            links::resolve_link,
+            links::rename_links,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");
