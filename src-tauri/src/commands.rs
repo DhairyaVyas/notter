@@ -145,7 +145,7 @@ pub async fn list_notes(state: State<'_, AppState>) -> CmdResult<Snapshot> {
 }
 
 /// Runs `f` with the library locked, for changes: also schedules a sync.
-fn mutate<T>(
+pub(crate) fn mutate<T>(
     state: &AppState,
     f: impl FnOnce(&mut notter_core::Library) -> notter_core::Result<T>,
 ) -> CmdResult<T> {
@@ -156,7 +156,7 @@ fn mutate<T>(
 }
 
 /// Runs `f` with the library locked.
-fn with_lib<T>(
+pub(crate) fn with_lib<T>(
     state: &AppState,
     f: impl FnOnce(&mut notter_core::Library) -> notter_core::Result<T>,
 ) -> CmdResult<T> {

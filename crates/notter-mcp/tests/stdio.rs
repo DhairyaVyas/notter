@@ -1045,6 +1045,47 @@ fn default_settings_file_is_next_to_the_addons_folder() {
 }
 
 #[test]
+fn ai_edits_keep_the_earlier_text_in_notters_history() {
+    use notter_core::HistoryStore;
+    use notter_core::history::Reason;
+
+    let f = Fixture::new();
+    let app_data = f.tmp.path().join("app-data");
+    let addons = app_data.join("addons");
+    fs::create_dir_all(&addons).unwrap();
+    let exe = addons.join(Path::new(BIN).file_name().unwrap());
+    fs::copy(BIN, &exe).unwrap();
+    write_settings(
+        &app_data.join("settings.json"),
+        json!({ "notesFolder": f.notes(), "aiAllowEdits": true }),
+    );
+
+    let mut mcp = Mcp::start_exe(&exe, &[]);
+    mcp.init();
+    let out = mcp.ok(
+        "edit_note",
+        json!({ "note": "Pancakes", "find": "Flour, milk", "replace": "Flour, oat milk" }),
+    );
+    let id = id_of(&out, "Pancakes");
+    drop(mcp);
+
+    // The same history the app uses: <app data>/history.
+    let h = HistoryStore::open_for_folder(&app_data.join("history"), &f.notes()).unwrap();
+    let v = h.list(&id).unwrap();
+    assert_eq!(v.len(), 2, "{v:#?}");
+    assert!(
+        v.iter()
+            .all(|v| v.reason == Reason::Ai && v.title == "Pancakes")
+    );
+    assert!(h.read(&id, v[1].ts).unwrap().contains("Flour, milk, eggs."));
+    assert!(
+        h.read(&id, v[0].ts)
+            .unwrap()
+            .contains("Flour, oat milk, eggs.")
+    );
+}
+
+#[test]
 fn help_and_bad_flags() {
     let out = Command::new(BIN).arg("--help").output().unwrap();
     assert!(out.status.success());

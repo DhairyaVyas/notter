@@ -143,6 +143,58 @@ export interface Reencrypted {
 
 export const LOCK_STATUS_EVENT = 'lock-status'
 
+/** Why a version was saved:
+ *  - `edit`: your text while editing in Notter (one version per 10 minutes of
+ *    editing, updated as you type, so the newest is usually the current text),
+ *    or the text from just before you started editing;
+ *  - `ai`: the same for edits by an AI app (the notter-mcp add-on);
+ *  - `external`: the text another program wrote, as Notter found it;
+ *  - `sync` / `restore` / `delete`: the text from just before sync changed the
+ *    note / an older version was restored / the note was deleted permanently. */
+export type VersionReason = 'edit' | 'ai' | 'external' | 'sync' | 'restore' | 'delete'
+
+/** One saved version of a note (newest first in `api.listVersions`). */
+export interface NoteVersion {
+  /** When it was saved (ms). Identifies the version within its note. */
+  ts: number
+  /** Bytes of the whole file. */
+  size: number
+  reason: VersionReason
+  /** The note's title in that version (the visible title for locked notes). */
+  title: string
+  /** Encrypted: show it with `api.readLockedVersion`. */
+  locked: boolean
+  /** Same text as the note has now (the list can skip or label it). */
+  current: boolean
+}
+
+export interface VersionDoc {
+  ts: number
+  reason: VersionReason
+  title: string
+  /** Markdown without front matter, image links fixed for where the note is
+   *  now. For a locked version from `api.readVersion`: the encrypted text. */
+  body: string
+  locked: boolean
+  /** Folder to resolve relative image links against (like `NoteDoc.dir`). */
+  dir: string
+}
+
+/** A note deleted permanently (or deleted outside the app) whose versions are
+ *  still kept (90 days after the deletion). `api.restoreVersion(id, ts)` brings
+ *  it back; `api.listVersions(id)` lists its versions. */
+export interface DeletedNoteWithHistory {
+  id: string
+  /** Title of its newest version. */
+  title: string
+  /** When it was deleted. */
+  deleted: number
+  /** When its newest version was saved. */
+  updated: number
+  locked: boolean
+  versions: number
+}
+
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
 type Invoke = <T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions) => Promise<T>
@@ -231,6 +283,20 @@ export const api = {
     call<NoteMeta>('remove_note_lock', { id, password }),
   changeLockPassword: (oldPassword: string, newPassword: string, hint: string) =>
     call<Reencrypted>('change_lock_password', { oldPassword, newPassword, hint }),
+
+  // Version history (also works for notes deleted permanently).
+  listVersions: (id: string) => call<NoteVersion[]>('list_versions', { id }),
+  /** A locked version comes back encrypted (`locked: true`). */
+  readVersion: (id: string, ts: number) => call<VersionDoc>('read_version', { id, ts }),
+  /** Decrypts a locked version. `password` when the session is locked, or when the
+   *  error says the version uses a different password (one from before a change). */
+  readLockedVersion: (id: string, ts: number, password?: string) =>
+    call<VersionDoc>('read_locked_version', { id, ts, password }),
+  /** Puts a version back (the current text is kept in history first, so this can be
+   *  undone). Brings back a note deleted permanently. Refuses a version whose lock
+   *  state differs from the note's, with a message saying what to do. */
+  restoreVersion: (id: string, ts: number) => call<NoteMeta>('restore_version', { id, ts }),
+  deletedNotesWithHistory: () => call<DeletedNoteWithHistory[]>('deleted_notes_with_history'),
 }
 
 /** Lets the user pick a folder (desktop). Returns null if cancelled. */

@@ -268,4 +268,112 @@ fn main() {
         lib.save_body(&id, &format!("{body}\nedit {i}")).unwrap();
     }
     println!("save note: avg {}", ms(t.elapsed() / 50));
+
+    // 8. Version history: autosave cost, listing, tidying up.
+    let history_dir = dir.join("history");
+    let _ = std::fs::remove_dir_all(&history_dir);
+    lib.set_history(Some(
+        notter_core::HistoryStore::open_for_folder(&history_dir, &notes_dir).unwrap(),
+    ));
+    let mut save_times = Vec::new();
+    for (k, m) in list.iter().skip(1).take(50).enumerate() {
+        let body = lib.read(&m.id).unwrap().body;
+        let t = Instant::now();
+        lib.save_body(&m.id, &format!("{body}\nedit {k}")).unwrap();
+        save_times.push(t.elapsed());
+    }
+    let first: Duration = save_times.iter().sum::<Duration>() / save_times.len() as u32;
+    let t = Instant::now();
+    for i in 0..50 {
+        lib.save_body(&id, &format!("{body}\nedit again {i}"))
+            .unwrap();
+    }
+    println!(
+        "save note with history: avg {} (first save of a note, which also keeps its old text: avg {})",
+        ms(t.elapsed() / 50),
+        ms(first)
+    );
+    {
+        // The history part of an autosave on its own.
+        let h = lib.history().unwrap();
+        let mut prev = lib.read_raw(&id).unwrap();
+        let t = Instant::now();
+        for i in 0..200 {
+            let next = format!("{prev}x{i}");
+            h.record_change(
+                &id,
+                "x.md",
+                notter_core::history::Prev::Text(&prev),
+                &next,
+                notter_core::history::Reason::Edit,
+            )
+            .unwrap();
+            prev = next;
+        }
+        println!("  of which history: avg {}", ms(t.elapsed() / 200));
+    }
+
+    // A note with the most versions history keeps (200).
+    let busy = list[60].id.clone();
+    let start = notter_core::note::now_ms() - 20 * 3_600_000;
+    {
+        let mut h = notter_core::HistoryStore::open_for_folder(&history_dir, &notes_dir).unwrap();
+        let clock = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(start));
+        let c = clock.clone();
+        h.set_clock(move || c.load(std::sync::atomic::Ordering::SeqCst));
+        let text = lib.read_raw(&busy).unwrap();
+        for i in 0..200 {
+            clock.store(start + i * 6 * 60_000, std::sync::atomic::Ordering::SeqCst);
+            h.snapshot(
+                &busy,
+                &format!("{text}\nversion {i}\n"),
+                notter_core::history::Reason::Sync,
+            )
+            .unwrap();
+        }
+    }
+    let mut worst = Duration::ZERO;
+    let t = Instant::now();
+    let mut n = 0;
+    for _ in 0..50 {
+        let t1 = Instant::now();
+        n = lib.versions(&busy).unwrap().len();
+        worst = worst.max(t1.elapsed());
+    }
+    println!(
+        "list versions ({n}): avg {} / worst {}",
+        ms(t.elapsed() / 50),
+        ms(worst)
+    );
+    let v = lib.versions(&busy).unwrap();
+    let t = Instant::now();
+    for v in v.iter().take(50) {
+        let _ = lib.read_version(&busy, v.ts).unwrap();
+    }
+    println!("read version: avg {}", ms(t.elapsed() / 50));
+
+    // Startup tidy-up with versions for many notes.
+    {
+        let h = notter_core::HistoryStore::open_for_folder(&history_dir, &notes_dir).unwrap();
+        for m in list.iter().take(5000) {
+            let _ = h.snapshot(
+                &m.id,
+                &format!("old text of {}\n", m.id),
+                notter_core::history::Reason::Sync,
+            );
+        }
+    }
+    let t = Instant::now();
+    let pruned = lib.prune_history().unwrap();
+    println!(
+        "tidy history (5000+ notes): {} ({pruned} removed)",
+        ms(t.elapsed())
+    );
+    let size: u64 = std::fs::read_dir(&history_dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.metadata().ok())
+        .map(|m| m.len())
+        .sum();
+    println!("history folder: {} KB", size / 1024);
 }

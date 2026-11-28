@@ -64,7 +64,7 @@ impl LockState {
 
 /// Runs `f` on a blocking thread (Argon2 takes a moment) with the app state
 /// and the session, after locking the session if it was idle too long.
-async fn with_session<T: Send + 'static>(
+pub(crate) async fn with_session<T: Send + 'static>(
     app: AppHandle,
     f: impl FnOnce(&AppHandle, &AppState, &mut Session) -> CmdResult<T> + Send + 'static,
 ) -> CmdResult<T> {
@@ -80,7 +80,7 @@ async fn with_session<T: Send + 'static>(
     .map_err(err)?
 }
 
-fn lib_lock(lib: &SharedLibrary) -> CmdResult<MutexGuard<'_, Library>> {
+pub(crate) fn lib_lock(lib: &SharedLibrary) -> CmdResult<MutexGuard<'_, Library>> {
     lib.lock().map_err(err)
 }
 
@@ -122,9 +122,22 @@ fn ensure_key(
     password: Option<String>,
 ) -> CmdResult<()> {
     let info = lib_lock(lib)?.locked_key_info(id).map_err(err)?;
+    ensure_key_info(app, state, session, lib, &info, password)
+}
+
+/// Makes sure the session holds the key `info` describes (a locked note, or
+/// a locked version in history).
+pub(crate) fn ensure_key_info(
+    app: &AppHandle,
+    state: &AppState,
+    session: &mut Session,
+    lib: &SharedLibrary,
+    info: &KeyInfo,
+    password: Option<String>,
+) -> CmdResult<()> {
     let password = secret(password);
     let unlocked = session
-        .ensure_key(&info, password.as_ref(), || note_keys(Some(lib)))
+        .ensure_key(info, password.as_ref(), || note_keys(Some(lib)))
         .map_err(err)?;
     if unlocked {
         emit_status(app, state, session);

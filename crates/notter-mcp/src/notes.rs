@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
-use notter_core::{Library, NoteMeta, note};
+use notter_core::history::Actor;
+use notter_core::{HistoryStore, Library, NoteMeta, note};
 
 /// Locks a mutex even if a previous holder panicked (the state is still usable).
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -21,13 +22,17 @@ pub fn index_file(index_dir: &Path, notes_dir: &Path) -> PathBuf {
 /// Holds the open library for the current notes folder.
 pub struct Notes {
     index_dir: Option<PathBuf>,
+    history_dir: Option<PathBuf>,
     open: Option<(PathBuf, Library)>,
 }
 
 impl Notes {
-    pub fn new(index_dir: Option<PathBuf>) -> Self {
+    /// `history_dir`: Notter's version history folder, so the text a note had
+    /// before an AI edit is kept there.
+    pub fn new(index_dir: Option<PathBuf>, history_dir: Option<PathBuf>) -> Self {
         Self {
             index_dir,
+            history_dir,
             open: None,
         }
     }
@@ -51,7 +56,8 @@ impl Notes {
         }
         if self.open.as_ref().is_none_or(|(d, _)| d != dir) {
             self.open = None;
-            let lib = self.open_library(dir)?;
+            let mut lib = self.open_library(dir)?;
+            lib.set_history(self.open_history(dir));
             self.open = Some((dir.to_path_buf(), lib));
         }
         let lib = &mut self.open.as_mut().expect("just opened").1;
@@ -61,6 +67,25 @@ impl Notes {
             eprintln!("notter-mcp: couldn't fully scan {}: {e}", dir.display());
         }
         Ok(lib)
+    }
+
+    /// Notter's history for `dir`; edits made here are recorded as AI edits.
+    fn open_history(&self, dir: &Path) -> Option<HistoryStore> {
+        let history_dir = self.history_dir.as_ref()?;
+        match HistoryStore::open_for_folder(history_dir, dir) {
+            Ok(mut h) => {
+                h.set_actor(Actor::Ai);
+                Some(h)
+            }
+            Err(e) => {
+                eprintln!(
+                    "notter-mcp: couldn't open Notter's version history in {} ({e}); \
+                     earlier versions of edited notes won't be kept",
+                    history_dir.display()
+                );
+                None
+            }
+        }
     }
 
     fn open_library(&self, dir: &Path) -> Result<Library, String> {
