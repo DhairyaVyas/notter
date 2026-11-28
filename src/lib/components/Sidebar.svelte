@@ -182,11 +182,28 @@
       {/if}
     </ul>
 
+  </div>
+
+  <!-- Always visible at the bottom, above sync and settings. -->
+  <div class="bottom">
     <ul role="tree" aria-label="Recently Deleted" class="trash">
       <li role="treeitem" aria-selected={isActive({ kind: 'trash' })}>
         <div
           class="item"
           class:active={isActive({ kind: 'trash' })}
+          class:drop={dropTarget === '.trash'}
+          ondragover={(e) => {
+            if (!e.dataTransfer?.types.includes('application/x-notter-note')) return
+            e.preventDefault()
+            dropTarget = '.trash'
+          }}
+          ondragleave={() => dropTarget === '.trash' && (dropTarget = null)}
+          ondrop={(e) => {
+            e.preventDefault()
+            dropTarget = null
+            const id = e.dataTransfer?.getData('application/x-notter-note')
+            if (id) void store.deleteNote(id)
+          }}
           onclick={() => store.selectView({ kind: 'trash' })}
           onkeydown={(e) => e.key === 'Enter' && store.selectView({ kind: 'trash' })}
           role="button"
@@ -345,8 +362,9 @@
     color: var(--text-muted);
   }
 
-  .trash {
-    margin-top: 12px;
+  .bottom {
+    padding: 6px 8px;
+    border-top: 1px solid var(--border);
   }
 
   footer {
@@ -354,8 +372,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 8px 10px calc(8px + env(safe-area-inset-bottom)) 14px;
-    border-top: 1px solid var(--border);
+    padding: 2px 10px calc(8px + env(safe-area-inset-bottom)) 14px;
   }
 
   @media (pointer: coarse) {
