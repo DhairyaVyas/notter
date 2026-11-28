@@ -23,6 +23,7 @@
 // "escape all ASCII punctuation", then HTML tags instead of */~~ delimiters
 // for cases like "**Note:**text" that Markdown cannot express). So
 // "5 * 3 = 15", "a_b_c", "C:\Users\x" and "x < y" are written as they are.
+// The brackets of [[note links]] are never escaped by the rule-based level.
 
 import { Fragment, type Mark, type Node as PMNode } from '@tiptap/pm/model'
 import { startsWithEntity } from './entities'
@@ -615,6 +616,7 @@ const isSpace = (c: string | undefined) => c !== undefined && c !== '\u00A0' && 
 const isAlnum = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c)
 
 function escapeText(text: string, esc: 0 | 1 | 2, before: string | undefined, inLink: boolean): string {
+  const keep = esc === 1 && !inLink ? noteLinkBrackets(text) : null
   let out = ''
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
@@ -627,10 +629,27 @@ function escapeText(text: string, esc: 0 | 1 | 2, before: string | undefined, in
     else {
       const prev = i > 0 ? text[i - 1] : before
       const next = i + 1 < text.length ? text[i + 1] : undefined
-      out += needsEscape(c, prev, next, text, i, inLink) ? `\\${c}` : c
+      out += !keep?.has(i) && needsEscape(c, prev, next, text, i, inLink) ? `\\${c}` : c
     }
   }
   return out
+}
+
+/**
+ * Positions of the "[[" and "]]" of [[note links]] in `text`. Escaping level 1
+ * leaves them as they are, so a link keeps working in the file (and in other
+ * Markdown apps) when something else in the paragraph needs escaping. Should
+ * that ever misread, the verification moves on to escaping everything.
+ */
+function noteLinkBrackets(text: string): Set<number> | null {
+  if (!text.includes('[[')) return null
+  let keep: Set<number> | null = null
+  for (const m of text.matchAll(/\[\[[^[\]\n]+\]\]/g)) {
+    const end = m.index + m[0].length
+    keep ??= new Set()
+    keep.add(m.index).add(m.index + 1).add(end - 2).add(end - 1)
+  }
+  return keep
 }
 
 /** Escaping level 1: escape a character only where Markdown could read it as syntax. */

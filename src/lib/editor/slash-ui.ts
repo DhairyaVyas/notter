@@ -40,6 +40,9 @@ const ICONS = {
   datetime:
     '<path d="M10.5 20H6.5A2.5 2.5 0 0 1 4 17.5v-9A2.5 2.5 0 0 1 6.5 6h11A2.5 2.5 0 0 1 20 8.5V11M4 10.5h16M8.5 4v3.5M15.5 4v3.5"/><circle cx="17" cy="17" r="4"/><path d="M17 15.2V17l1.2.8"/>',
   snippet: '<path d="M14 4H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M14 4v5h5M9 13h6M9 16.5h4"/>',
+  note: '<path d="M14 4H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M14 4v5h5M9 13h6M9 16.5h4"/>',
+  newNote: '<path d="M14 4H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M14 4v5h5M12 11.5v6M9 14.5h6"/>',
+  tag: '<path d="M10 4 8 20M16 4l-2 16M4.5 9h15M3.5 15h15"/>',
   prev: '<path d="M14.5 6.5 9 12l5.5 5.5"/>',
   next: '<path d="M9.5 6.5 15 12l-5.5 5.5"/>',
 }
