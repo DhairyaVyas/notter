@@ -2,6 +2,7 @@
 // a name, its keyboard shortcut (if any) and what it does.
 
 import { api, call } from './api'
+import { formatDate, slashCommandList } from './editor'
 import { copyNote, exportNote, printNote, canPrint } from './share'
 import { store } from './store.svelte'
 
@@ -110,18 +111,24 @@ export function buildCommands(): Command[] {
         ]
       : []),
     { id: 'palette', group: 'App', label: 'Show All Commands and Shortcuts', keys: 'Mod+/', keywords: 'help keyboard' },
+    ...slashRows(),
   ]
   return cmds
 }
 
 /** Today's date or the current time in the user's chosen format. */
-let formatter: ((d: Date, pattern: string) => string) | null = null
-export function setDateFormatter(f: (d: Date, pattern: string) => string): void {
-  formatter = f
-}
 function formatToday(kind: 'date' | 'time'): string {
-  const d = new Date()
   const pattern = kind === 'date' ? (store.settings?.dateFormat ?? 'D MMM YYYY') : (store.settings?.timeFormat ?? 'HH:mm')
-  if (formatter) return formatter(d, pattern)
-  return kind === 'date' ? d.toLocaleDateString() : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return formatDate(new Date(), pattern)
+}
+
+/** What you can type after "/" in a note (shown in the command list for reference). */
+export function slashRows(): Command[] {
+  return slashCommandList({ snippets: store.settings?.snippets ?? [] }).map((c) => ({
+    id: `slash-${c.name}`,
+    label: c.label,
+    group: 'Type / in a Note',
+    keys: c.hint,
+    keywords: `slash ${c.group} ${c.name}`,
+  }))
 }

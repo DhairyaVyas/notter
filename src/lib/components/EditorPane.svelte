@@ -2,7 +2,7 @@
   import { onDestroy, tick, untrack } from 'svelte'
   import { api, call, isTauri, openExternal, type NoteDoc } from '../api'
   import { longDate } from '../dates'
-  import { createEditor, type ActiveState, type NotterEditor } from '../editor'
+  import { createEditor, type ActiveState, type NotterEditor, type SlashOptions } from '../editor'
   import { shareMenu } from '../share'
   import { store, type MenuItem } from '../store.svelte'
   import Icon from './Icon.svelte'
@@ -72,7 +72,11 @@
       openLink: (href) => void openExternal(href).catch((e) => store.showError(e)),
       evaluateMath: (lines) => call<{ line: number; result: string }[]>('math_eval', { lines }),
       mathEnabled: mathOn,
-      placeholder: 'Start writing…',
+      placeholder: 'Start writing… (type / for commands)',
+      slash: untrack(() => slashOptions),
+      selectAll: untrack(() => selectAllMode),
+      onLinkRequest: () => void addLink(),
+      onImageRequest: () => void pickImage(),
     })
     editor.setEditable(d.deleted == null)
     store.activeEditor = editor
@@ -157,6 +161,21 @@
   // Math on/off.
   $effect(() => {
     editor?.setMathEnabled(mathOn)
+  })
+
+  // Slash commands (date formats, snippets) and Ctrl+A behaviour follow the settings.
+  const slashOptions = $derived<SlashOptions>({
+    dateFormat: store.settings?.dateFormat ?? 'D MMM YYYY',
+    timeFormat: store.settings?.timeFormat ?? 'HH:mm',
+    weekStartsOn: store.settings?.weekStartsOn ?? 1,
+    snippets: $state.snapshot(store.settings?.snippets ?? []),
+  })
+  const selectAllMode = $derived(store.settings?.selectAll ?? 'progressive')
+  $effect(() => {
+    editor?.setSlashOptions(slashOptions)
+  })
+  $effect(() => {
+    editor?.setSelectAllMode(selectAllMode)
   })
 
   // Trash notes are read-only.
