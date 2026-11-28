@@ -1,0 +1,64 @@
+<script lang="ts" module>
+  // Simple original line icons (24×24, stroke-based).
+  const paths: Record<string, string> = {
+    compose: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
+    folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',
+    'folder-plus': 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM12 10v6M9 13h6',
+    notes: 'M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM8.5 9h6M8.5 13h7M8.5 17h4',
+    trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3',
+    restore: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
+    search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM20 20l-4-4',
+    pin: 'M9 4h6l-1 6 3 3H7l3-3ZM12 13v8',
+    unpin: 'M9 4h6l-1 6 3 3H7l3-3ZM12 13v8M4 4l16 16',
+    sidebar: 'M4 5h16v14H4ZM9.5 5v14',
+    list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+    'chevron-right': 'M9 6l6 6-6 6',
+    'chevron-left': 'M15 6l-6 6 6 6',
+    'chevron-down': 'M6 9l6 6 6-6',
+    gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z',
+    more: 'M5 12h.01M12 12h.01M19 12h.01',
+    x: 'M6 6l12 12M18 6L6 18',
+    check: 'M5 12.5l4.5 4.5L19 7.5',
+    checklist: 'M4 6.5l1.5 1.5L8.5 5M4 12.5l1.5 1.5 3-3M4 18.5l1.5 1.5 3-3M12 7h8M12 13h8M12 19h8',
+    'list-bullet': 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+    'list-dash': 'M9 6h11M9 12h11M9 18h11M3.5 6h3M3.5 12h3M3.5 18h3',
+    'list-number': 'M10 6h10M10 12h10M10 18h10M4 4.5h1.5v4M4 8.5h3M4 14.2c0-.9 3-.9 3 .5 0 1-3 1.6-3 3.3h3',
+    table: 'M4 5h16v14H4ZM4 10h16M4 15h16M10 5v14',
+    link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+    image: 'M4 5h16v14H4ZM4 16l4.5-4.5 4 4 2.5-2.5L20 18M15.5 9.5h.01',
+    undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
+    redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',
+    cloud: 'M7 18a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.5 1.5A4 4 0 0 1 17.5 18Z',
+    'cloud-off': 'M7 18a4.5 4.5 0 0 1-.5-9M10 5.3A6 6 0 0 1 18 10.5 4 4 0 0 1 19.6 17M3 3l18 18',
+    sync: 'M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4',
+    calc: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01',
+    'folder-open': 'M3 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v1M3 7v10a2 2 0 0 0 2 2h12.5a2 2 0 0 0 1.9-1.4L21 12H7.5a2 2 0 0 0-1.9 1.4L3 19',
+    move: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM10 13h5M13 10.5l2.5 2.5-2.5 2.5',
+    plus: 'M12 5v14M5 12h14',
+    back: 'M15 6l-6 6 6 6',
+    find: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM20 20l-4-4M8.5 11h5',
+    download: 'M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14',
+    upload: 'M12 15V4M7.5 8.5 12 4l4.5 4.5M5 20h14',
+    'arrow-up': 'M12 19V5M6 11l6-6 6 6',
+    'arrow-down': 'M12 5v14M6 13l6 6 6-6',
+  }
+</script>
+
+<script lang="ts">
+  let { name, size = 18, stroke = 1.7 }: { name: string; size?: number; stroke?: number } = $props()
+</script>
+
+<svg
+  width={size}
+  height={size}
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width={stroke}
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"
+  focusable="false"
+>
+  <path d={paths[name] ?? ''} />
+</svg>

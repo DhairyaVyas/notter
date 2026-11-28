@@ -1,31 +1,73 @@
-/* Global look: system fonts, light/dark following the OS, one warm accent. */
+/* Global look: system fonts, light/dark following the OS (or the user's choice),
+   one warm accent colour (changeable in Settings). */
 :root {
   --accent: #d9772b;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --accent-ring: color-mix(in srgb, var(--accent) 45%, transparent);
+  --selected: color-mix(in srgb, var(--accent) 20%, transparent);
+  --mark: color-mix(in srgb, var(--accent) 34%, transparent);
   --bg: #fbfaf8;
   --surface: #ffffff;
+  --sidebar-bg: #f3f1ed;
+  --list-bg: #fbfaf8;
+  --editor-bg: #ffffff;
+  --field: #ebe8e3;
+  --hover: rgba(0, 0, 0, 0.045);
   --text: #1f1d1a;
-  --text-muted: #6f6a63;
-  --border: #e7e3dd;
+  --text-muted: #77716a;
+  --border: #e5e1db;
+  --danger: #d6453d;
+  --radius: 8px;
+  --shadow-lg: 0 12px 32px rgba(40, 30, 20, 0.16), 0 2px 6px rgba(40, 30, 20, 0.08);
 
-  color-scheme: light dark;
+  color-scheme: light;
   font-family:
-    system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif;
+    system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans',
+    sans-serif;
   font-size: 15px;
   line-height: 1.45;
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-theme='dark'] {
+  --bg: #1c1b1a;
+  --surface: #2a2927;
+  --sidebar-bg: #222120;
+  --list-bg: #1c1b1a;
+  --editor-bg: #1e1d1c;
+  --field: #2f2d2b;
+  --hover: rgba(255, 255, 255, 0.055);
+  --text: #ecebe8;
+  --text-muted: #9a958e;
+  --border: #353331;
+  --danger: #ef6a5f;
+  --selected: color-mix(in srgb, var(--accent) 26%, transparent);
+  --mark: color-mix(in srgb, var(--accent) 45%, transparent);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --accent: #eb9550;
+  :root:not([data-theme='light']) {
     --bg: #1c1b1a;
-    --surface: #242322;
+    --surface: #2a2927;
+    --sidebar-bg: #222120;
+    --list-bg: #1c1b1a;
+    --editor-bg: #1e1d1c;
+    --field: #2f2d2b;
+    --hover: rgba(255, 255, 255, 0.055);
     --text: #ecebe8;
-    --text-muted: #9c9790;
+    --text-muted: #9a958e;
     --border: #353331;
+    --danger: #ef6a5f;
+    --selected: color-mix(in srgb, var(--accent) 26%, transparent);
+    --mark: color-mix(in srgb, var(--accent) 45%, transparent);
+    --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+    color-scheme: dark;
   }
 }
 
@@ -44,6 +86,171 @@ body,
 
 body {
   overflow: hidden;
+  background: var(--bg);
   user-select: none;
   -webkit-user-select: none;
+}
+
+input,
+textarea,
+[contenteditable='true'] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+::selection {
+  background: var(--accent-ring);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Thin, calm scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 40%, transparent) transparent;
+}
+
+/* ---- shared controls ---- */
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.icon-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.icon-btn.small {
+  width: 24px;
+  height: 24px;
+}
+
+.icon-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: none;
+}
+
+button.primary,
+button.secondary,
+button.danger {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    filter 120ms ease,
+    background-color 120ms ease;
+}
+
+button.primary {
+  background: var(--accent);
+  color: white;
+}
+
+button.danger {
+  background: var(--danger);
+  color: white;
+}
+
+button.primary:hover,
+button.danger:hover {
+  filter: brightness(1.06);
+}
+
+button.secondary {
+  background: var(--field);
+  color: var(--text);
+}
+
+button.secondary:hover {
+  background: color-mix(in srgb, var(--field) 80%, var(--text) 8%);
+}
+
+button.small {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 0.82rem;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.link-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+input[type='text'],
+input[type='password'],
+input[type='url'],
+input:not([type]),
+select {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  outline: none;
+}
+
+input:focus,
+select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
 }

@@ -1,69 +1,230 @@
 <script lang="ts">
-  import { appInfo, type AppInfo } from './lib/api'
+  import { onMount, tick } from 'svelte'
+  import { api, isTauri } from './lib/api'
+  import { store, type Pane } from './lib/store.svelte'
+  import EditorPane from './lib/components/EditorPane.svelte'
+  import NoteList from './lib/components/NoteList.svelte'
+  import Overlays from './lib/components/Overlays.svelte'
+  import SettingsPanel from './lib/components/SettingsPanel.svelte'
+  import Sidebar from './lib/components/Sidebar.svelte'
+  import Welcome from './lib/components/Welcome.svelte'
 
-  let info = $state<AppInfo | null>(null)
-  let error = $state<string | null>(null)
+  let failed = $state<string | null>(null)
+  const isMac = $derived(store.info?.platform === 'macos')
+  const depth: Record<Pane, number> = { folders: 0, list: 1, editor: 2 }
 
-  appInfo()
-    .then((i) => {
-      info = i
-      document.title = i.name
-    })
-    .catch((e) => (error = String(e)))
-</script>
+  onMount(() => {
+    const mq = window.matchMedia('(max-width: 720px)')
+    const setNarrow = () => {
+      store.narrow = mq.matches
+    }
+    setNarrow()
+    mq.addEventListener('change', setNarrow)
 
-<main>
-  <div class="mark" aria-hidden="true"></div>
-  <h1>{info?.name ?? 'Notes'}</h1>
-  {#if info}
-    <p class="muted">Version {info.version} · core {info.coreVersion} · {info.platform}</p>
-  {:else if error}
-    <p class="muted">Could not reach the app core: {error}</p>
-  {/if}
-</main>
+    store
+      .init()
+      .catch((e) => (failed = String(e)))
+      .finally(async () => {
+        await tick()
+        requestAnimationFrame(() => void api.frontendReady().catch(() => {}))
+      })
 
-<style>
-  main {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.25rem;
-    animation: fade-in 240ms ease-out;
+    // Save pending edits whenever the app goes to the background or closes.
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') void store.flushEditor?.()
+    }
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('blur', onHide)
+    let unlistenClose: (() => void) | undefined
+    if (isTauri) {
+      void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
+        unlistenClose = await getCurrentWindow().onCloseRequested(async () => {
+          await store.flushEditor?.()
+        })
+      })
+    }
+    return () => {
+      mq.removeEventListener('change', setNarrow)
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('blur', onHide)
+      unlistenClose?.()
+    }
+  })
+
+  // Theme + accent colour.
+  $effect(() => {
+    const s = store.settings
+    if (!s) return
+    const root = document.documentElement
+    if (s.theme === 'system') delete root.dataset.theme
+    else root.dataset.theme = s.theme
+    root.style.setProperty('--accent', s.accent)
+  })
+
+  // Phone-style navigation: the system back gesture goes up one level.
+  $effect(() => {
+    if (store.narrow && store.pane !== 'folders' && !history.state?.notter) {
+      history.pushState({ notter: true }, '')
+    }
+  })
+
+  function onPopState() {
+    if (!store.narrow) return
+    if (store.pane === 'editor') {
+      void store.flushEditor?.()
+      store.findOpen = false
+      store.pane = 'list'
+    } else if (store.pane === 'list') {
+      store.pane = 'folders'
+    }
+    if (store.pane !== 'folders') history.pushState({ notter: true }, '')
   }
 
-  .mark {
-    width: 44px;
-    height: 44px;
-    border-radius: 12px;
-    background: var(--accent);
-    margin-bottom: 0.75rem;
+  function inEditor(): boolean {
+    const el = document.activeElement
+    return !!el && (el.closest('.ProseMirror') !== null || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')
   }
 
-  h1 {
-    margin: 0;
-    font-size: 1.6rem;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-  }
-
-  .muted {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: 0.85rem;
-  }
-
-  @keyframes fade-in {
-    from {
-      opacity: 0;
-      transform: translateY(4px);
+  function onKey(e: KeyboardEvent) {
+    if (!store.hasLibrary || store.dialog || store.settingsOpen) return
+    const mod = isMac ? e.metaKey : e.ctrlKey
+    if (!mod) return
+    const key = e.key.toLowerCase()
+    if (key === 'n' && !e.shiftKey) {
+      e.preventDefault()
+      void store.newNote()
+    } else if (key === 'f' && e.shiftKey) {
+      e.preventDefault()
+      if (store.narrow) store.pane = 'list'
+      if (store.settings?.listCollapsed) void store.updateSettings({ listCollapsed: false })
+      void tick().then(() => store.focusSearch?.())
+    } else if (key === 'f') {
+      e.preventDefault()
+      if (store.selectedId) store.findOpen = true
+      else store.focusSearch?.()
+    } else if (key === ',') {
+      e.preventDefault()
+      store.settingsOpen = true
+    } else if ((key === 'backspace' || key === 'delete') && store.selectedId && !inEditor()) {
+      e.preventDefault()
+      void store.deleteNote(store.selectedId)
     }
   }
 
+  const sidebarHidden = $derived(!!store.settings?.sidebarCollapsed)
+  const listHidden = $derived(!!store.settings?.listCollapsed)
+</script>
+
+<svelte:window onkeydown={onKey} onpopstate={onPopState} />
+
+{#if failed}
+  <main class="fatal">
+    <h1>Something went wrong</h1>
+    <p>{failed}</p>
+  </main>
+{:else if !store.loaded}
+  <div class="boot"></div>
+{:else if !store.hasLibrary}
+  <Welcome />
+{:else if store.narrow}
+  <div class="stack">
+    {#each ['folders', 'list', 'editor'] as const as p (p)}
+      <div
+        class="page"
+        class:current={store.pane === p}
+        style:transform="translateX({depth[p] === depth[store.pane] ? 0 : depth[p] < depth[store.pane] ? -28 : 100}%)"
+        aria-hidden={store.pane !== p}
+        inert={store.pane !== p}
+      >
+        {#if p === 'folders'}<Sidebar />{:else if p === 'list'}<NoteList />{:else}<EditorPane />{/if}
+      </div>
+    {/each}
+  </div>
+{:else}
+  <div class="shell" class:no-sidebar={sidebarHidden} class:no-list={listHidden}>
+    <div class="col sidebar-col" inert={sidebarHidden}><Sidebar /></div>
+    <div class="col list-col" inert={listHidden}><NoteList /></div>
+    <div class="col editor-col"><EditorPane /></div>
+  </div>
+{/if}
+
+<Overlays />
+{#if store.settingsOpen}<SettingsPanel />{/if}
+
+<style>
+  .boot {
+    height: 100%;
+    background: var(--bg);
+  }
+
+  .fatal {
+    padding: 48px;
+    color: var(--text-muted);
+  }
+
+  .shell {
+    --sidebar-w: 230px;
+    --list-w: 320px;
+    display: grid;
+    grid-template-columns: var(--sidebar-w) var(--list-w) minmax(0, 1fr);
+    height: 100%;
+    transition: grid-template-columns 220ms ease;
+  }
+
+  .shell.no-sidebar {
+    --sidebar-w: 0px;
+  }
+
+  .shell.no-list {
+    --list-w: 0px;
+  }
+
+  .col {
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .sidebar-col {
+    border-right: 1px solid var(--border);
+  }
+
+  .list-col {
+    border-right: 1px solid var(--border);
+  }
+
+  .no-sidebar .sidebar-col,
+  .no-list .list-col {
+    border-right: 0;
+  }
+
+  .stack {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .page {
+    position: absolute;
+    inset: 0;
+    transition:
+      transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      visibility 280ms;
+    visibility: hidden;
+    padding-top: env(safe-area-inset-top);
+    background: var(--bg);
+  }
+
+  .page.current {
+    visibility: visible;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.08);
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    main {
-      animation: none;
+    .shell,
+    .page {
+      transition: none;
     }
   }
 </style>

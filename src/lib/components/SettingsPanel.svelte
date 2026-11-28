@@ -1,0 +1,569 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import { api, call, isTauri, pickFolder, type Settings, type SyncSettings } from '../api'
+  import { store } from '../store.svelte'
+  import Icon from './Icon.svelte'
+
+  const s = $derived(store.settings as Settings)
+
+  const swatches = ['#d9772b', '#c2553a', '#c79a2a', '#5b8c5a', '#3f7cac', '#8a63b8', '#cf5a80', '#6f6a63']
+
+  // ---- sync form (local copy until saved) ----
+  let sync = $state<SyncSettings>({ ...(store.settings as Settings).sync })
+  let secret = $state('')
+  let passphrase = $state('')
+  let deviceName = $state((store.settings as Settings).deviceName)
+  let saved = $state<{ secret: boolean; passphrase: boolean }>({ secret: false, passphrase: false })
+  let syncMsg = $state<{ ok: boolean; text: string } | null>(null)
+  let busy = $state(false)
+  let showHelp = $state(false)
+  let showAdvanced = $state(false)
+  let updateMsg = $state<string | null>(null)
+
+  onMount(() => {
+    call<{ secret: boolean; passphrase: boolean }>('sync_secrets_saved')
+      .then((r) => (saved = r))
+      .catch(() => {})
+  })
+
+  function close() {
+    store.settingsOpen = false
+  }
+
+  async function changeFolder() {
+    const p = await pickFolder(s.notesFolder ?? store.defaultFolder)
+    if (!p) return
+    await store.flushEditor?.()
+    try {
+      await store.chooseFolder(p)
+      store.selectedId = null
+      store.notify('Notes folder changed')
+    } catch (e) {
+      store.showError(e)
+    }
+  }
+
+  function payload() {
+    return {
+      config: { ...sync },
+      secret: secret || null,
+      passphrase: sync.encryption ? passphrase || null : null,
+      deviceName,
+    }
+  }
+
+  async function testConnection() {
+    busy = true
+    syncMsg = null
+    try {
+      const msg = await call<string>('sync_test', payload())
+      syncMsg = { ok: true, text: msg }
+    } catch (e) {
+      syncMsg = { ok: false, text: String(e) }
+    } finally {
+      busy = false
+    }
+  }
+
+  async function saveSync() {
+    busy = true
+    syncMsg = null
+    try {
+      const next = await call<Settings>('sync_configure', payload())
+      store.settings = next
+      secret = ''
+      passphrase = ''
+      saved = await call('sync_secrets_saved')
+      syncMsg = { ok: true, text: sync.provider === 'none' ? 'Sync turned off.' : 'Saved. Syncing now…' }
+    } catch (e) {
+      syncMsg = { ok: false, text: String(e) }
+    } finally {
+      busy = false
+    }
+  }
+
+  async function exportZip() {
+    try {
+      if (!isTauri) return store.notify('Export works in the app')
+      const { save } = await import('@tauri-apps/plugin-dialog')
+      const stamp = new Date().toISOString().slice(0, 10)
+      if (store.info?.platform === 'android') {
+        await call('export_zip_share')
+        return
+      }
+      const path = await save({ defaultPath: `${store.info?.name ?? 'Notes'} ${stamp}.zip`, filters: [{ name: 'Zip', extensions: ['zip'] }] })
+      if (!path) return
+      await store.flushEditor?.()
+      const n = await call<number>('export_zip', { path })
+      store.notify(`Exported ${n} notes`)
+    } catch (e) {
+      store.showError(e)
+    }
+  }
+
+  async function importFolder() {
+    try {
+      const path = await pickFolder()
+      if (!path) return
+      const n = await call<number>('import_folder', { path })
+      store.applySnapshot(await api.listNotes())
+      store.notify(`Imported ${n} note${n === 1 ? '' : 's'}`)
+    } catch (e) {
+      store.showError(e)
+    }
+  }
+
+  async function checkUpdates() {
+    updateMsg = 'Checking…'
+    try {
+      updateMsg = await call<string>('check_for_update')
+    } catch (e) {
+      updateMsg = String(e)
+    }
+  }
+</script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && !store.dialog && close()} />
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="scrim" onclick={close}></div>
+<div class="panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <header>
+    <h2 id="settings-title">Settings</h2>
+    <button class="icon-btn" onclick={close} aria-label="Close settings"><Icon name="x" /></button>
+  </header>
+
+  <div class="content">
+    {#if store.info?.canChooseFolder}
+      <section>
+        <h3>Notes folder</h3>
+        <p class="muted">Every note is a Markdown file in this folder. Folders in the app are real folders here.</p>
+        <div class="path" title={s.notesFolder ?? ''}>{s.notesFolder}</div>
+        <div class="row">
+          <button class="secondary small" onclick={changeFolder}>Change…</button>
+          <button class="secondary small" onclick={() => api.showNotesFolder().catch((e) => store.showError(e))}>Show Notes Folder</button>
+        </div>
+      </section>
+    {/if}
+
+    <section>
+      <h3>Appearance</h3>
+      <div class="field">
+        <span>Theme</span>
+        <div class="segmented" role="radiogroup" aria-label="Theme">
+          {#each [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as [value, label] (value)}
+            <button role="radio" aria-checked={s.theme === value} class:on={s.theme === value} onclick={() => store.updateSettings({ theme: value })}>{label}</button>
+          {/each}
+        </div>
+      </div>
+      <div class="field">
+        <span>Accent colour</span>
+        <div class="swatches" role="radiogroup" aria-label="Accent colour">
+          {#each swatches as c (c)}
+            <button
+              class="swatch"
+              class:on={s.accent.toLowerCase() === c}
+              style:background={c}
+              role="radio"
+              aria-checked={s.accent.toLowerCase() === c}
+              aria-label="Colour {c}"
+              onclick={() => store.updateSettings({ accent: c })}
+            ></button>
+          {/each}
+          <label class="swatch custom" title="Custom colour">
+            <input type="color" value={s.accent} onchange={(e) => store.updateSettings({ accent: e.currentTarget.value })} aria-label="Custom accent colour" />
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h3>Math</h3>
+      <label class="toggle">
+        <input type="checkbox" checked={s.mathEnabled} onchange={(e) => store.updateSettings({ mathEnabled: e.currentTarget.checked })} />
+        <span>Show results for lines ending in “=”</span>
+      </label>
+      <label class="toggle">
+        <input type="checkbox" checked={s.currencyEnabled} disabled={!s.mathEnabled} onchange={(e) => store.updateSettings({ currencyEnabled: e.currentTarget.checked })} />
+        <span>Currency conversion (downloads daily exchange rates)</span>
+      </label>
+      <p class="muted">Try “rent = 1450”, then “rent * 12 =”, “15% of 80 =”, or “5 km to miles =”. Press Tab to write a result into the note. Each note can turn math off from its ••• menu.</p>
+    </section>
+
+    <section>
+      <h3>Sync</h3>
+      <p class="muted">Keep notes in sync between your devices using your own free storage. Nothing is sent anywhere else.</p>
+      <div class="segmented wide" role="radiogroup" aria-label="Sync method">
+        {#each [['none', 'Off'], ['s3', 'Cloudflare R2 / S3'], ['webdav', 'WebDAV']] as [value, label] (value)}
+          <button role="radio" aria-checked={sync.provider === value} class:on={sync.provider === value} onclick={() => (sync.provider = value as SyncSettings['provider'])}>{label}</button>
+        {/each}
+      </div>
+
+      {#if sync.provider === 's3'}
+        <div class="form">
+          <label><span>Endpoint</span><input type="url" bind:value={sync.s3Endpoint} placeholder="https://ACCOUNT_ID.r2.cloudflarestorage.com" spellcheck="false" /></label>
+          <label><span>Bucket</span><input type="text" bind:value={sync.s3Bucket} placeholder="my-notes" spellcheck="false" /></label>
+          <label><span>Access Key ID</span><input type="text" bind:value={sync.s3AccessKey} spellcheck="false" autocomplete="off" /></label>
+          <label><span>Secret Access Key</span><input type="password" bind:value={secret} placeholder={saved.secret ? 'Saved securely — leave empty to keep' : ''} autocomplete="off" /></label>
+          {#if showAdvanced}
+            <label><span>Region</span><input type="text" bind:value={sync.s3Region} placeholder="auto" spellcheck="false" /></label>
+            <label><span>Folder in bucket</span><input type="text" bind:value={sync.s3Prefix} placeholder="(optional)" spellcheck="false" /></label>
+          {:else}
+            <button class="link-btn small-link" onclick={() => (showAdvanced = true)}>Advanced options</button>
+          {/if}
+        </div>
+        <button class="link-btn small-link" onclick={() => (showHelp = !showHelp)}>{showHelp ? 'Hide' : 'How do I get these? (free Cloudflare R2 bucket)'}</button>
+        {#if showHelp}
+          <ol class="help">
+            <li>Go to <b>dash.cloudflare.com</b> and create a free account (or sign in).</li>
+            <li>In the left menu, open <b>R2 Object Storage</b>. The first time, Cloudflare asks you to activate R2 and add a payment method. The free plan includes 10&nbsp;GB, far more than notes need, so you won't be charged.</li>
+            <li>Click <b>Create bucket</b>. Name it e.g. <code>my-notes</code>, keep the default location, and click <b>Create bucket</b>.</li>
+            <li>Go back to <b>R2 Object Storage</b> and click <b>Manage API tokens</b> (top right) → <b>Create API token</b> (or <b>Create Account API token</b>).</li>
+            <li>Give it a name, choose permission <b>Object Read &amp; Write</b>, and under <b>Specify bucket(s)</b> pick only your notes bucket. Click <b>Create</b>.</li>
+            <li>Copy the <b>Access Key ID</b>, the <b>Secret Access Key</b> (shown only once!) and the endpoint that looks like <code>https://…r2.cloudflarestorage.com</code> into the fields above.</li>
+            <li>Click <b>Test Connection</b>, then <b>Save &amp; Sync</b>. Do the same on your other devices with the same details.</li>
+          </ol>
+        {/if}
+      {:else if sync.provider === 'webdav'}
+        <div class="form">
+          <label><span>Server URL</span><input type="url" bind:value={sync.webdavUrl} placeholder="https://example.com/remote.php/dav/files/me/Notes" spellcheck="false" /></label>
+          <label><span>Username</span><input type="text" bind:value={sync.webdavUsername} spellcheck="false" autocomplete="off" /></label>
+          <label><span>Password</span><input type="password" bind:value={secret} placeholder={saved.secret ? 'Saved securely — leave empty to keep' : ''} autocomplete="off" /></label>
+        </div>
+      {/if}
+
+      {#if sync.provider !== 'none'}
+        <label class="toggle">
+          <input type="checkbox" bind:checked={sync.encryption} />
+          <span>End-to-end encryption</span>
+        </label>
+        {#if sync.encryption}
+          <p class="warn">
+            With encryption on, the copy in your storage is scrambled with your passphrase. You (and anyone else) can
+            no longer read or download the notes from the bucket directly: only this app, with the same passphrase on
+            every device, can read them. If you forget the passphrase, the synced copy can't be recovered (your local
+            notes are not affected).
+          </p>
+          <label class="form-line"><span>Passphrase</span><input type="password" bind:value={passphrase} placeholder={saved.passphrase ? 'Saved securely — leave empty to keep' : 'At least 8 characters'} autocomplete="new-password" /></label>
+        {/if}
+        <label class="form-line"><span>This device's name</span><input type="text" bind:value={deviceName} placeholder="Laptop" /></label>
+      {/if}
+
+      <div class="row">
+        {#if sync.provider !== 'none'}
+          <button class="secondary small" onclick={testConnection} disabled={busy}>Test Connection</button>
+        {/if}
+        <button class="primary small" onclick={saveSync} disabled={busy}>{sync.provider === 'none' ? 'Save' : 'Save & Sync'}</button>
+      </div>
+      {#if syncMsg}<p class={syncMsg.ok ? 'ok' : 'err'} role="status">{syncMsg.text}</p>{/if}
+    </section>
+
+    <section>
+      <h3>Import &amp; export</h3>
+      <div class="row">
+        <button class="secondary small" onclick={exportZip}><Icon name="download" size={15} /> Export Everything as .zip</button>
+        {#if store.info?.canChooseFolder}
+          <button class="secondary small" onclick={importFolder}><Icon name="upload" size={15} /> Import a Folder of .md Files</button>
+        {/if}
+      </div>
+    </section>
+
+    <section>
+      <h3>About</h3>
+      <p class="muted">{store.info?.name} {store.info?.version}</p>
+      {#if store.info?.canChooseFolder}
+        <div class="row">
+          <button class="secondary small" onclick={checkUpdates}>Check for Updates</button>
+          {#if updateMsg}<span class="muted">{updateMsg}</span>{/if}
+        </div>
+      {/if}
+    </section>
+  </div>
+</div>
+
+<style>
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(0, 0, 0, 0.28);
+    animation: fade 160ms ease-out;
+  }
+
+  .panel {
+    position: fixed;
+    z-index: 31;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(560px, calc(100vw - 24px));
+    max-height: min(760px, calc(100vh - 40px));
+    display: flex;
+    flex-direction: column;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-lg);
+    animation: pop 180ms ease-out;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 14px 6px 22px;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+
+  .content {
+    overflow-y: auto;
+    padding: 0 22px 22px;
+  }
+
+  section {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  section:last-child {
+    border-bottom: 0;
+  }
+
+  h3 {
+    margin: 0 0 8px;
+    font-size: 0.95rem;
+  }
+
+  .muted {
+    margin: 0 0 10px;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    line-height: 1.5;
+  }
+
+  .path {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--field);
+    font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    font-size: 0.8rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-bottom: 10px;
+    user-select: text;
+  }
+
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .row button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 8px 0;
+    font-size: 0.9rem;
+  }
+
+  .segmented {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 9px;
+    background: var(--field);
+  }
+
+  .segmented.wide {
+    display: flex;
+    margin-bottom: 12px;
+  }
+
+  .segmented.wide button {
+    flex: 1;
+  }
+
+  .segmented button {
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+
+  .segmented button.on {
+    background: var(--surface);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+    font-weight: 600;
+  }
+
+  .swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .swatch {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  }
+
+  .swatch.on {
+    box-shadow:
+      0 0 0 2px var(--surface),
+      0 0 0 4px var(--text-muted);
+  }
+
+  .swatch.custom {
+    position: relative;
+    overflow: hidden;
+    background: conic-gradient(#e66, #ec6, #6c6, #6ce, #66e, #c6e, #e66);
+  }
+
+  .swatch.custom input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 8px 0;
+    font-size: 0.9rem;
+  }
+
+  .toggle input {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent);
+  }
+
+  .form {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .form label,
+  .form-line {
+    display: grid;
+    grid-template-columns: 140px 1fr;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+  }
+
+  .form-line {
+    margin: 8px 0;
+  }
+
+  .form input,
+  .form-line input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .small-link {
+    font-size: 0.82rem;
+    font-weight: 500;
+    justify-self: start;
+  }
+
+  .help {
+    margin: 10px 0;
+    padding-left: 20px;
+    font-size: 0.85rem;
+    line-height: 1.55;
+    color: var(--text);
+  }
+
+  .help li {
+    margin-bottom: 6px;
+  }
+
+  .help code {
+    font-size: 0.8rem;
+  }
+
+  .warn {
+    margin: 4px 0 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    font-size: 0.83rem;
+    line-height: 1.5;
+  }
+
+  .ok,
+  .err {
+    margin: 10px 0 0;
+    font-size: 0.85rem;
+  }
+
+  .ok {
+    color: var(--text-muted);
+  }
+
+  .err {
+    color: var(--danger);
+    user-select: text;
+  }
+
+  @media (max-width: 520px) {
+    .form label,
+    .form-line {
+      grid-template-columns: 1fr;
+      gap: 4px;
+    }
+
+    .panel {
+      width: 100vw;
+      max-height: 100vh;
+      height: 100%;
+      border-radius: 0;
+      top: 0;
+      left: 0;
+      transform: none;
+      padding-top: env(safe-area-inset-top);
+    }
+  }
+
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes pop {
+    from {
+      opacity: 0;
+      scale: 0.98;
+    }
+  }
+</style>

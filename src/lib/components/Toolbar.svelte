@@ -1,0 +1,124 @@
+<script lang="ts">
+  import type { ActiveState, BlockType, ListType, NotterEditor } from '../editor'
+  import { store } from '../store.svelte'
+  import Icon from './Icon.svelte'
+
+  let {
+    editor,
+    active,
+    onlink,
+    onimage,
+    compact,
+  }: {
+    editor: NotterEditor | null
+    active: ActiveState | null
+    onlink: () => void
+    onimage: () => void
+    compact: boolean
+  } = $props()
+
+  const blocks: { type: BlockType; label: string }[] = [
+    { type: 'title', label: 'Title' },
+    { type: 'heading', label: 'Heading' },
+    { type: 'subheading', label: 'Subheading' },
+    { type: 'body', label: 'Body' },
+    { type: 'mono', label: 'Monospaced' },
+  ]
+
+  const lists: { type: ListType; icon: string; label: string }[] = [
+    { type: 'bulleted', icon: 'list-bullet', label: 'Bulleted list' },
+    { type: 'dashed', icon: 'list-dash', label: 'Dashed list' },
+    { type: 'numbered', icon: 'list-number', label: 'Numbered list' },
+  ]
+
+  const isMac = $derived(store.info?.platform === 'macos')
+  const mod = $derived(isMac ? '⌘' : 'Ctrl+')
+
+  function blockMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    store.menu = {
+      x: r.left,
+      y: r.bottom + 4,
+      items: blocks.map((b) => ({
+        label: (active?.block === b.type ? '✓ ' : ' ') + b.label,
+        action: () => {
+          editor?.setBlock(b.type)
+          editor?.focus()
+        },
+      })),
+    }
+  }
+
+  function run(fn: (ed: NotterEditor) => void) {
+    return () => {
+      if (editor) fn(editor)
+    }
+  }
+</script>
+
+<!-- Clicking a button must not take focus (and the selection) away from the note. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div class="toolbar" class:compact role="toolbar" aria-label="Formatting" tabindex="-1" onmousedown={(e) => e.preventDefault()}>
+  <button class="icon-btn text" onclick={blockMenu} aria-label="Text style" title="Text style">
+    <span class="aa">Aa</span>
+  </button>
+  <span class="sep"></span>
+  <button class="icon-btn text" class:active={active?.bold} onclick={run((ed) => ed.toggleMark('bold'))} aria-label="Bold" aria-pressed={active?.bold} title="Bold ({mod}B)"><b>B</b></button>
+  <button class="icon-btn text" class:active={active?.italic} onclick={run((ed) => ed.toggleMark('italic'))} aria-label="Italic" aria-pressed={active?.italic} title="Italic ({mod}I)"><i>I</i></button>
+  <button class="icon-btn text" class:active={active?.underline} onclick={run((ed) => ed.toggleMark('underline'))} aria-label="Underline" aria-pressed={active?.underline} title="Underline ({mod}U)"><u>U</u></button>
+  <button class="icon-btn text" class:active={active?.strike} onclick={run((ed) => ed.toggleMark('strike'))} aria-label="Strikethrough" aria-pressed={active?.strike} title="Strikethrough"><s>S</s></button>
+  <span class="sep"></span>
+  <button class="icon-btn" class:active={active?.list === 'checklist'} onclick={run((ed) => ed.toggleList('checklist'))} aria-label="Checklist" aria-pressed={active?.list === 'checklist'} title="Checklist ({mod}Shift+L)"><Icon name="checklist" /></button>
+  {#each lists as l (l.type)}
+    <button class="icon-btn" class:active={active?.list === l.type} onclick={run((ed) => ed.toggleList(l.type))} aria-label={l.label} aria-pressed={active?.list === l.type} title={l.label}><Icon name={l.icon} /></button>
+  {/each}
+  <span class="sep"></span>
+  <button class="icon-btn" onclick={run((ed) => ed.insertTable(3, 3))} aria-label="Insert table" title="Table"><Icon name="table" /></button>
+  <button class="icon-btn" class:active={active?.link} onclick={onlink} aria-label="Link" title="Link"><Icon name="link" /></button>
+  <button class="icon-btn" onclick={onimage} aria-label="Insert image" title="Image"><Icon name="image" /></button>
+  {#if !compact}
+    <span class="sep"></span>
+    <button class="icon-btn" disabled={!active?.canUndo} onclick={run((ed) => ed.undo())} aria-label="Undo" title="Undo ({mod}Z)"><Icon name="undo" /></button>
+    <button class="icon-btn" disabled={!active?.canRedo} onclick={run((ed) => ed.redo())} aria-label="Redo" title="Redo"><Icon name="redo" /></button>
+  {/if}
+</div>
+
+<style>
+  .toolbar {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .toolbar.compact {
+    justify-content: flex-start;
+  }
+
+  .text {
+    font-size: 0.98rem;
+    color: var(--text-muted);
+  }
+
+  .aa {
+    font-weight: 600;
+    font-size: 0.95rem;
+    letter-spacing: -0.02em;
+  }
+
+  .sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    background: var(--border);
+    flex-shrink: 0;
+  }
+</style>

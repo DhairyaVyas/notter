@@ -248,3 +248,16 @@ pub async fn show_notes_folder(app: AppHandle, state: State<'_, AppState>, id: O
             .map_err(err),
     }
 }
+
+/// Writes the whole notes folder into a .zip file. Returns the number of notes.
+#[tauri::command]
+pub async fn export_zip(state: State<'_, AppState>, path: String) -> CmdResult<usize> {
+    let root = state.library()?.lock().map_err(err)?.root().to_path_buf();
+    notter_core::archive::export_zip(&root, std::path::Path::new(&path)).map_err(err)
+}
+
+/// Copies a folder of Markdown files into the notes folder. Returns the number of notes.
+#[tauri::command]
+pub async fn import_folder(state: State<'_, AppState>, path: String) -> CmdResult<usize> {
+    with_lib(&state, |l| notter_core::archive::import_folder(l, std::path::Path::new(&path)))
+}

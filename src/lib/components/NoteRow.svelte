@@ -1,0 +1,248 @@
+<script lang="ts">
+  import type { NoteMeta } from '../api'
+  import { daysLeft, rowDate } from '../dates'
+  import { highlight } from '../text'
+  import Icon from './Icon.svelte'
+
+  let {
+    note,
+    snippet,
+    selected,
+    terms,
+    swipeable,
+    onselect,
+    onmenu,
+    onpin,
+    ondelete,
+  }: {
+    note: NoteMeta
+    snippet: string | null
+    selected: boolean
+    terms: string[]
+    swipeable: boolean
+    onselect: () => void
+    onmenu: (x: number, y: number) => void
+    onpin: () => void
+    ondelete: () => void
+  } = $props()
+
+  const title = $derived(note.title || 'New Note')
+  const secondLine = $derived(snippet ?? (note.preview || 'No additional text'))
+  const date = $derived(
+    note.deleted != null ? `${daysLeft(note.deleted)} days` : rowDate(note.updated),
+  )
+
+  // Swipe (touch): right = pin, left = delete.
+  let dx = $state(0)
+  let dragging = $state(false)
+  let start: { x: number; y: number; id: number } | null = null
+  let horizontal = false
+  const THRESHOLD = 80
+
+  function down(e: PointerEvent) {
+    if (!swipeable || e.pointerType === 'mouse') return
+    start = { x: e.clientX, y: e.clientY, id: e.pointerId }
+    horizontal = false
+  }
+  function move(e: PointerEvent) {
+    if (!start || e.pointerId !== start.id) return
+    const mx = e.clientX - start.x
+    const my = e.clientY - start.y
+    if (!horizontal) {
+      if (Math.abs(my) > 10) {
+        start = null
+        return
+      }
+      if (Math.abs(mx) < 10) return
+      horizontal = true
+      dragging = true
+      ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    }
+    dx = Math.max(-140, Math.min(140, mx))
+  }
+  function up() {
+    if (!start) return
+    start = null
+    if (dragging) {
+      if (dx > THRESHOLD) onpin()
+      else if (dx < -THRESHOLD) ondelete()
+    }
+    dragging = false
+    dx = 0
+  }
+  function click(e: MouseEvent) {
+    if (horizontal) {
+      e.preventDefault()
+      horizontal = false
+      return
+    }
+    onselect()
+  }
+  function dragstart(e: DragEvent) {
+    e.dataTransfer?.setData('application/x-notter-note', note.id)
+    e.dataTransfer?.setData('text/plain', title)
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+  }
+</script>
+
+<div class="wrap" class:swiping={dragging}>
+  {#if dragging}
+    <div class="action pin" class:armed={dx > THRESHOLD} style:opacity={Math.min(1, dx / THRESHOLD)}>
+      <Icon name={note.pinned ? 'unpin' : 'pin'} size={20} />
+    </div>
+    <div class="action del" class:armed={dx < -THRESHOLD} style:opacity={Math.min(1, -dx / THRESHOLD)}>
+      <Icon name="trash" size={20} />
+    </div>
+  {/if}
+  <div
+    class="row"
+    class:selected
+    role="option"
+    aria-selected={selected}
+    tabindex={selected ? 0 : -1}
+    draggable={note.deleted == null && !swipeable}
+    style:transform={dx ? `translateX(${dx}px)` : undefined}
+    onclick={click}
+    onkeydown={(e) => e.key === 'Enter' && onselect()}
+    oncontextmenu={(e) => {
+      e.preventDefault()
+      onmenu(e.clientX, e.clientY)
+    }}
+    onpointerdown={down}
+    onpointermove={move}
+    onpointerup={up}
+    onpointercancel={up}
+    ondragstart={dragstart}
+    data-note-id={note.id}
+  >
+    <div class="title">
+      {#if note.pinned && note.deleted == null}<span class="pin-dot" aria-label="Pinned"><Icon name="pin" size={12} stroke={2} /></span>{/if}
+      {#each highlight(title, terms) as seg, i (i)}{#if seg.match}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
+    </div>
+    <div class="meta">
+      <span class="date">{date}</span>
+      <span class="preview">
+        {#each highlight(secondLine, terms) as seg, i (i)}{#if seg.match}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
+      </span>
+    </div>
+  </div>
+</div>
+
+<style>
+  .wrap {
+    position: relative;
+    height: 100%;
+    padding: 0 8px;
+    overflow: hidden;
+  }
+
+  .row {
+    position: relative;
+    height: calc(100% - 2px);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 0 12px;
+    border-radius: var(--radius);
+    cursor: default;
+    background: var(--list-bg);
+    transition:
+      background-color 120ms ease,
+      transform 180ms ease;
+    outline: none;
+  }
+
+  .swiping .row {
+    transition: none;
+  }
+
+  .row:hover {
+    background: var(--hover);
+  }
+
+  .row.selected {
+    background: var(--selected);
+  }
+
+  .row:focus-visible {
+    box-shadow: 0 0 0 2px var(--accent) inset;
+  }
+
+  .title {
+    font-weight: 600;
+    font-size: 0.95rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text);
+  }
+
+  .pin-dot {
+    color: var(--accent);
+    margin-right: 4px;
+    vertical-align: -1px;
+    display: inline-flex;
+  }
+
+  .meta {
+    display: flex;
+    gap: 8px;
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .date {
+    color: var(--text);
+    opacity: 0.75;
+    flex-shrink: 0;
+  }
+
+  .preview {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  mark {
+    background: var(--mark);
+    color: inherit;
+    border-radius: 3px;
+    padding: 0 1px;
+  }
+
+  .action {
+    position: absolute;
+    top: 0;
+    bottom: 2px;
+    width: 50%;
+    display: flex;
+    align-items: center;
+    padding: 0 26px;
+    color: white;
+    border-radius: var(--radius);
+    transition: filter 120ms;
+  }
+
+  .action.pin {
+    left: 8px;
+    background: var(--accent);
+  }
+
+  .action.del {
+    right: 8px;
+    justify-content: flex-end;
+    background: var(--danger);
+  }
+
+  .action.armed {
+    filter: brightness(1.1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .row {
+      transition: none;
+    }
+  }
+</style>

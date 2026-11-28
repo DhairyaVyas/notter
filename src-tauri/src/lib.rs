@@ -94,6 +94,8 @@ pub fn run() {
             commands::search,
             commands::save_attachment,
             commands::show_notes_folder,
+            commands::export_zip,
+            commands::import_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");

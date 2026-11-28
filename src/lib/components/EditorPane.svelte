@@ -1,0 +1,459 @@
+<script lang="ts">
+  import { onDestroy, tick } from 'svelte'
+  import { api, call, isTauri, openExternal, type NoteDoc } from '../api'
+  import { longDate } from '../dates'
+  import { createEditor, type ActiveState, type NotterEditor } from '../editor'
+  import { store, type MenuItem } from '../store.svelte'
+  import Icon from './Icon.svelte'
+  import Toolbar from './Toolbar.svelte'
+
+  let host: HTMLDivElement | undefined = $state()
+  let scroller: HTMLDivElement | undefined = $state()
+  let editor: NotterEditor | null = null
+  let doc = $state<NoteDoc | null>(null)
+  let active = $state<ActiveState | null>(null)
+  let loadingId: string | null = null
+  let lastSaved = ''
+  let dirty = false
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let saving: Promise<void> = Promise.resolve()
+  let unsubSelection: (() => void) | null = null
+
+  // Find in note
+  let findQuery = $state('')
+  let findCount = $state(0)
+  let findInput: HTMLInputElement | undefined = $state()
+
+  let convertFileSrc: ((p: string) => string) | null = null
+  if (isTauri) void import('@tauri-apps/api/core').then((m) => (convertFileSrc = m.convertFileSrc))
+
+  const meta = $derived(store.selected)
+  const readOnly = $derived(meta?.deleted != null)
+  const mathOn = $derived(!!store.settings?.mathEnabled && meta?.math !== false)
+
+  // ---- loading & saving -----------------------------------------------------
+
+  $effect(() => {
+    const id = store.selectedId
+    void load(id)
+  })
+
+  async function load(id: string | null) {
+    if (doc?.id === id && editor) return
+    loadingId = id
+    await saving
+    destroyEditor()
+    doc = null
+    if (!id) return
+    let d: NoteDoc
+    try {
+      d = await api.readNote(id)
+    } catch (e) {
+      store.showError(e)
+      return
+    }
+    if (loadingId !== id || !host) return
+    doc = d
+    lastSaved = d.body
+    dirty = false
+    await tick()
+    if (!host || loadingId !== id) return
+    editor = createEditor({
+      element: host,
+      markdown: d.body,
+      resolveImage,
+      onChange,
+      onImageFile,
+      openLink: (href) => void openExternal(href).catch((e) => store.showError(e)),
+      evaluateMath: (lines) => call<{ line: number; result: string }[]>('math_eval', { lines }),
+      mathEnabled: mathOn,
+      placeholder: 'Start writing…',
+    })
+    editor.setEditable?.(d.deleted == null)
+    unsubSelection = editor.onSelectionUpdate(() => (active = editor?.active() ?? null))
+    active = editor.active()
+    applyHighlight()
+    scroller?.scrollTo({ top: 0 })
+    // A brand-new note: put the cursor in it.
+    if (!d.body.trim() && d.deleted == null) editor.focus(true)
+  }
+
+  function destroyEditor() {
+    clearTimeout(saveTimer)
+    unsubSelection?.()
+    unsubSelection = null
+    editor?.destroy()
+    editor = null
+    active = null
+    if (host) host.innerHTML = ''
+  }
+
+  function onChange() {
+    dirty = true
+    active = editor?.active() ?? null
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => void flush(), 600)
+  }
+
+  /** Saves pending edits now (autosave, note switch, app close). */
+  async function flush(): Promise<void> {
+    clearTimeout(saveTimer)
+    if (!dirty || !editor || !doc) return saving
+    dirty = false
+    const id = doc.id
+    const body = editor.getMarkdown()
+    if (body === lastSaved) return saving
+    lastSaved = body
+    saving = saving.then(async () => {
+      try {
+        const m = await api.saveNote(id, body)
+        store.upsert(m)
+        if (doc?.id === id) doc = { ...doc, ...m, body }
+      } catch (e) {
+        dirty = true
+        store.showError(`Couldn't save: ${e}`)
+      }
+    })
+    return saving
+  }
+
+  store.flushEditor = flush
+
+  onDestroy(() => {
+    void flush()
+    destroyEditor()
+    if (store.flushEditor === flush) store.flushEditor = null
+  })
+
+  // Another program (or sync) changed the open note: reload it if we have no unsaved edits.
+  $effect(() => {
+    const ext = store.externalChanges
+    if (!doc || !editor || !ext.ids.has(doc.id) || dirty) return
+    const id = doc.id
+    void api
+      .readNote(id)
+      .then((d) => {
+        if (doc?.id !== id || !editor || dirty) return
+        if (d.body !== lastSaved) {
+          editor.setMarkdown(d.body)
+          lastSaved = d.body
+        }
+        doc = d
+      })
+      .catch(() => {})
+  })
+
+  // Math on/off.
+  $effect(() => {
+    editor?.setMathEnabled(mathOn)
+  })
+
+  // Trash notes are read-only.
+  $effect(() => {
+    editor?.setEditable?.(!readOnly)
+  })
+
+  // ---- images & links -----------------------------------------------------------
+
+  function resolveImage(src: string): string {
+    if (/^(https?|data|blob|asset):/i.test(src) || !doc) return src
+    if (!isTauri || !convertFileSrc) return src
+    const sep = doc.dir.includes('\\') ? '\\' : '/'
+    const parts = doc.dir.split(/[\\/]/)
+    for (const seg of decodeURI(src).split('/')) {
+      if (seg === '..') parts.pop()
+      else if (seg && seg !== '.') parts.push(seg)
+    }
+    return convertFileSrc(parts.join(sep))
+  }
+
+  async function onImageFile(file: File): Promise<string | null> {
+    if (!doc) return null
+    const ext = (file.name.split('.').pop() || file.type.split('/')[1] || 'png').toLowerCase()
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      return await api.saveAttachment(doc.id, bytes, ext)
+    } catch (e) {
+      store.showError(`Couldn't add the image: ${e}`)
+      return null
+    }
+  }
+
+  async function pickImage() {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = 'image/*'
+    input.onchange = async () => {
+      const f = input.files?.[0]
+      if (!f) return
+      const src = await onImageFile(f)
+      if (src) editor?.insertImage(src)
+    }
+    input.click()
+  }
+
+  async function addLink() {
+    if (!editor) return
+    const url = await store.ask({
+      title: active?.link ? 'Edit Link' : 'Add Link',
+      input: '',
+      placeholder: 'https://example.com',
+      confirm: active?.link ? 'Save' : 'Add',
+    })
+    if (url === null) return
+    const trimmed = url.trim()
+    editor.setLink(trimmed ? (/^[a-z]+:/i.test(trimmed) ? trimmed : `https://${trimmed}`) : null)
+    editor.focus()
+  }
+
+  // ---- find in note & search highlighting ----------------------------------------------
+
+  function applyHighlight() {
+    if (!editor) return
+    if (store.findOpen && findQuery) findCount = editor.setHighlight(findQuery).count
+    else if (!store.findOpen && store.query.trim()) editor.setHighlight(store.query)
+    else editor.clearHighlight()
+  }
+
+  $effect(() => {
+    void store.query
+    void store.findOpen
+    void findQuery
+    applyHighlight()
+    if (store.findOpen) void tick().then(() => findInput?.focus())
+  })
+
+  function findKey(e: KeyboardEvent) {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      if (e.shiftKey) editor?.findPrev()
+      else editor?.findNext()
+    } else if (e.key === 'Escape') {
+      closeFind()
+    }
+  }
+
+  function closeFind() {
+    store.findOpen = false
+    findQuery = ''
+    findCount = 0
+    editor?.focus()
+  }
+
+  // ---- note actions -------------------------------------------------------------------
+
+  function moreMenu(e: MouseEvent) {
+    if (!meta) return
+    const id = meta.id
+    const items: MenuItem[] = readOnly
+      ? [
+          { label: 'Restore', icon: 'restore', action: () => void store.restoreNote(id) },
+          { label: 'Delete Permanently', icon: 'trash', danger: true, action: () => void store.deleteNote(id) },
+        ]
+      : [
+          { label: meta.pinned ? 'Unpin Note' : 'Pin Note', icon: meta.pinned ? 'unpin' : 'pin', action: () => void store.togglePin(id) },
+          { label: 'Move to…', icon: 'move', action: () => (store.moveTarget = id) },
+          { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
+          {
+            label: meta.math === false ? 'Turn Math On for This Note' : 'Turn Math Off for This Note',
+            icon: 'calc',
+            disabled: !store.settings?.mathEnabled,
+            action: () => void store.setNoteMath(id, meta.math === false ? null : false),
+          },
+          ...(store.info?.canChooseFolder
+            ? [
+                {
+                  label: 'Show in File Manager',
+                  icon: 'folder-open',
+                  action: () => void flush().then(() => api.showNotesFolder(id).catch((err) => store.showError(err))),
+                },
+              ]
+            : []),
+          { label: 'Delete Note', icon: 'trash', danger: true, action: () => void store.deleteNote(id) },
+        ]
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    store.menu = { x: r.right - 220, y: r.bottom + 4, items }
+  }
+</script>
+
+<section class="editor-pane" aria-label="Note">
+  <header class="bar">
+    {#if store.narrow}
+      <button
+        class="icon-btn back"
+        onclick={() => {
+          void flush()
+          store.findOpen = false
+          store.pane = 'list'
+        }}
+        aria-label="Back to notes"
+      >
+        <Icon name="chevron-left" size={22} /><span>Notes</span>
+      </button>
+    {:else}
+      <button
+        class="icon-btn"
+        class:active={!store.settings?.listCollapsed}
+        onclick={() => store.updateSettings({ listCollapsed: !store.settings?.listCollapsed })}
+        aria-label={store.settings?.listCollapsed ? 'Show note list' : 'Hide note list'}
+        title={store.settings?.listCollapsed ? 'Show note list' : 'Hide note list'}
+      >
+        <Icon name="list" />
+      </button>
+    {/if}
+
+    {#if meta && !readOnly}
+      <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} compact={store.narrow} />
+    {:else}
+      <div class="spacer"></div>
+    {/if}
+
+    {#if store.settings?.listCollapsed && !store.narrow}
+      <button class="icon-btn" onclick={() => store.newNote()} aria-label="New note" title="New note"><Icon name="compose" /></button>
+    {/if}
+    {#if meta}
+      <button class="icon-btn" onclick={moreMenu} aria-label="More actions" title="More"><Icon name="more" size={20} stroke={2.4} /></button>
+    {/if}
+  </header>
+
+  {#if store.findOpen && meta}
+    <div class="find" role="search">
+      <Icon name="search" size={15} />
+      <input
+        bind:this={findInput}
+        bind:value={findQuery}
+        onkeydown={findKey}
+        placeholder="Find in note"
+        aria-label="Find in note"
+        spellcheck="false"
+      />
+      <span class="find-count">{findQuery ? `${findCount} found` : ''}</span>
+      <button class="icon-btn small" onclick={() => editor?.findPrev()} aria-label="Previous match" disabled={!findCount}><Icon name="arrow-up" size={15} /></button>
+      <button class="icon-btn small" onclick={() => editor?.findNext()} aria-label="Next match" disabled={!findCount}><Icon name="arrow-down" size={15} /></button>
+      <button class="link-btn" onclick={closeFind}>Done</button>
+    </div>
+  {/if}
+
+  {#if readOnly && meta}
+    <div class="banner">
+      <span>This note is in Recently Deleted.</span>
+      <button class="primary small" onclick={() => store.restoreNote(meta.id)}>Restore</button>
+    </div>
+  {/if}
+
+  <div class="scroller" bind:this={scroller}>
+    {#if meta}
+      <div class="date">{longDate(meta.updated)}</div>
+    {:else}
+      <div class="empty">
+        {#if store.orderedIds.length}Select a note{:else}{''}{/if}
+      </div>
+    {/if}
+    <div class="host" class:hidden={!meta} bind:this={host}></div>
+  </div>
+</section>
+
+<style>
+  .editor-pane {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: var(--editor-bg);
+    min-width: 0;
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 10px 10px 6px;
+    min-height: 52px;
+  }
+
+  .back {
+    width: auto;
+    padding: 0 6px 0 0;
+    gap: 0;
+    color: var(--accent);
+    font-size: 0.95rem;
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .find {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 16px 6px;
+    padding: 4px 6px 4px 10px;
+    border-radius: 9px;
+    background: var(--field);
+    color: var(--text-muted);
+    animation: drop 140ms ease-out;
+  }
+
+  .find input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    height: 26px;
+    padding: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.9rem;
+    outline: none;
+    box-shadow: none;
+  }
+
+  .find-count {
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+
+  .banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin: 0 16px 6px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    font-size: 0.88rem;
+  }
+
+  .scroller {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 40vh;
+  }
+
+  .date {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    padding: 4px 0 2px;
+  }
+
+  .empty {
+    height: 60%;
+    display: grid;
+    place-items: center;
+    color: var(--text-muted);
+  }
+
+  .host.hidden {
+    display: none;
+  }
+
+  @keyframes drop {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+</style>

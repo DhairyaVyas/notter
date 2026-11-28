@@ -4,6 +4,7 @@
 //! the search index, sync and math. It has no dependency on Tauri, so it can be
 //! tested on its own with `cargo test -p notter-core`.
 
+pub mod archive;
 pub mod fold;
 pub mod index;
 pub mod library;

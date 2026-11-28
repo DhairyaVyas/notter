@@ -1,0 +1,465 @@
+// Central app state (Svelte 5 runes) and the actions the UI performs.
+
+import {
+  api,
+  listen,
+  type AppInfo,
+  type Changes,
+  type NoteMeta,
+  type SearchHit,
+  type Settings,
+  type Snapshot,
+} from './api'
+import { groupLabel } from './dates'
+
+export type View = { kind: 'all' } | { kind: 'folder'; path: string } | { kind: 'trash' }
+
+export type ListItem =
+  | { kind: 'header'; key: string; label: string }
+  | { kind: 'note'; key: string; note: NoteMeta; snippet: string | null }
+
+export interface MenuItem {
+  label: string
+  icon?: string
+  danger?: boolean
+  disabled?: boolean
+  action: () => void
+}
+
+export interface DialogRequest {
+  title: string
+  message?: string
+  input?: string
+  placeholder?: string
+  confirm: string
+  danger?: boolean
+  resolve: (value: string | null) => void
+}
+
+export interface FolderNode {
+  path: string
+  name: string
+  depth: number
+  children: FolderNode[]
+}
+
+export type Pane = 'folders' | 'list' | 'editor'
+
+function inView(m: NoteMeta, view: View): boolean {
+  if (view.kind === 'trash') return m.deleted != null
+  if (m.deleted != null) return false
+  return view.kind === 'all' || m.folder === view.path
+}
+
+export function folderName(path: string): string {
+  return path.split('/').pop() || path
+}
+
+export function viewTitle(view: View): string {
+  if (view.kind === 'all') return 'All Notes'
+  if (view.kind === 'trash') return 'Recently Deleted'
+  return folderName(view.path)
+}
+
+function buildTree(paths: string[]): FolderNode[] {
+  const roots: FolderNode[] = []
+  const byPath = new Map<string, FolderNode>()
+  for (const path of [...paths].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }))) {
+    const parts = path.split('/')
+    const node: FolderNode = { path, name: parts[parts.length - 1], depth: parts.length - 1, children: [] }
+    byPath.set(path, node)
+    const parent = byPath.get(parts.slice(0, -1).join('/'))
+    if (parent) parent.children.push(node)
+    else roots.push(node)
+  }
+  return roots
+}
+
+class Store {
+  info = $state<AppInfo | null>(null)
+  settings = $state<Settings | null>(null)
+  defaultFolder = $state('')
+  loaded = $state(false)
+  hasLibrary = $state(false)
+  notes = $state.raw(new Map<string, NoteMeta>())
+  folders = $state.raw<string[]>([])
+  view = $state<View>({ kind: 'all' })
+  selectedId = $state<string | null>(null)
+  query = $state('')
+  hits = $state.raw<SearchHit[] | null>(null)
+  narrow = $state(false)
+  pane = $state<Pane>('list')
+  /** Ids changed by something other than this window (other program, sync). */
+  externalChanges = $state.raw<{ ids: Set<string>; seq: number }>({ ids: new Set(), seq: 0 })
+  toast = $state<{ text: string; seq: number } | null>(null)
+  menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  dialog = $state<DialogRequest | null>(null)
+  moveTarget = $state<string | null>(null)
+  settingsOpen = $state(false)
+  findOpen = $state(false)
+  /** Set by the search box so shortcuts can focus it. */
+  focusSearch: (() => void) | null = null
+  /** Set by the editor pane: saves pending edits now. */
+  flushEditor: (() => Promise<void>) | null = null
+
+  private searchSeq = 0
+  private createdHere = new Set<string>()
+
+  selected = $derived(this.selectedId ? (this.notes.get(this.selectedId) ?? null) : null)
+
+  tree = $derived(buildTree(this.folders))
+
+  counts = $derived.by(() => {
+    const folder = new Map<string, number>()
+    let all = 0
+    let trash = 0
+    for (const m of this.notes.values()) {
+      if (m.deleted != null) {
+        trash++
+        continue
+      }
+      all++
+      folder.set(m.folder, (folder.get(m.folder) ?? 0) + 1)
+    }
+    return { all, trash, folder }
+  })
+
+  items = $derived.by((): ListItem[] => {
+    const view = this.view
+    const out: ListItem[] = []
+    if (this.hits) {
+      const top: ListItem[] = []
+      const rest: ListItem[] = []
+      for (const h of this.hits) {
+        const note = this.notes.get(h.id)
+        if (!note || !inView(note, view)) continue
+        ;(h.titleMatch ? top : rest).push({ kind: 'note', key: note.id, note, snippet: h.snippet })
+      }
+      if (top.length) out.push({ kind: 'header', key: 'h-top', label: 'Top Hits' }, ...top)
+      if (rest.length) out.push({ kind: 'header', key: 'h-rest', label: top.length ? 'Other Notes' : 'Notes' }, ...rest)
+      return out
+    }
+    const list = [...this.notes.values()].filter((m) => inView(m, view))
+    if (view.kind === 'trash') {
+      list.sort((a, b) => (b.deleted ?? 0) - (a.deleted ?? 0))
+    } else {
+      list.sort((a, b) => b.updated - a.updated)
+      const pinned = list.filter((m) => m.pinned)
+      if (pinned.length) {
+        out.push({ kind: 'header', key: 'h-pinned', label: 'Pinned' })
+        for (const note of pinned) out.push({ kind: 'note', key: note.id, note, snippet: null })
+      }
+    }
+    let last = ''
+    const now = Date.now()
+    for (const note of list) {
+      if (view.kind !== 'trash' && note.pinned) continue
+      const label = groupLabel(view.kind === 'trash' ? (note.deleted ?? note.updated) : note.updated, now)
+      if (label !== last) {
+        out.push({ kind: 'header', key: `h-${label}`, label })
+        last = label
+      }
+      out.push({ kind: 'note', key: note.id, note, snippet: null })
+    }
+    return out
+  })
+
+  /** Note ids in list order (for keyboard navigation). */
+  orderedIds = $derived(this.items.flatMap((i) => (i.kind === 'note' ? [i.note.id] : [])))
+
+  // -- startup -----------------------------------------------------------------
+
+  async init(): Promise<void> {
+    const b = await api.bootstrap()
+    this.info = b.info
+    this.settings = b.settings
+    this.defaultFolder = b.defaultFolder
+    if (b.library) this.applySnapshot(b.library)
+    this.hasLibrary = !!b.library
+    this.loaded = true
+    await listen<Changes>('library-changed', (c) => void this.onExternalChange(c))
+  }
+
+  applySnapshot(s: Snapshot): void {
+    this.notes = new Map(s.notes.map((m) => [m.id, m]))
+    this.folders = s.folders
+    if (this.view.kind === 'folder' && !s.folders.includes(this.view.path)) this.view = { kind: 'all' }
+    if (this.selectedId && !this.notes.has(this.selectedId)) this.selectedId = null
+  }
+
+  private async onExternalChange(c: Changes): Promise<void> {
+    const snap = await api.listNotes()
+    this.applySnapshot(snap)
+    this.externalChanges = { ids: new Set(c.changed), seq: this.externalChanges.seq + 1 }
+    if (this.query) void this.runSearch(this.query)
+  }
+
+  async chooseFolder(path: string): Promise<void> {
+    const snap = await api.setNotesFolder(path)
+    this.applySnapshot(snap)
+    this.hasLibrary = true
+    if (this.settings) this.settings = { ...this.settings, notesFolder: path }
+  }
+
+  // -- helpers -------------------------------------------------------------------
+
+  upsert(meta: NoteMeta): void {
+    const next = new Map(this.notes)
+    next.set(meta.id, meta)
+    this.notes = next
+  }
+
+  private remove(id: string): void {
+    const next = new Map(this.notes)
+    next.delete(id)
+    this.notes = next
+    if (this.selectedId === id) this.selectedId = null
+  }
+
+  showError(e: unknown): void {
+    const text = e instanceof Error ? e.message : String(e)
+    this.toast = { text, seq: (this.toast?.seq ?? 0) + 1 }
+  }
+
+  notify(text: string): void {
+    this.toast = { text, seq: (this.toast?.seq ?? 0) + 1 }
+  }
+
+  private async guard<T>(p: Promise<T>): Promise<T | undefined> {
+    try {
+      return await p
+    } catch (e) {
+      this.showError(e)
+      return undefined
+    }
+  }
+
+  ask(req: Omit<DialogRequest, 'resolve'>): Promise<string | null> {
+    return new Promise((resolve) => {
+      this.dialog = { ...req, resolve }
+    })
+  }
+
+  // -- navigation ----------------------------------------------------------------
+
+  async selectView(view: View): Promise<void> {
+    await this.leaveCurrentNote()
+    this.view = view
+    this.selectedId = null
+    if (this.query) void this.runSearch(this.query)
+    if (this.narrow) this.pane = 'list'
+  }
+
+  async selectNote(id: string | null): Promise<void> {
+    if (id === this.selectedId) {
+      if (this.narrow && id) this.pane = 'editor'
+      return
+    }
+    await this.leaveCurrentNote()
+    this.selectedId = id
+    this.findOpen = false
+    if (this.narrow && id) this.pane = 'editor'
+  }
+
+  /** Saves pending edits and drops a brand-new note that was left empty. */
+  private async leaveCurrentNote(): Promise<void> {
+    await this.flushEditor?.()
+    const cur = this.selected
+    if (cur && this.createdHere.has(cur.id) && !cur.title && !cur.preview && cur.deleted == null) {
+      this.createdHere.delete(cur.id)
+      await this.guard(api.purgeNote(cur.id))
+      this.remove(cur.id)
+    }
+  }
+
+  moveSelection(delta: number): void {
+    const ids = this.orderedIds
+    if (!ids.length) return
+    const i = this.selectedId ? ids.indexOf(this.selectedId) : -1
+    const next = ids[Math.min(ids.length - 1, Math.max(0, i + delta))]
+    void this.selectNote(next)
+  }
+
+  // -- search ----------------------------------------------------------------------
+
+  setQuery(q: string): void {
+    this.query = q
+    void this.runSearch(q)
+  }
+
+  private async runSearch(q: string): Promise<void> {
+    const seq = ++this.searchSeq
+    if (!q.trim()) {
+      this.hits = null
+      return
+    }
+    const hits = await this.guard(api.search(q))
+    if (seq === this.searchSeq && hits) this.hits = hits
+  }
+
+  // -- notes -------------------------------------------------------------------------
+
+  async newNote(): Promise<void> {
+    await this.leaveCurrentNote()
+    const folder = this.view.kind === 'folder' ? this.view.path : ''
+    if (this.view.kind === 'trash') this.view = { kind: 'all' }
+    if (this.query) this.setQuery('')
+    const meta = await this.guard(api.createNote(folder, ''))
+    if (!meta) return
+    this.createdHere.add(meta.id)
+    this.upsert(meta)
+    this.selectedId = meta.id
+    if (this.narrow) this.pane = 'editor'
+  }
+
+  async togglePin(id: string): Promise<void> {
+    const m = this.notes.get(id)
+    if (!m) return
+    const meta = await this.guard(api.setPinned(id, !m.pinned))
+    if (meta) this.upsert(meta)
+  }
+
+  /** Moves to Recently Deleted, or deletes permanently when already there. */
+  async deleteNote(id: string): Promise<void> {
+    const m = this.notes.get(id)
+    if (!m) return
+    const ids = this.orderedIds
+    const nextId = ids[ids.indexOf(id) + 1] ?? ids[ids.indexOf(id) - 1] ?? null
+    if (m.deleted != null) {
+      const ok = await this.ask({
+        title: 'Delete permanently?',
+        message: `"${m.title || 'New Note'}" will be deleted immediately. This can't be undone.`,
+        confirm: 'Delete',
+        danger: true,
+      })
+      if (ok === null) return
+      if (this.selectedId === id) this.selectedId = null
+      await this.guard(api.purgeNote(id))
+      this.remove(id)
+    } else {
+      await this.flushEditor?.()
+      const meta = await this.guard(api.trashNote(id))
+      if (!meta) return
+      this.createdHere.delete(id)
+      this.upsert(meta)
+      this.notify('Moved to Recently Deleted')
+    }
+    if (this.selectedId === id || this.selectedId === null) {
+      this.selectedId = this.narrow ? null : nextId
+    }
+  }
+
+  async restoreNote(id: string): Promise<void> {
+    const meta = await this.guard(api.restoreNote(id))
+    if (!meta) return
+    this.upsert(meta)
+    if (meta.folder && !this.folders.includes(meta.folder)) {
+      const snap = await this.guard(api.listNotes())
+      if (snap) this.applySnapshot(snap)
+    }
+    this.notify(`Restored to ${meta.folder ? folderName(meta.folder) : 'Notes'}`)
+  }
+
+  async emptyTrash(): Promise<void> {
+    const ok = await this.ask({
+      title: 'Empty Recently Deleted?',
+      message: `${this.counts.trash} notes will be deleted immediately. This can't be undone.`,
+      confirm: 'Delete All',
+      danger: true,
+    })
+    if (ok === null) return
+    const ids = await this.guard(api.emptyTrash())
+    if (!ids) return
+    const next = new Map(this.notes)
+    ids.forEach((i) => next.delete(i))
+    this.notes = next
+    if (this.selectedId && !next.has(this.selectedId)) this.selectedId = null
+  }
+
+  async moveNote(id: string, folder: string): Promise<void> {
+    await this.flushEditor?.()
+    const meta = await this.guard(api.moveNote(id, folder))
+    if (meta) {
+      this.upsert(meta)
+      this.notify(`Moved to ${folder ? folderName(folder) : 'Notes'}`)
+    }
+  }
+
+  async setNoteMath(id: string, math: boolean | null): Promise<void> {
+    const meta = await this.guard(api.setNoteMath(id, math))
+    if (meta) this.upsert(meta)
+  }
+
+  // -- folders ---------------------------------------------------------------------
+
+  async newFolder(parent = ''): Promise<void> {
+    const name = await this.ask({
+      title: parent ? `New folder in “${folderName(parent)}”` : 'New Folder',
+      input: 'New Folder',
+      placeholder: 'Folder name',
+      confirm: 'Create',
+    })
+    if (!name?.trim()) return
+    const before = new Set(this.folders)
+    const snap = await this.guard(api.createFolder(parent, name.trim()))
+    if (!snap) return
+    this.applySnapshot(snap)
+    const created = snap.folders.find((f) => !before.has(f))
+    if (created) void this.selectView({ kind: 'folder', path: created })
+  }
+
+  async renameFolder(path: string): Promise<void> {
+    const name = await this.ask({
+      title: 'Rename Folder',
+      input: folderName(path),
+      placeholder: 'Folder name',
+      confirm: 'Rename',
+    })
+    if (!name?.trim() || name.trim() === folderName(path)) return
+    await this.flushEditor?.()
+    const before = new Set(this.folders)
+    const snap = await this.guard(api.renameFolder(path, name.trim()))
+    if (!snap) return
+    const renamed = snap.folders.find((f) => !before.has(f) && f.split('/').length === path.split('/').length)
+    const wasViewing = this.view.kind === 'folder' && this.view.path === path
+    this.applySnapshot(snap)
+    if (wasViewing && renamed) this.view = { kind: 'folder', path: renamed }
+  }
+
+  async moveFolder(path: string, parent: string): Promise<void> {
+    await this.flushEditor?.()
+    const snap = await this.guard(api.moveFolder(path, parent))
+    if (snap) this.applySnapshot(snap)
+  }
+
+  async deleteFolder(path: string): Promise<void> {
+    const count = [...this.notes.values()].filter(
+      (m) => m.deleted == null && (m.folder === path || m.folder.startsWith(path + '/')),
+    ).length
+    const ok = await this.ask({
+      title: `Delete “${folderName(path)}”?`,
+      message: count
+        ? `The folder and its subfolders will be removed. Its ${count} note${count === 1 ? '' : 's'} will move to Recently Deleted.`
+        : 'The folder will be removed.',
+      confirm: 'Delete Folder',
+      danger: true,
+    })
+    if (ok === null) return
+    await this.flushEditor?.()
+    const snap = await this.guard(api.deleteFolder(path))
+    if (snap) {
+      if (this.view.kind === 'folder' && (this.view.path === path || this.view.path.startsWith(path + '/')))
+        this.view = { kind: 'all' }
+      this.applySnapshot(snap)
+    }
+  }
+
+  // -- settings ----------------------------------------------------------------------
+
+  async updateSettings(patch: Partial<Settings> | Record<string, unknown>): Promise<void> {
+    const s = await this.guard(api.updateSettings(patch))
+    if (s) this.settings = s
+  }
+}
+
+export const store = new Store()

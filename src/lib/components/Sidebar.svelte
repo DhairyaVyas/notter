@@ -1,0 +1,353 @@
+<script lang="ts">
+  import { store, type FolderNode, type View } from '../store.svelte'
+  import Icon from './Icon.svelte'
+  import SyncStatus from './SyncStatus.svelte'
+
+  const EXPANDED_KEY = 'notter.expandedFolders'
+  let expanded = $state<Set<string>>(load())
+  let dropTarget = $state<string | null>(null)
+
+  function load(): Set<string> {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(EXPANDED_KEY) ?? '[]'))
+    } catch {
+      return new Set()
+    }
+  }
+
+  function toggle(path: string) {
+    const next = new Set(expanded)
+    if (next.has(path)) next.delete(path)
+    else next.add(path)
+    expanded = next
+    try {
+      localStorage.setItem(EXPANDED_KEY, JSON.stringify([...next]))
+    } catch {
+      /* storage unavailable: fine */
+    }
+  }
+
+  function isActive(view: View): boolean {
+    const v = store.view
+    if (v.kind !== view.kind) return false
+    return v.kind !== 'folder' || (view.kind === 'folder' && v.path === view.path)
+  }
+
+  function folderMenu(path: string, e: MouseEvent) {
+    e.preventDefault()
+    store.menu = {
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: 'New Folder Inside', icon: 'folder-plus', action: () => void store.newFolder(path) },
+        { label: 'Rename', icon: 'compose', action: () => void store.renameFolder(path) },
+        ...(path.includes('/')
+          ? [{ label: 'Move to Top Level', icon: 'move', action: () => void store.moveFolder(path, '') }]
+          : []),
+        { label: 'Delete Folder', icon: 'trash', danger: true, action: () => void store.deleteFolder(path) },
+      ],
+    }
+  }
+
+  // Drag and drop: notes onto folders (move), folders onto folders (nest).
+  function accepts(e: DragEvent): boolean {
+    const types = e.dataTransfer?.types ?? []
+    return types.includes('application/x-notter-note') || types.includes('application/x-notter-folder')
+  }
+
+  function over(target: string, e: DragEvent) {
+    if (!accepts(e)) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    dropTarget = target
+  }
+
+  function drop(target: string, e: DragEvent) {
+    e.preventDefault()
+    dropTarget = null
+    const note = e.dataTransfer?.getData('application/x-notter-note')
+    const folder = e.dataTransfer?.getData('application/x-notter-folder')
+    if (note) void store.moveNote(note, target)
+    else if (folder && folder !== target && !target.startsWith(folder + '/')) void store.moveFolder(folder, target)
+  }
+</script>
+
+{#snippet folderRow(node: FolderNode)}
+  {@const open = expanded.has(node.path)}
+  {@const view: View = { kind: 'folder', path: node.path }}
+  <li role="treeitem" aria-selected={isActive(view)} aria-expanded={node.children.length ? open : undefined}>
+    <div
+      class="item"
+      class:active={isActive(view)}
+      class:drop={dropTarget === node.path}
+      style:padding-left="{10 + node.depth * 14}px"
+      draggable={!store.narrow}
+      ondragstart={(e) => e.dataTransfer?.setData('application/x-notter-folder', node.path)}
+      ondragover={(e) => over(node.path, e)}
+      ondragleave={() => dropTarget === node.path && (dropTarget = null)}
+      ondrop={(e) => drop(node.path, e)}
+      oncontextmenu={(e) => folderMenu(node.path, e)}
+      onclick={() => store.selectView(view)}
+      onkeydown={(e) => e.key === 'Enter' && store.selectView(view)}
+      role="button"
+      tabindex="0"
+    >
+      {#if node.children.length}
+        <button
+          class="disclosure"
+          class:open
+          onclick={(e) => {
+            e.stopPropagation()
+            toggle(node.path)
+          }}
+          aria-label={open ? 'Collapse' : 'Expand'}
+          tabindex="-1"
+        >
+          <Icon name="chevron-right" size={12} stroke={2.2} />
+        </button>
+      {:else}
+        <span class="disclosure-space"></span>
+      {/if}
+      <span class="icon"><Icon name="folder" /></span>
+      <span class="label">{node.name}</span>
+      <span class="badge">{store.counts.folder.get(node.path) ?? 0}</span>
+      {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
+    </div>
+    {#if node.children.length && open}
+      <ul role="group">
+        {#each node.children as child (child.path)}{@render folderRow(child)}{/each}
+      </ul>
+    {/if}
+  </li>
+{/snippet}
+
+<nav class="sidebar" aria-label="Folders">
+  <div class="top">
+    <span class="app-name">{store.info?.name ?? ''}</span>
+    {#if !store.narrow}
+      <button class="icon-btn" onclick={() => store.updateSettings({ sidebarCollapsed: true })} aria-label="Hide folders" title="Hide folders">
+        <Icon name="sidebar" />
+      </button>
+    {/if}
+  </div>
+
+  <div class="scroll">
+    <ul role="tree" aria-label="Folders">
+      <li role="treeitem" aria-selected={isActive({ kind: 'all' })}>
+        <div
+          class="item"
+          class:active={isActive({ kind: 'all' })}
+          class:drop={dropTarget === ''}
+          onclick={() => store.selectView({ kind: 'all' })}
+          onkeydown={(e) => e.key === 'Enter' && store.selectView({ kind: 'all' })}
+          ondragover={(e) => over('', e)}
+          ondragleave={() => dropTarget === '' && (dropTarget = null)}
+          ondrop={(e) => drop('', e)}
+          role="button"
+          tabindex="0"
+        >
+          <span class="disclosure-space"></span>
+          <span class="icon"><Icon name="notes" /></span>
+          <span class="label">All Notes</span>
+          <span class="badge">{store.counts.all}</span>
+          {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
+        </div>
+      </li>
+    </ul>
+
+    <div class="section">
+      <span>Folders</span>
+      <button class="icon-btn small" onclick={() => store.newFolder('')} aria-label="New folder" title="New folder">
+        <Icon name="folder-plus" size={16} />
+      </button>
+    </div>
+    <ul role="tree" aria-label="Your folders">
+      {#each store.tree as node (node.path)}{@render folderRow(node)}{/each}
+      {#if store.tree.length === 0}
+        <li class="hint">Folders you create show up here.</li>
+      {/if}
+    </ul>
+
+    <ul role="tree" aria-label="Recently Deleted" class="trash">
+      <li role="treeitem" aria-selected={isActive({ kind: 'trash' })}>
+        <div
+          class="item"
+          class:active={isActive({ kind: 'trash' })}
+          onclick={() => store.selectView({ kind: 'trash' })}
+          onkeydown={(e) => e.key === 'Enter' && store.selectView({ kind: 'trash' })}
+          role="button"
+          tabindex="0"
+        >
+          <span class="disclosure-space"></span>
+          <span class="icon"><Icon name="trash" /></span>
+          <span class="label">Recently Deleted</span>
+          <span class="badge">{store.counts.trash || ''}</span>
+          {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
+        </div>
+      </li>
+    </ul>
+  </div>
+
+  <footer>
+    <SyncStatus />
+    <button class="icon-btn" onclick={() => (store.settingsOpen = true)} aria-label="Settings" title="Settings">
+      <Icon name="gear" />
+    </button>
+  </footer>
+</nav>
+
+<style>
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: var(--sidebar-bg);
+    min-width: 0;
+  }
+
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 10px 6px 18px;
+    min-height: 52px;
+  }
+
+  .app-name {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--text-muted);
+    letter-spacing: 0.01em;
+  }
+
+  .scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0 8px 12px;
+  }
+
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .section {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 14px 2px 4px 12px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--radius);
+    color: var(--text);
+    cursor: default;
+    outline: none;
+    transition: background-color 120ms ease;
+  }
+
+  .item:hover {
+    background: var(--hover);
+  }
+
+  .item:focus-visible {
+    box-shadow: 0 0 0 2px var(--accent) inset;
+  }
+
+  .item.active {
+    background: var(--selected);
+  }
+
+  .item.active .icon {
+    color: var(--accent);
+  }
+
+  .item.drop {
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 2px var(--accent) inset;
+  }
+
+  .icon {
+    display: inline-flex;
+    color: var(--accent);
+    opacity: 0.9;
+  }
+
+  .label {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.92rem;
+  }
+
+  .badge {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .chev {
+    display: inline-flex;
+    color: var(--text-muted);
+  }
+
+  .disclosure,
+  .disclosure-space {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+
+  .disclosure {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: transform 150ms ease;
+  }
+
+  .disclosure.open {
+    transform: rotate(90deg);
+  }
+
+  .hint {
+    padding: 4px 12px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .trash {
+    margin-top: 12px;
+  }
+
+  footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom)) 14px;
+    border-top: 1px solid var(--border);
+  }
+
+  @media (pointer: coarse) {
+    .item {
+      height: 44px;
+      font-size: 1rem;
+    }
+  }
+</style>
