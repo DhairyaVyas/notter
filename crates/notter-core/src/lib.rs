@@ -4,6 +4,8 @@
 //! the search index, sync and math. It has no dependency on Tauri, so it can be
 //! tested on its own with `cargo test -p notter-core`.
 
+pub mod math;
+
 /// Version of the core library (same as the app version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
