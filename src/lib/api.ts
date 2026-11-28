@@ -46,6 +46,10 @@ export interface NoteMeta {
   pinned: boolean
   deleted: number | null
   math: boolean | null
+  /** Password-locked: `preview` is empty, only the title is searchable.
+   *  Open it with `api.readLockedNote`, save with `api.saveLockedNote`
+   *  (`api.saveNote` refuses locked notes). */
+  locked: boolean
 }
 
 export interface NoteDoc extends NoteMeta {
@@ -76,6 +80,25 @@ export interface Changes {
   removed: string[]
   foldersChanged: boolean
 }
+
+/** Locked notes: one password for all of them. Also the payload of the
+ *  `lock-status` event (sent whenever the session locks or unlocks, including
+ *  the automatic relock after 15 minutes without locked-note activity). */
+export interface LockStatus {
+  /** A password exists (set on this device, or locked notes synced from another one). */
+  hasPassword: boolean
+  /** Locked notes open without asking for the password. */
+  unlocked: boolean
+  hint: string | null
+}
+
+export interface Reencrypted {
+  reencrypted: number
+  /** Ids of locked notes that use yet another password (left as they were). */
+  skipped: string[]
+}
+
+export const LOCK_STATUS_EVENT = 'lock-status'
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
@@ -139,6 +162,26 @@ export const api = {
   saveAttachment: (noteId: string, bytes: Uint8Array, ext: string) =>
     call<string>('save_attachment', bytes, { headers: { 'x-note-id': noteId, 'x-ext': ext } }),
   showNotesFolder: (id?: string) => call<void>('show_notes_folder', { id }),
+
+  // Locked notes. Errors are user-facing strings (e.g. "Wrong password.").
+  lockStatus: () => call<LockStatus>('lock_status'),
+  /** First-time setup; fails if a password already exists. Leaves the session unlocked. */
+  setLockPassword: (password: string, hint: string) =>
+    call<LockStatus>('set_lock_password', { password, hint }),
+  unlockSession: (password: string) => call<LockStatus>('unlock_session', { password }),
+  /** "Lock now". */
+  lockSession: () => call<LockStatus>('lock_session'),
+  /** `password` only while the session is locked (it then unlocks the session). */
+  lockNote: (id: string, password?: string) => call<NoteMeta>('lock_note', { id, password }),
+  /** `body` is the decrypted Markdown. `password` when the session is locked, or when
+   *  the error said the note uses a different password. */
+  readLockedNote: (id: string, password?: string) =>
+    call<NoteDoc>('read_locked_note', { id, password }),
+  saveLockedNote: (id: string, body: string) => call<NoteMeta>('save_locked_note', { id, body }),
+  removeNoteLock: (id: string, password?: string) =>
+    call<NoteMeta>('remove_note_lock', { id, password }),
+  changeLockPassword: (oldPassword: string, newPassword: string, hint: string) =>
+    call<Reencrypted>('change_lock_password', { oldPassword, newPassword, hint }),
 }
 
 /** Lets the user pick a folder (desktop). Returns null if cancelled. */

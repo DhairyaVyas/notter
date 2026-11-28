@@ -1,7 +1,7 @@
 // In-memory stand-in for the Rust backend, used only when the UI runs in a
 // normal browser (development and UI tests). Never shipped in the real app.
 
-import type { Bootstrap, Changes, NoteDoc, NoteMeta, SearchHit, Settings, Snapshot } from './api'
+import type { Bootstrap, Changes, LockStatus, NoteDoc, NoteMeta, Reencrypted, SearchHit, Settings, Snapshot } from './api'
 
 const DAY = 86_400_000
 const now = Date.now()
@@ -62,6 +62,7 @@ function add(folder: string, body: string, ageDays: number, pinned = false): Not
     pinned,
     deleted: null,
     math: null,
+    locked: false,
   }
   notes.set(meta.id, meta)
   bodies.set(meta.id, body)
@@ -79,6 +80,93 @@ add('', '# Reading list\n\n* Thinking, Fast and Slow\n* The Pragmatic Programmer
 add('', '# Old idea\n\nSomething from last year.\n', 400)
 const fillers = Number(new URLSearchParams(globalThis.location?.search ?? '').get('n') ?? 40)
 for (let i = 0; i < fillers; i++) add(i % 2 ? 'Work' : '', `# Note ${i + 1}\n\nFiller text number ${i + 1} for scrolling.\n`, 30 + (i * 800) / fillers)
+
+// ---- locked notes ------------------------------------------------------------
+// Fake encryption (the plain text is kept in `secrets`), but the same state
+// machine and error messages as the Rust side. `?lock=demo` starts with the
+// password "demo" and one locked note; `?lockIdle=60` relocks after 60 s.
+
+const params = new URLSearchParams(globalThis.location?.search ?? '')
+const LOCK_NOTICE = '🔒 This note is locked. Open it in Notter to read it.'
+const LOCK_IDLE_MS = Number(params.get('lockIdle') ?? 15 * 60) * 1000
+const E_WRONG = 'Wrong password.'
+const E_SESSION = 'Locked notes are locked. Enter the password to open them.'
+const E_NO_PASSWORD = 'No password has been set up for locked notes yet.'
+const lockState = { password: null as string | null, hint: '', unlocked: false, lastUsed: 0 }
+/** id -> decrypted body of locked notes. */
+const secrets = new Map<string, string>()
+let idleTimer: ReturnType<typeof setInterval> | null = null
+
+function lockedBody(plain: string): string {
+  const titleLine = plain.split('\n').find((l) => strip(l)) ?? ''
+  let bin = ''
+  new TextEncoder().encode(plain).forEach((b) => (bin += String.fromCharCode(b)))
+  const payload = (btoa(bin).match(/.{1,76}/g) ?? []).join('\n')
+  return `${titleLine ? titleLine.trimEnd() + '\n\n' : ''}${LOCK_NOTICE}\n\n~~~notter-locked\nv1\n${payload}\n~~~\n`
+}
+
+function lockStatus(): LockStatus {
+  return {
+    hasPassword: lockState.password !== null || [...notes.values()].some((m) => m.locked),
+    unlocked: lockState.unlocked,
+    hint: lockState.password !== null && lockState.hint ? lockState.hint : null,
+  }
+}
+
+function emitLock(): LockStatus {
+  const s = lockStatus()
+  mockEmit('lock-status', s)
+  return s
+}
+
+function touchLock(): void {
+  lockState.lastUsed = Date.now()
+}
+
+function expireLock(): void {
+  if (lockState.unlocked && Date.now() - lockState.lastUsed >= LOCK_IDLE_MS) {
+    lockState.unlocked = false
+    emitLock()
+  }
+}
+
+/** Checks the password and unlocks the session (a wrong one leaves it as it was). */
+function unlockWith(password: string): void {
+  if (lockState.password === null) throw new Error(E_NO_PASSWORD)
+  if (password !== lockState.password) throw new Error(E_WRONG)
+  lockState.unlocked = true
+  touchLock()
+  idleTimer ??= setInterval(expireLock, Math.min(15_000, LOCK_IDLE_MS / 4))
+  emitLock()
+}
+
+/** For note commands: the password is only needed while the session is locked. */
+function ensureUnlocked(password: string | undefined): void {
+  if (lockState.unlocked) return
+  if (!password) throw new Error(E_SESSION)
+  unlockWith(password)
+}
+
+function lockedMeta(id: string): NoteMeta {
+  const m = get(id)
+  if (!m.locked) throw new Error("This note isn't locked.")
+  return m
+}
+
+function lockMock(id: string): NoteMeta {
+  const m = get(id)
+  if (m.locked) return m
+  const plain = bodies.get(id) ?? ''
+  secrets.set(id, plain)
+  bodies.set(id, lockedBody(plain))
+  return update(id, { locked: true, preview: '' })
+}
+
+if (params.get('lock') === 'demo') {
+  lockState.password = 'demo'
+  lockState.hint = 'the word "demo"'
+  lockMock(add('Personal', '# Bank details\n\nIBAN DE89 3704 0044 0532 0130 00\nPIN 4321\n', 1).id)
+}
 
 const listeners = new Map<string, Set<(p: unknown) => void>>()
 
@@ -125,11 +213,78 @@ const handlers: Record<string, (a: Args) => unknown> = {
   set_notes_folder: () => snapshot(),
   update_settings: (a) => Object.assign(settings, a.patch as Partial<Settings>),
   list_notes: () => snapshot(),
+  lock_status: (): LockStatus => {
+    expireLock()
+    return lockStatus()
+  },
+  set_lock_password: (a): LockStatus => {
+    const password = a.password as string
+    if (!password.trim()) throw new Error('Please enter a password.')
+    if (lockStatus().hasPassword) throw new Error('A password for locked notes is already set.')
+    lockState.password = password
+    lockState.hint = ((a.hint as string) ?? '').trim()
+    unlockWith(password)
+    return lockStatus()
+  },
+  unlock_session: (a): LockStatus => {
+    expireLock()
+    unlockWith(a.password as string)
+    return lockStatus()
+  },
+  lock_session: (): LockStatus => {
+    lockState.unlocked = false
+    return emitLock()
+  },
+  lock_note: (a): NoteMeta => {
+    expireLock()
+    ensureUnlocked(a.password as string | undefined)
+    touchLock()
+    return lockMock(a.id as string)
+  },
+  read_locked_note: (a): NoteDoc => {
+    expireLock()
+    const m = lockedMeta(a.id as string)
+    ensureUnlocked(a.password as string | undefined)
+    touchLock()
+    return { ...m, body: secrets.get(m.id) ?? '', dir: '/mock/Notes' }
+  },
+  save_locked_note: (a): NoteMeta => {
+    expireLock()
+    const m = lockedMeta(a.id as string)
+    if (!lockState.unlocked) throw new Error(E_SESSION)
+    touchLock()
+    const body = a.body as string
+    if (secrets.get(m.id) === body) return m
+    secrets.set(m.id, body)
+    bodies.set(m.id, lockedBody(body))
+    return update(m.id, { title: derive(body).title, preview: '', updated: Date.now() })
+  },
+  remove_note_lock: (a): NoteMeta => {
+    expireLock()
+    const m = lockedMeta(a.id as string)
+    ensureUnlocked(a.password as string | undefined)
+    touchLock()
+    const body = secrets.get(m.id) ?? ''
+    secrets.delete(m.id)
+    bodies.set(m.id, body)
+    return update(m.id, { ...derive(body), locked: false })
+  },
+  change_lock_password: (a): Reencrypted => {
+    const next = a.newPassword as string
+    if (!next.trim()) throw new Error('Please enter a new password.')
+    if (lockState.password === null) throw new Error(E_NO_PASSWORD)
+    if (a.oldPassword !== lockState.password) throw new Error('The current password is wrong.')
+    lockState.password = next
+    lockState.hint = ((a.hint as string) ?? '').trim()
+    unlockWith(next)
+    return { reencrypted: [...notes.values()].filter((m) => m.locked).length, skipped: [] }
+  },
   read_note: (a): NoteDoc => {
     const m = get(a.id as string)
     return { ...m, body: bodies.get(m.id) ?? '', dir: '/mock/Notes' }
   },
   save_note: (a) => {
+    if (get(a.id as string).locked) throw new Error('This note is locked. Open it with its password to edit it.')
     const body = a.body as string
     bodies.set(a.id as string, body)
     return update(a.id as string, { ...derive(body), updated: Date.now() })
@@ -181,7 +336,8 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (!terms.length) return []
     const hits: (SearchHit & { u: number })[] = []
     for (const m of notes.values()) {
-      const body = bodies.get(m.id) ?? ''
+      // Locked notes: only the title is searchable.
+      const body = m.locked ? '' : (bodies.get(m.id) ?? '')
       const t = fold(m.title)
       const b = fold(body)
       if (!terms.every((x) => t.includes(x) || b.includes(x))) continue
