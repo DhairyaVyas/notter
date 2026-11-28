@@ -197,7 +197,7 @@
 
     <section>
       <h3>Sync</h3>
-      <p class="muted">Keep notes in sync between your devices using your own free storage. Nothing is sent anywhere else.</p>
+      <p class="muted">Keep notes in sync between your devices using your own free storage. Your notes are never sent anywhere else.</p>
       <div class="segmented wide" role="radiogroup" aria-label="Sync method">
         {#each [['none', 'Off'], ['s3', 'Cloudflare R2 / S3'], ['webdav', 'WebDAV']] as [value, label] (value)}
           <button role="radio" aria-checked={sync.provider === value} class:on={sync.provider === value} onclick={() => (sync.provider = value as SyncSettings['provider'])}>{label}</button>

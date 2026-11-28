@@ -195,6 +195,14 @@ const handlers: Record<string, (a: Args) => unknown> = {
   show_notes_folder: () => undefined,
   math_eval: (a) => mockMath(a.lines as string[]),
   sync_status: () => ({ state: 'off', message: null, lastSync: null }),
+  sync_now: () => undefined,
+  sync_flush: () => undefined,
+  sync_secrets_saved: () => ({ secret: false, passphrase: false }),
+  sync_test: () => 'Connected (browser preview: nothing was really checked).',
+  sync_configure: (a) => Object.assign(settings, { sync: a.config }),
+  check_for_update: () => 'Updates are checked in the installed app.',
+  export_zip: () => 0,
+  import_folder: () => 0,
 }
 
 function mockMath(lines: string[]): { line: number; result: string }[] {
