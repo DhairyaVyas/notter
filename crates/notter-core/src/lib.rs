@@ -4,9 +4,10 @@
 //! the search index, sync and math. It has no dependency on Tauri, so it can be
 //! tested on its own with `cargo test -p notter-core`.
 //!
-//! Cargo features (both on by default): `sync` (remote sync and its network /
-//! crypto stack) and `math` (inline math results). Without them the crate is
-//! just notes + search, which is all small tools like `notter-mcp` need.
+//! Cargo features (all on by default): `sync` (remote sync and its network /
+//! crypto stack), `math` (inline math results) and `semantic` (smart search
+//! with a downloaded embedding model). Without them the crate is just notes +
+//! search, which is all small tools like `notter-mcp` need.
 
 pub mod archive;
 pub mod fold;
@@ -16,6 +17,8 @@ pub mod library;
 pub mod math;
 pub mod names;
 pub mod note;
+#[cfg(feature = "semantic")]
+pub mod semantic;
 #[cfg(feature = "sync")]
 pub mod sync;
 
