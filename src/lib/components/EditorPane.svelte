@@ -9,7 +9,7 @@
 
   let host: HTMLDivElement | undefined = $state()
   let scroller: HTMLDivElement | undefined = $state()
-  let editor: NotterEditor | null = null
+  let editor = $state.raw<NotterEditor | null>(null)
   let doc = $state<NoteDoc | null>(null)
   let active = $state<ActiveState | null>(null)
   let loadingId: string | null = null
@@ -70,7 +70,7 @@
       mathEnabled: mathOn,
       placeholder: 'Start writing…',
     })
-    editor.setEditable?.(d.deleted == null)
+    editor.setEditable(d.deleted == null)
     unsubSelection = editor.onSelectionUpdate(() => (active = editor?.active() ?? null))
     active = editor.active()
     applyHighlight()
@@ -155,7 +155,7 @@
 
   // Trash notes are read-only.
   $effect(() => {
-    editor?.setEditable?.(!readOnly)
+    editor?.setEditable(!readOnly)
   })
 
   // ---- images & links -----------------------------------------------------------
@@ -307,8 +307,8 @@
       </button>
     {/if}
 
-    {#if meta && !readOnly}
-      <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} compact={store.narrow} />
+    {#if meta && !readOnly && !store.narrow}
+      <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} compact={false} />
     {:else}
       <div class="spacer"></div>
     {/if}
@@ -356,6 +356,13 @@
     {/if}
     <div class="host" class:hidden={!meta} bind:this={host}></div>
   </div>
+
+  {#if meta && !readOnly && store.narrow}
+    <!-- On phones the formatting bar sits at the bottom, just above the keyboard. -->
+    <div class="bottom-bar">
+      <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} compact={true} />
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -453,6 +460,13 @@
 
   .host.hidden {
     display: none;
+  }
+
+  .bottom-bar {
+    display: flex;
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border);
+    background: var(--editor-bg);
   }
 
   @keyframes drop {

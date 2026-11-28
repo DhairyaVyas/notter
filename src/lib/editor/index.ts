@@ -84,6 +84,8 @@ export interface NotterEditor {
   findNext(): void
   findPrev(): void
   clearHighlight(): void
+  /** Read-only mode (e.g. notes in Recently Deleted). */
+  setEditable(on: boolean): void
   destroy(): void
 }
 
@@ -229,6 +231,9 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     clearHighlight: () => {
       highlightQuery = ''
       dispatchFind({ type: 'clear' })
+    },
+    setEditable: (on: boolean) => {
+      if (editor.isEditable !== on) editor.setEditable(on, false)
     },
     destroy: () => {
       listeners.clear()

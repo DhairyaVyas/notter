@@ -1,7 +1,7 @@
 // Math ghost results ("rent + food =" shows a grey "2050" after the "=").
 //
-// After the document changes (debounced) every textblock's text is sent, top
-// to bottom, to `evaluateMath` (one entry per textblock; code blocks and table
+// After the document changes (debounced) every line's text is sent, top to
+// bottom, to `evaluateMath` (one entry per visual line; code blocks and table
 // cells are sent as "" so they never define variables or show results). The
 // results come back asynchronously and are shown as widget decorations at the
 // end of their line. They are never part of the document, so they are never
@@ -31,7 +31,12 @@ export const mathKey = new PluginKey<MathState>('notterMath')
 
 const DEBOUNCE_MS = 120
 
-/** One entry per textblock, in document order, plus where each one ends. */
+/**
+ * One entry per visual line, in document order, plus the position where each
+ * line ends. A paragraph can hold several lines (single line breaks in the
+ * Markdown file, or hard breaks), and each of them is evaluated on its own.
+ * Code blocks and table cells are sent as "" so they never define variables.
+ */
 export function collectMathLines(doc: PMNode): { lines: string[]; ends: number[] } {
   const lines: string[] = []
   const ends: number[] = []
@@ -39,11 +44,54 @@ export function collectMathLines(doc: PMNode): { lines: string[]; ends: number[]
     if (!node.isTextblock) return true
     const excluded =
       !!node.type.spec.code || parent?.type.name === 'tableCell' || parent?.type.name === 'tableHeader'
-    lines.push(excluded ? '' : node.textBetween(0, node.content.size, ' ', ' ').replace(/\n/g, ' '))
+    if (excluded) {
+      lines.push('')
+      ends.push(pos + 1 + node.content.size)
+      return false
+    }
+    let cur = ''
+    node.forEach((child, offset) => {
+      const base = pos + 1 + offset
+      if (child.type.name === 'hardBreak') {
+        lines.push(cur)
+        ends.push(base)
+        cur = ''
+      } else if (child.isText) {
+        const t = child.text ?? ''
+        let from = 0
+        for (let i = t.indexOf('\n'); i !== -1; i = t.indexOf('\n', i + 1)) {
+          lines.push(cur + t.slice(from, i))
+          ends.push(base + i)
+          cur = ''
+          from = i + 1
+        }
+        cur += t.slice(from)
+      } else {
+        cur += ' '
+      }
+    })
+    lines.push(cur)
     ends.push(pos + 1 + node.content.size)
     return false
   })
   return { lines, ends }
+}
+
+/** Text of the line that `pos` belongs to: before it, and the rest after it. */
+function lineAround(doc: PMNode, pos: number): { before: string; after: string; end: number } | null {
+  const $pos = doc.resolve(pos)
+  const block = $pos.parent
+  if (!block.isTextblock) return null
+  const text = block.textBetween(0, block.content.size, undefined, '\n')
+  const offset = block.textBetween(0, $pos.parentOffset, undefined, '\n').length
+  const lineStart = text.lastIndexOf('\n', offset - 1) + 1
+  let lineEnd = text.indexOf('\n', offset)
+  if (lineEnd === -1) lineEnd = text.length
+  return {
+    before: text.slice(lineStart, offset),
+    after: text.slice(offset, lineEnd),
+    end: $pos.start() + lineEnd,
+  }
 }
 
 const endsWithEquals = (text: string) => /=\s*$/.test(text)
@@ -67,8 +115,8 @@ function ghostDecoration(ghost: Ghost): Decoration {
 /** Drops ghosts whose line was edited so that it no longer ends with "=". */
 function pruneGhosts(set: DecorationSet, doc: PMNode): DecorationSet {
   const stale = set.find().filter((deco) => {
-    const $pos = doc.resolve(deco.from)
-    return !$pos.parent.isTextblock || deco.from !== $pos.end() || !endsWithEquals($pos.parent.textContent)
+    const line = lineAround(doc, deco.from)
+    return !line || line.after !== '' || !endsWithEquals(line.before)
   })
   return stale.length ? set.remove(stale) : set
 }
@@ -172,11 +220,14 @@ export function acceptGhost(state: EditorState, dispatch?: (tr: Transaction) => 
   if (!math?.enabled || !state.selection.empty) return false
   const { $from } = state.selection
   if (!$from.parent.isTextblock) return false
-  const end = $from.end()
+  const line = lineAround(state.doc, $from.pos)
+  if (!line) return false
+  const end = line.end
   const ghost = math.decorations.find(end, end).find((deco) => typeof deco.spec.mathResult === 'string')
   if (!ghost) return false
   if (dispatch) {
-    const insert = (/\s$/.test($from.parent.textContent) ? '' : ' ') + ghost.spec.mathResult
+    const lineText = line.before + line.after
+    const insert = (/\s$/.test(lineText) ? '' : ' ') + ghost.spec.mathResult
     const tr = state.tr.insertText(insert, end)
     tr.setSelection(TextSelection.create(tr.doc, end + insert.length))
     dispatch(tr.scrollIntoView())

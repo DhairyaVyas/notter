@@ -184,7 +184,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
       const t = fold(m.title)
       const b = fold(body)
       if (!terms.every((x) => t.includes(x) || b.includes(x))) continue
-      const line = body.split('\n').find((l) => terms.some((x) => fold(l).includes(x)))
+      const line = body.split('\n').slice(1).find((l) => terms.some((x) => fold(l).includes(x)))
       hits.push({ id: m.id, titleMatch: terms.every((x) => t.includes(x)), snippet: line ? strip(line) : null, u: m.updated })
     }
     hits.sort((x, y) => Number(y.titleMatch) - Number(x.titleMatch) || y.u - x.u)

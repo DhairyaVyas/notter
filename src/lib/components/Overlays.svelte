@@ -123,11 +123,8 @@
 {#if store.dialog}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="scrim" onclick={() => finish(false)}></div>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
   <form
-    class="dialog"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="dialog-title"
     onsubmit={(e) => {
       e.preventDefault()
       finish(true)
@@ -143,6 +140,7 @@
       <button type="submit" bind:this={confirmEl} class={store.dialog.danger ? 'danger' : 'primary'}>{store.dialog.confirm}</button>
     </div>
   </form>
+  </div>
 {/if}
 
 {#if moving}

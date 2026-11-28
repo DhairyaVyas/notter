@@ -34,3 +34,6 @@ src-tauri/gen/schemas
 
 # Claude Code local files (agent worktrees, settings)
 .claude/
+
+# UI test screenshots
+.playwright-mcp/

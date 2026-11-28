@@ -309,7 +309,8 @@ fn escape_like(s: &str) -> String {
 
 /// Picks the body line containing the first match and trims it around the match.
 fn make_snippet(body: &str, terms: &[&str]) -> Option<String> {
-    for line in body.lines() {
+    // The first line is the title, which the list already shows.
+    for line in body.lines().skip(1) {
         let (folded, map) = fold_with_map(line);
         let Some(pos) = terms.iter().filter_map(|t| folded.find(t)).min() else {
             continue;
