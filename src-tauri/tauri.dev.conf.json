@@ -1,5 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Notter Dev",
-  "identifier": "io.github.dhairyavyas.notter.dev"
+  "identifier": "io.github.dhairyavyas.notter.dev",
+  "bundle": {
+    "createUpdaterArtifacts": false
+  }
 }

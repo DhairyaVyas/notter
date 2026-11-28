@@ -261,3 +261,71 @@ pub async fn export_zip(state: State<'_, AppState>, path: String) -> CmdResult<u
 pub async fn import_folder(state: State<'_, AppState>, path: String) -> CmdResult<usize> {
     with_lib(&state, |l| notter_core::archive::import_folder(l, std::path::Path::new(&path)))
 }
+
+/// Is this the development flavour ("… Dev")? It never updates itself.
+fn is_dev_flavour(app: &AppHandle) -> bool {
+    app.config().identifier.ends_with(".dev")
+}
+
+/// Checks GitHub Releases for a newer version; if there is one, installs it and restarts.
+#[tauri::command]
+pub async fn check_for_update(app: AppHandle) -> CmdResult<String> {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_updater::UpdaterExt;
+        if is_dev_flavour(&app) {
+            return Ok("The development version doesn't update itself.".into());
+        }
+        let update = app
+            .updater()
+            .map_err(err)?
+            .check()
+            .await
+            .map_err(|e| format!("Couldn't check for updates: {e}"))?;
+        match update {
+            Some(u) => {
+                u.download_and_install(|_, _| {}, || {})
+                    .await
+                    .map_err(|e| format!("Couldn't install the update: {e}"))?;
+                app.restart();
+            }
+            None => Ok("You have the latest version.".into()),
+        }
+    }
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Ok("Updates on Android are installed from the release page.".into())
+    }
+}
+
+/// Quietly checks for an update a little after startup and tells the UI.
+pub fn spawn_update_check(app: AppHandle) {
+    #[cfg(desktop)]
+    tauri::async_runtime::spawn(async move {
+        use tauri::Emitter;
+        use tauri_plugin_updater::UpdaterExt;
+        if is_dev_flavour(&app) || cfg!(debug_assertions) {
+            return;
+        }
+        tokio_sleep(std::time::Duration::from_secs(8)).await;
+        if let Ok(updater) = app.updater() {
+            if let Ok(Some(u)) = updater.check().await {
+                let _ = app.emit("update-available", u.version.clone());
+            }
+        }
+    });
+    #[cfg(mobile)]
+    let _ = app;
+}
+
+#[cfg(desktop)]
+async fn tokio_sleep(d: std::time::Duration) {
+    let (tx, rx) = tauri::async_runtime::channel::<()>(1);
+    std::thread::spawn(move || {
+        std::thread::sleep(d);
+        let _ = tx.blocking_send(());
+    });
+    let mut rx = rx;
+    let _ = rx.recv().await;
+}

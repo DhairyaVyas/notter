@@ -18,7 +18,10 @@ pub fn run() {
     #[cfg(desktop)]
     {
         use tauri_plugin_window_state::StateFlags;
-        builder = builder.plugin(
+        builder = builder
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_process::init())
+            .plugin(
             tauri_plugin_window_state::Builder::default()
                 // We decide when the window becomes visible (after the UI drew).
                 .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
@@ -53,6 +56,8 @@ pub fn run() {
                     log::error!("couldn't open notes folder {}: {e}", folder.display());
                 }
             }
+
+            commands::spawn_update_check(app.handle().clone());
 
             // The window starts hidden and is shown once the UI has drawn.
             // Its title always comes from `productName`, so the app name lives
@@ -96,6 +101,7 @@ pub fn run() {
             commands::show_notes_folder,
             commands::export_zip,
             commands::import_folder,
+            commands::check_for_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");
