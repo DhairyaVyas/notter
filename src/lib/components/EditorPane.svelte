@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, tick, untrack } from 'svelte'
   import { api, call, isTauri, openExternal, type NoteDoc } from '../api'
   import { longDate } from '../dates'
   import { createEditor, type ActiveState, type NotterEditor } from '../editor'
@@ -33,9 +33,10 @@
 
   // ---- loading & saving -----------------------------------------------------
 
+  // Load whenever the selected note changes (and only then).
   $effect(() => {
     const id = store.selectedId
-    void load(id)
+    untrack(() => void load(id))
   })
 
   async function load(id: string | null) {
@@ -128,7 +129,11 @@
   // Another program (or sync) changed the open note: reload it if we have no unsaved edits.
   $effect(() => {
     const ext = store.externalChanges
-    if (!doc || !editor || !ext.ids.has(doc.id) || dirty) return
+    untrack(() => reloadIfChanged(ext.ids))
+  })
+
+  function reloadIfChanged(ids: Set<string>) {
+    if (!doc || !editor || !ids.has(doc.id) || dirty) return
     const id = doc.id
     void api
       .readNote(id)
@@ -141,7 +146,7 @@
         doc = d
       })
       .catch(() => {})
-  })
+  }
 
   // Math on/off.
   $effect(() => {
