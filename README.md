@@ -29,12 +29,15 @@ Download the file for your system from the **Releases** page of this repository.
 
 ### macOS (Apple Silicon and Intel)
 1. Download `Notter_x.y.z_universal.dmg`, open it, and drag **Notter** into **Applications**.
-2. The first time, **right-click** Notter in Applications → **Open** → **Open**.
-   (Or open **System Settings → Privacy & Security** and click **Open Anyway**.)
-3. If macOS says the app **"is damaged and can't be opened"**, open the **Terminal** app,
+2. Open Notter. macOS says *"Notter.app" Not Opened* (Apple can't check apps that aren't paid-signed).
+   Click **Done** (not "Move to Trash").
+3. Open **System Settings → Privacy & Security**, scroll down to **Security**, and next to
+   *"Notter.app" was blocked* click **Open Anyway**. Confirm with your password or Touch ID.
+4. Open Notter again and click **Open Anyway**. This is needed only once; updates don't ask again.
+5. No **Open Anyway** button, or macOS says the app **"is damaged"**? Open the **Terminal** app,
    paste this line and press Enter, then open Notter again:
    ```
-   xattr -cr /Applications/Notter.app
+   xattr -dr com.apple.quarantine /Applications/Notter.app
    ```
 
 ### Linux
@@ -61,19 +64,34 @@ Download the file for your system from the **Releases** page of this repository.
 
 | Action | Windows / Linux | Mac |
 |---|---|---|
+| **All commands and shortcuts** | **Ctrl+/** | **⌘/** |
 | New note | Ctrl+N | ⌘N |
+| New folder | Ctrl+Shift+N | ⌘⇧N |
 | Find in this note | Ctrl+F | ⌘F |
 | Search all notes | Ctrl+Shift+F | ⌘⇧F |
+| Back / Forward (last notes you opened) | Alt+← / Alt+→, or the mouse's back/forward buttons | ⌘[ / ⌘] |
+| Show or hide the outline | Ctrl+Shift+O | ⌘⇧O |
+| Insert anything (date, table, checklist, your snippets) | type `/` in a note | type `/` in a note |
+| Select paragraph → note → everything | Ctrl+A (press again to grow) | ⌘A |
 | Checklist | Ctrl+Shift+L | ⌘⇧L |
-| Bold / Italic / Underline | Ctrl+B / I / U | ⌘B / I / U |
-| Undo / Redo | Ctrl+Z / Ctrl+Shift+Z | ⌘Z / ⌘⇧Z |
+| Bold / Italic / Underline / Strikethrough | Ctrl+B / I / U / Shift+S | ⌘B / I / U / ⇧S |
+| Undo / Redo | Ctrl+Z / Ctrl+Y | ⌘Z / ⌘⇧Z |
 | Settings | Ctrl+, | ⌘, |
 | Delete selected note (from the list) | Delete | ⌘⌫ |
 
 - **The first line is the title.** It's shown large and bold, and the note's file is named after it.
-- **Folders:** click the folder icon next to "Folders". Right-click a folder to rename, nest or delete it.
+- **Folders:** click the folder icon next to "Folders". Right-click a folder to rename, nest, colour or delete it.
   Drag notes onto folders to move them, or drag a folder onto another folder to nest it.
-- **Pin** a note from its ••• menu or by right-clicking it; pinned notes stay on top.
+- **Pin, duplicate, move or share** a note from its ••• menu or by right-clicking it; pinned notes stay on top.
+  **Share** copies the note (as text or Markdown), saves it as a file (.md, .txt, web page), prints it or saves
+  it as a PDF; on Android it opens the share sheet.
+- **Sort** the list with the button next to the folder name: by date edited, date created or title.
+- **Where is this note?** The folder path is shown above the open note (click a part to open that folder), and
+  search results show each note's folder. Both can be changed in Settings → General.
+- **Slash commands:** type `/` in a note for a menu: `/today`, `/date` (calendar), `/time`, `/datetime`,
+  `/checklist`, `/table`, `/code`, `/quote`, `/divider`, headings and more. Make your own in **Settings → Snippets**
+  (for example `/sig` for your signature). Date and time formats are in Settings → Editor.
+- **Outline:** the list icon at the top of a note shows its headings on the left or right (Settings → Editor).
 - **Recently Deleted** keeps deleted notes for 30 days. Open one to restore it.
 - **On a phone:** swipe a note right to pin it, left to delete it. The back gesture goes back.
 - **Math:** `rent = 1450`, `food = 600`, then `rent + food =` shows `2050`. Also units
