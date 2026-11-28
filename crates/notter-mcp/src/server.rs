@@ -101,7 +101,7 @@ fn all_versions() -> Vec<&'static str> {
 
 impl Server {
     pub fn new(config: Config, out: Box<dyn Write + Send>) -> Self {
-        let notes = Notes::new(config.index_dir.clone());
+        let notes = Notes::new(config.index_dir.clone(), config.history_dir.clone());
         Self {
             config: Arc::new(config),
             notes: Arc::new(Mutex::new(notes)),

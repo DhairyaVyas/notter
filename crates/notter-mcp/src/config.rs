@@ -11,7 +11,7 @@ pub const USAGE: &str = "\
 notter-mcp: lets Claude search and read your Notter notes (an MCP server).
 
 Usage: notter-mcp [--notes <folder>] [--settings <settings.json>] [--allow-edits]
-                  [--index-dir <folder>]
+                  [--index-dir <folder>] [--history-dir <folder>]
 
   --notes <folder>       The notes folder. Default: the folder chosen in Notter.
   --settings <file>      Notter's settings.json: the notes folder and the
@@ -21,6 +21,9 @@ Usage: notter-mcp [--notes <folder>] [--settings <settings.json>] [--allow-edits
                          Without it, this follows Notter's setting (off by default).
   --index-dir <folder>   Where to keep the search index. Default: index/ next to
                          this program.
+  --history-dir <folder> Notter's version history, so the text a note had before
+                         an AI edit is kept. Default: history/ next to Notter's
+                         settings.json (none when only --notes is given).
   -h, --help             Show this help.
   -V, --version          Show the version.
 
@@ -33,6 +36,7 @@ pub struct Args {
     pub settings: Option<PathBuf>,
     pub allow_edits: bool,
     pub index_dir: Option<PathBuf>,
+    pub history_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -69,6 +73,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, St
             "--notes" => out.notes = Some(path_value()?),
             "--settings" => out.settings = Some(path_value()?),
             "--index-dir" => out.index_dir = Some(path_value()?),
+            "--history-dir" => out.history_dir = Some(path_value()?),
             "--allow-edits" if inline.is_none() => out.allow_edits = true,
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
@@ -149,6 +154,9 @@ pub struct Config {
     allow_edits: bool,
     /// `None`: keep the index in memory only.
     pub index_dir: Option<PathBuf>,
+    /// Notter's version history folder (`<app data>/history`). `None`: AI
+    /// edits aren't recorded there.
+    pub history_dir: Option<PathBuf>,
 }
 
 /// The live configuration (settings re-read).
@@ -169,6 +177,13 @@ impl Config {
             (None, Some(_)) => None,
             (None, None) => exe_dir.map(default_settings_path),
         };
+        // The app keeps its history next to its settings file.
+        let history_dir = args.history_dir.map(absolute).or_else(|| {
+            settings
+                .as_deref()
+                .and_then(Path::parent)
+                .map(|d| d.join("history"))
+        });
         Self {
             notes: args.notes.map(absolute),
             settings,
@@ -177,6 +192,7 @@ impl Config {
                 .index_dir
                 .map(absolute)
                 .or_else(|| exe_dir.map(|d| d.join("index"))),
+            history_dir,
         }
     }
 
@@ -235,7 +251,9 @@ mod tests {
                 "--allow-edits",
                 "--index-dir=/i",
                 "--settings",
-                "s.json"
+                "s.json",
+                "--history-dir",
+                "/h"
             ])
             .unwrap(),
             Command::Run(Args {
@@ -243,6 +261,7 @@ mod tests {
                 settings: Some("s.json".into()),
                 allow_edits: true,
                 index_dir: Some("/i".into()),
+                history_dir: Some("/h".into()),
             })
         );
         assert_eq!(
@@ -303,6 +322,10 @@ mod tests {
             c.index_dir.as_deref(),
             Some(Path::new("/data/notter/addons/index"))
         );
+        assert_eq!(
+            c.history_dir.as_deref(),
+            Some(Path::new("/data/notter/history"))
+        );
         assert!(c.edits_follow_settings());
 
         // --notes alone: the app's settings aren't consulted.
@@ -314,6 +337,7 @@ mod tests {
             Some(exe),
         );
         assert_eq!(c.settings_file(), None);
+        assert_eq!(c.history_dir, None);
         assert!(!c.edits_follow_settings());
         assert_eq!(
             c.current(),

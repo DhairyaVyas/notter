@@ -4,7 +4,8 @@
 //! app, Claude Code and other MCP clients search and read the user's notes,
 //! and create or edit them when the user allows it. It never deletes notes,
 //! uses no network, and writes only to the notes folder (through
-//! notter-core's Library) and its own index folder.
+//! notter-core's Library), its own index folder and Notter's version history
+//! (the text a note had before an AI edit, so the user can go back to it).
 //!
 //! stdout carries protocol messages only; everything else goes to stderr.
 
@@ -44,6 +45,9 @@ fn main() -> ExitCode {
     match &config.index_dir {
         Some(dir) => eprintln!("notter-mcp: index folder: {}", dir.display()),
         None => eprintln!("notter-mcp: keeping the index in memory"),
+    }
+    if let Some(dir) = &config.history_dir {
+        eprintln!("notter-mcp: version history: {}", dir.display());
     }
     let current = config.current();
     eprintln!(
