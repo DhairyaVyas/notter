@@ -4,15 +4,55 @@
 //! the search index, sync and math. It has no dependency on Tauri, so it can be
 //! tested on its own with `cargo test -p notter-core`.
 
+pub mod fold;
+pub mod index;
+pub mod library;
+pub mod names;
+pub mod note;
+
+pub use index::SearchHit;
+pub use library::{Changes, Library, NoteDoc, NoteMeta};
+
 /// Version of the core library (same as the app version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Folder (inside the notes folder) for images and other attachments.
+pub const ATTACHMENTS_DIR: &str = "_attachments";
+/// Folder (inside the notes folder) for Recently Deleted notes.
+pub const TRASH_DIR: &str = ".trash";
 
-    #[test]
-    fn version_is_set() {
-        assert!(!VERSION.is_empty());
+#[derive(Debug)]
+pub enum Error {
+    Io(std::io::Error),
+    Db(rusqlite::Error),
+    NotFound(String),
+    Invalid(String),
+    Other(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Io(e) => write!(f, "file error: {e}"),
+            Error::Db(e) => write!(f, "index error: {e}"),
+            Error::NotFound(what) => write!(f, "{what} not found"),
+            Error::Invalid(msg) | Error::Other(msg) => f.write_str(msg),
+        }
     }
 }
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Error::Db(e)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

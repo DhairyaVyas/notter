@@ -31,3 +31,6 @@ src-tauri/gen/schemas
 # Local-only files
 .env
 *.local
+
+# Claude Code local files (agent worktrees, settings)
+.claude/

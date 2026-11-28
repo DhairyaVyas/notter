@@ -1,0 +1,1070 @@
+//! The notes library: the notes folder on disk plus its search index.
+//!
+//! The folder is the single source of truth. Every change goes to the Markdown
+//! files first; the index is updated afterwards and can always be rebuilt.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::index::{Index, SearchHit};
+use crate::names::{safe_name, strip_dedup_suffix, unique_dir_name, unique_file_name};
+use crate::note::{self, FrontMatter, Millis};
+use crate::{ATTACHMENTS_DIR, Error, Result, TRASH_DIR};
+
+/// Notes bigger than this are ignored (they're not hand-written notes).
+const MAX_NOTE_BYTES: u64 = 10 * 1024 * 1024;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteMeta {
+    pub id: String,
+    /// Path relative to the notes folder, always with `/`: "Work/Meeting.md".
+    pub path: String,
+    /// The folder shown in the app ("" = top level). For deleted notes: where it came from.
+    pub folder: String,
+    /// Derived from the first line. Empty for a blank note.
+    pub title: String,
+    pub preview: String,
+    pub created: Millis,
+    pub updated: Millis,
+    pub pinned: bool,
+    /// Set when the note is in Recently Deleted.
+    pub deleted: Option<Millis>,
+    pub math: Option<bool>,
+    #[serde(skip)]
+    pub mtime: i64,
+    #[serde(skip)]
+    pub size: u64,
+    /// Content hash of the whole file (used by sync).
+    #[serde(skip)]
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteDoc {
+    #[serde(flatten)]
+    pub meta: NoteMeta,
+    /// Markdown body without front matter.
+    pub body: String,
+    /// Absolute folder of the note file (to resolve relative image links).
+    pub dir: String,
+}
+
+/// What changed during a scan or sync, so the UI can refresh.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Changes {
+    pub changed: Vec<String>,
+    pub removed: Vec<String>,
+    pub folders_changed: bool,
+}
+
+impl Changes {
+    pub fn is_empty(&self) -> bool {
+        self.changed.is_empty() && self.removed.is_empty() && !self.folders_changed
+    }
+    pub fn merge(&mut self, other: Changes) {
+        self.changed.extend(other.changed);
+        self.removed.extend(other.removed);
+        self.folders_changed |= other.folders_changed;
+    }
+}
+
+/// Result of walking the notes folder (done without holding the library lock).
+#[derive(Debug, Default)]
+pub struct ScanResult {
+    root_exists: bool,
+    /// Files that are new or changed since the snapshot, with their text.
+    files: Vec<ScannedFile>,
+    /// Paths whose size and modification time match the snapshot.
+    unchanged: HashSet<String>,
+    folders: BTreeSet<String>,
+}
+
+#[derive(Debug)]
+struct ScannedFile {
+    path: String,
+    mtime: i64,
+    size: u64,
+    text: String,
+}
+
+/// Paths -> (mtime, size) as last seen, used to skip unchanged files when scanning.
+pub type StatSnapshot = HashMap<String, (i64, u64)>;
+
+pub struct Library {
+    root: PathBuf,
+    index: Index,
+    notes: HashMap<String, NoteMeta>,
+    folders: BTreeSet<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Path helpers
+// ---------------------------------------------------------------------------
+
+fn dir_of(rel: &str) -> &str {
+    rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+}
+
+fn file_name_of(rel: &str) -> &str {
+    rel.rsplit_once('/').map(|(_, f)| f).unwrap_or(rel)
+}
+
+fn stem_of(rel: &str) -> &str {
+    let name = file_name_of(rel);
+    name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name)
+}
+
+fn join(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.to_string()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+fn depth(dir: &str) -> usize {
+    if dir.is_empty() { 0 } else { dir.split('/').count() }
+}
+
+fn is_trash_path(rel: &str) -> bool {
+    rel.starts_with(&format!("{TRASH_DIR}/"))
+}
+
+/// Cleans a folder path coming from the UI or from sync: safe segment names,
+/// no `..`, no reserved folders.
+pub fn clean_folder(path: &str) -> String {
+    path.split(['/', '\\'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+        .map(safe_name)
+        .filter(|s| !crate::names::is_reserved_dir_name(s))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn content_hash(text: &str) -> String {
+    let h = blake3::hash(text.as_bytes());
+    h.to_hex()[..32].to_string()
+}
+
+fn mtime_ms(md: &fs::Metadata) -> i64 {
+    md.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn now_secs_ms() -> Millis {
+    note::now_ms() / 1000 * 1000
+}
+
+/// Writes a file atomically (temp file + rename), retrying briefly if another
+/// program (antivirus, indexer) has it locked.
+pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".notter-{}.tmp", ulid::Ulid::generate()));
+    {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+    }
+    let mut last_err = None;
+    for delay in [0u64, 10, 50, 150, 400] {
+        if delay > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+        }
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(last_err.expect("at least one attempt"))
+}
+
+fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(dir) = to.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut last_err = None;
+    for delay in [0u64, 10, 50, 150, 400] {
+        if delay > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+        }
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.expect("at least one attempt"))
+}
+
+/// Rewrites relative links to `_attachments/` when a note moves between folder depths.
+pub fn rewrite_attachment_links(body: &str, from_depth: usize, to_depth: usize) -> String {
+    if from_depth == to_depth {
+        return body.to_string();
+    }
+    let old = format!("{}{ATTACHMENTS_DIR}/", "../".repeat(from_depth));
+    let new = format!("{}{ATTACHMENTS_DIR}/", "../".repeat(to_depth));
+    body.replace(&format!("]({old}"), &format!("]({new}"))
+        .replace(&format!("](<{old}"), &format!("](<{new}"))
+}
+
+// ---------------------------------------------------------------------------
+// Scanning (no lock needed)
+// ---------------------------------------------------------------------------
+
+/// Walks the notes folder and reads every note file that is new or changed
+/// compared to `known`. Safe to call from a background thread.
+pub fn scan(root: &Path, known: &StatSnapshot) -> ScanResult {
+    let mut result = ScanResult {
+        root_exists: root.is_dir(),
+        ..Default::default()
+    };
+    if !result.root_exists {
+        return result;
+    }
+    let walker = walkdir::WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            if e.depth() == 0 {
+                return true;
+            }
+            let name = e.file_name().to_string_lossy();
+            if e.file_type().is_dir() {
+                if e.depth() == 1 && name == TRASH_DIR {
+                    return true;
+                }
+                return !crate::names::is_reserved_dir_name(&name);
+            }
+            !name.starts_with('.')
+        });
+    for entry in walker.filter_map(|e| e.ok()) {
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let rel: String = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        let in_trash = is_trash_path(&rel) || rel == TRASH_DIR;
+        if entry.file_type().is_dir() {
+            if !in_trash {
+                result.folders.insert(rel);
+            }
+            continue;
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let is_md = rel
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("md"));
+        // Notes in the trash live directly inside it.
+        if !is_md || (in_trash && entry.depth() != 2) {
+            continue;
+        }
+        let Ok(md) = entry.metadata() else { continue };
+        if md.len() > MAX_NOTE_BYTES {
+            continue;
+        }
+        let stat = (mtime_ms(&md), md.len());
+        if known.get(&rel) == Some(&stat) {
+            result.unchanged.insert(rel);
+            continue;
+        }
+        // Not valid UTF-8 -> not a note we can edit safely; skip it.
+        if let Ok(text) = fs::read_to_string(entry.path()) {
+            result.files.push(ScannedFile {
+                path: rel,
+                mtime: stat.0,
+                size: stat.1,
+                text,
+            });
+        }
+    }
+    result
+}
+
+impl Library {
+    /// Opens the library using the cached index (fast). Call [`scan`] +
+    /// [`Library::apply_scan`] afterwards to pick up changes made while the app was closed.
+    pub fn open(root: impl Into<PathBuf>, index_path: &Path) -> Result<Self> {
+        let root = root.into();
+        let index = Index::open(index_path, &root.to_string_lossy())?;
+        Self::with_index(root, index)
+    }
+
+    /// Opens with an in-memory index (tests, tools).
+    pub fn open_in_memory(root: impl Into<PathBuf>) -> Result<Self> {
+        let root = root.into();
+        let index = Index::open_in_memory(&root.to_string_lossy())?;
+        Self::with_index(root, index)
+    }
+
+    fn with_index(root: PathBuf, index: Index) -> Result<Self> {
+        fs::create_dir_all(&root)?;
+        let (notes, folders) = index.load()?;
+        Ok(Self {
+            root,
+            index,
+            notes: notes.into_iter().map(|m| (m.id.clone(), m)).collect(),
+            folders: folders.into_iter().collect(),
+        })
+    }
+
+    /// Convenience: full scan + apply in one call (tests, first start).
+    pub fn rescan(&mut self) -> Result<Changes> {
+        let result = scan(&self.root, &self.stat_snapshot());
+        self.apply_scan(result)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn abs(&self, rel: &str) -> PathBuf {
+        let mut p = self.root.clone();
+        for part in rel.split('/').filter(|s| !s.is_empty()) {
+            p.push(part);
+        }
+        p
+    }
+
+    pub fn stat_snapshot(&self) -> StatSnapshot {
+        self.notes
+            .values()
+            .map(|m| (m.path.clone(), (m.mtime, m.size)))
+            .collect()
+    }
+
+    // -- queries -----------------------------------------------------------
+
+    pub fn get(&self, id: &str) -> Option<&NoteMeta> {
+        self.notes.get(id)
+    }
+
+    pub fn list(&self) -> Vec<NoteMeta> {
+        self.notes.values().cloned().collect()
+    }
+
+    pub fn metas(&self) -> impl Iterator<Item = &NoteMeta> {
+        self.notes.values()
+    }
+
+    pub fn folders(&self) -> Vec<String> {
+        self.folders.iter().cloned().collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.notes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty()
+    }
+
+    pub fn search(&self, query: &str) -> Result<Vec<SearchHit>> {
+        self.index.search(query, 5000, 300)
+    }
+
+    fn meta(&self, id: &str) -> Result<&NoteMeta> {
+        self.notes
+            .get(id)
+            .ok_or_else(|| Error::NotFound(format!("note {id}")))
+    }
+
+    /// Reads a note for the editor.
+    pub fn read(&self, id: &str) -> Result<NoteDoc> {
+        let meta = self.meta(id)?.clone();
+        let text = fs::read_to_string(self.abs(&meta.path))?;
+        let parsed = note::parse(&text);
+        Ok(NoteDoc {
+            dir: self.abs(dir_of(&meta.path)).to_string_lossy().into_owned(),
+            meta,
+            body: parsed.body,
+        })
+    }
+
+    /// The whole file text (front matter + body), e.g. for sync.
+    pub fn read_raw(&self, id: &str) -> Result<String> {
+        let meta = self.meta(id)?;
+        Ok(fs::read_to_string(self.abs(&meta.path))?)
+    }
+
+    // -- scanning ------------------------------------------------------------
+
+    /// Applies the result of [`scan`]: indexes new/changed files, forgets
+    /// deleted ones, and adds missing front matter to files that lack it.
+    pub fn apply_scan(&mut self, scan: ScanResult) -> Result<Changes> {
+        let mut changes = Changes::default();
+        if !scan.root_exists {
+            // Folder unavailable (e.g. unplugged drive): keep what we know.
+            return Ok(changes);
+        }
+        self.index.begin()?;
+        let outcome = (|| -> Result<()> {
+            let mut seen: HashSet<String> = scan.unchanged.clone();
+            // Ids already claimed by unchanged files (they win duplicate-id contests).
+            let mut claimed: HashSet<String> = self
+                .notes
+                .values()
+                .filter(|m| scan.unchanged.contains(&m.path))
+                .map(|m| m.id.clone())
+                .collect();
+            for f in scan.files {
+                seen.insert(f.path.clone());
+                if let Some(id) = self.ingest(f, &mut claimed)? {
+                    changes.changed.push(id);
+                }
+            }
+            let gone: Vec<String> = self
+                .notes
+                .values()
+                .filter(|m| !seen.contains(&m.path) && !claimed.contains(&m.id))
+                .map(|m| m.id.clone())
+                .collect();
+            for id in gone {
+                self.notes.remove(&id);
+                self.index.remove(&id)?;
+                changes.removed.push(id);
+            }
+            if scan.folders != self.folders {
+                self.folders = scan.folders;
+                self.index.set_folders(&self.folders.iter().cloned().collect::<Vec<_>>())?;
+                changes.folders_changed = true;
+            }
+            Ok(())
+        })();
+        match outcome {
+            Ok(()) => self.index.commit()?,
+            Err(e) => {
+                let _ = self.index.commit();
+                return Err(e);
+            }
+        }
+        Ok(changes)
+    }
+
+    /// Indexes one new or changed file. Returns the note id if anything changed.
+    fn ingest(&mut self, f: ScannedFile, claimed: &mut HashSet<String>) -> Result<Option<String>> {
+        let parsed = note::parse(&f.text);
+        let mut fm = parsed.fm.clone();
+        let mut rewrite = false;
+
+        let id = match fm.id.clone() {
+            Some(id) if !claimed.contains(&id) => id,
+            _ => {
+                // Missing id, or a copy of another note's file: give it its own id.
+                let id = ulid::Ulid::generate().to_string();
+                fm.id = Some(id.clone());
+                rewrite = true;
+                id
+            }
+        };
+        claimed.insert(id.clone());
+        let known = self.notes.get(&id).cloned();
+
+        if fm.created.is_none() {
+            fm.created = Some(f.mtime / 1000 * 1000);
+            rewrite = true;
+        }
+        match (&known, fm.updated) {
+            (_, None) => {
+                fm.updated = Some(f.mtime / 1000 * 1000);
+                rewrite = true;
+            }
+            // Edited by another program without touching `updated`: bump it.
+            (Some(k), Some(u)) if u == k.updated && k.hash != content_hash(&f.text) => {
+                fm.updated = Some(f.mtime.max(u) / 1000 * 1000);
+                rewrite = true;
+            }
+            _ => {}
+        }
+
+        let in_trash = is_trash_path(&f.path);
+        if in_trash {
+            if fm.deleted.is_none() {
+                fm.deleted = Some(now_secs_ms());
+                rewrite = true;
+            }
+        } else if fm.deleted.is_some() || fm.folder.is_some() {
+            // Moved out of the trash by hand: it's a normal note again.
+            fm.deleted = None;
+            fm.folder = None;
+            rewrite = true;
+        }
+
+        let (text, mtime, size) = if rewrite {
+            let text = note::serialize(&fm, &parsed.lead, &parsed.body);
+            let abs = self.abs(&f.path);
+            atomic_write(&abs, text.as_bytes())?;
+            let md = fs::metadata(&abs)?;
+            (text, mtime_ms(&md), md.len())
+        } else {
+            (f.text, f.mtime, f.size)
+        };
+
+        let meta = self.build_meta(&id, &f.path, &fm, &parsed.body, &text, mtime, size);
+        if known.as_ref() == Some(&meta) {
+            return Ok(None);
+        }
+        self.index.upsert(&meta, &note::plain_text(&parsed.body))?;
+        self.notes.insert(id.clone(), meta);
+        Ok(Some(id))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_meta(
+        &self,
+        id: &str,
+        path: &str,
+        fm: &FrontMatter,
+        body: &str,
+        text: &str,
+        mtime: i64,
+        size: u64,
+    ) -> NoteMeta {
+        let in_trash = is_trash_path(path);
+        NoteMeta {
+            id: id.to_string(),
+            path: path.to_string(),
+            folder: if in_trash {
+                fm.folder.clone().unwrap_or_default()
+            } else {
+                dir_of(path).to_string()
+            },
+            title: note::derive_title(body),
+            preview: note::derive_preview(body),
+            created: fm.created.unwrap_or(mtime),
+            updated: fm.updated.unwrap_or(mtime),
+            pinned: fm.pinned,
+            deleted: if in_trash { fm.deleted } else { None },
+            math: fm.math,
+            mtime,
+            size,
+            hash: content_hash(text),
+        }
+    }
+
+    // -- writing -------------------------------------------------------------
+
+    /// Writes a note file and updates the in-memory list and the index.
+    fn write_note(&mut self, id: &str, path: &str, fm: &FrontMatter, lead: &str, body: &str) -> Result<NoteMeta> {
+        let text = note::serialize(fm, lead, body);
+        self.write_text(id, path, fm, body, &text)
+    }
+
+    fn write_text(&mut self, id: &str, path: &str, fm: &FrontMatter, body: &str, text: &str) -> Result<NoteMeta> {
+        let abs = self.abs(path);
+        atomic_write(&abs, text.as_bytes())?;
+        let md = fs::metadata(&abs)?;
+        let meta = self.build_meta(id, path, fm, body, text, mtime_ms(&md), md.len());
+        self.index.upsert(&meta, &note::plain_text(body))?;
+        self.notes.insert(id.to_string(), meta.clone());
+        Ok(meta)
+    }
+
+    /// Is `rel` already used by a file (case-insensitively), other than `except`?
+    fn path_taken(&self, rel: &str, except: Option<&str>) -> bool {
+        if except.is_some_and(|e| e.eq_ignore_ascii_case(rel)) {
+            return false;
+        }
+        let lower = rel.to_lowercase();
+        self.abs(rel).exists() || self.notes.values().any(|m| m.path.to_lowercase() == lower)
+    }
+
+    /// Chooses the file path for a note with `title` in `dir`, keeping the
+    /// current path when its name already matches the title.
+    fn choose_path(&self, dir: &str, title: &str, current: Option<&str>) -> String {
+        let stem = safe_name(if title.is_empty() { "New Note" } else { title });
+        if let Some(cur) = current
+            && dir_of(cur) == dir {
+                let cur_stem = stem_of(cur);
+                if cur_stem == stem || strip_dedup_suffix(cur_stem) == stem {
+                    return cur.to_string();
+                }
+            }
+        let name = unique_file_name(&stem, "md", |n| self.path_taken(&join(dir, n), current));
+        join(dir, &name)
+    }
+
+    fn move_file(&self, from: &str, to: &str) -> Result<()> {
+        if from != to {
+            rename_with_retry(&self.abs(from), &self.abs(to))?;
+        }
+        Ok(())
+    }
+
+    fn ensure_folder(&mut self, folder: &str) -> Result<()> {
+        if folder.is_empty() {
+            return Ok(());
+        }
+        fs::create_dir_all(self.abs(folder))?;
+        let mut changed = false;
+        let mut acc = String::new();
+        for part in folder.split('/') {
+            acc = join(&acc, part);
+            changed |= self.folders.insert(acc.clone());
+        }
+        if changed {
+            self.index.set_folders(&self.folders())?;
+        }
+        Ok(())
+    }
+
+    /// Reads and parses the note's file, or rebuilds front matter from the index if it vanished.
+    fn load_parsed(&self, meta: &NoteMeta) -> note::ParsedNote {
+        match fs::read_to_string(self.abs(&meta.path)) {
+            Ok(text) => note::parse(&text),
+            Err(_) => note::ParsedNote {
+                fm: FrontMatter {
+                    id: Some(meta.id.clone()),
+                    created: Some(meta.created),
+                    updated: Some(meta.updated),
+                    pinned: meta.pinned,
+                    deleted: meta.deleted,
+                    folder: meta.deleted.map(|_| meta.folder.clone()),
+                    math: meta.math,
+                    extra: Vec::new(),
+                },
+                has_front_matter: true,
+                lead: String::new(),
+                body: String::new(),
+            },
+        }
+    }
+
+    /// Creates a new note in `folder` ("" = top level).
+    pub fn create(&mut self, folder: &str, body: &str) -> Result<NoteMeta> {
+        let folder = clean_folder(folder);
+        self.ensure_folder(&folder)?;
+        let now = now_secs_ms();
+        let id = ulid::Ulid::generate().to_string();
+        let fm = FrontMatter {
+            id: Some(id.clone()),
+            created: Some(now),
+            updated: Some(now),
+            ..Default::default()
+        };
+        let path = self.choose_path(&folder, &note::derive_title(body), None);
+        self.write_note(&id, &path, &fm, "", body)
+    }
+
+    /// Saves new body text (autosave). Renames the file when the title changed.
+    pub fn save_body(&mut self, id: &str, body: &str) -> Result<NoteMeta> {
+        let meta = self.meta(id)?.clone();
+        let parsed = self.load_parsed(&meta);
+        if parsed.body == body && self.abs(&meta.path).exists() {
+            return Ok(meta);
+        }
+        let mut fm = parsed.fm;
+        fm.id = Some(id.to_string());
+        fm.updated = Some(now_secs_ms().max(fm.updated.unwrap_or(0)));
+        let path = if meta.deleted.is_some() {
+            meta.path.clone()
+        } else {
+            self.choose_path(dir_of(&meta.path), &note::derive_title(body), Some(&meta.path))
+        };
+        if self.abs(&meta.path).exists() {
+            self.move_file(&meta.path, &path)?;
+        }
+        self.write_note(id, &path, &fm, &parsed.lead, body)
+    }
+
+    fn update_front_matter(&mut self, id: &str, f: impl FnOnce(&mut FrontMatter)) -> Result<NoteMeta> {
+        let meta = self.meta(id)?.clone();
+        let parsed = self.load_parsed(&meta);
+        let mut fm = parsed.fm;
+        fm.id = Some(id.to_string());
+        f(&mut fm);
+        self.write_note(id, &meta.path, &fm, &parsed.lead, &parsed.body)
+    }
+
+    pub fn set_pinned(&mut self, id: &str, pinned: bool) -> Result<NoteMeta> {
+        self.update_front_matter(id, |fm| fm.pinned = pinned)
+    }
+
+    /// Per-note math toggle: `None` = follow the global setting.
+    pub fn set_math(&mut self, id: &str, math: Option<bool>) -> Result<NoteMeta> {
+        self.update_front_matter(id, |fm| fm.math = math)
+    }
+
+    /// Moves a note (not in the trash) to another folder.
+    pub fn move_note(&mut self, id: &str, folder: &str) -> Result<NoteMeta> {
+        let meta = self.meta(id)?.clone();
+        if meta.deleted.is_some() {
+            return Err(Error::Invalid("restore the note before moving it".into()));
+        }
+        let folder = clean_folder(folder);
+        if folder == meta.folder {
+            return Ok(meta);
+        }
+        self.ensure_folder(&folder)?;
+        self.relocate(&meta, &folder, |_| {})
+    }
+
+    /// Moves the file of `meta` into `dir`, fixing attachment links and
+    /// applying `f` to the front matter.
+    fn relocate(&mut self, meta: &NoteMeta, dir: &str, f: impl FnOnce(&mut FrontMatter)) -> Result<NoteMeta> {
+        let parsed = self.load_parsed(meta);
+        let mut fm = parsed.fm;
+        fm.id = Some(meta.id.clone());
+        f(&mut fm);
+        let body = rewrite_attachment_links(&parsed.body, depth(dir_of(&meta.path)), depth(dir));
+        let new_path = self.choose_path(dir, &meta.title, None);
+        if self.abs(&meta.path).exists() {
+            self.move_file(&meta.path, &new_path)?;
+        }
+        self.write_note(&meta.id, &new_path, &fm, &parsed.lead, &body)
+    }
+
+    /// Moves a note to Recently Deleted.
+    pub fn trash(&mut self, id: &str) -> Result<NoteMeta> {
+        let meta = self.meta(id)?.clone();
+        if meta.deleted.is_some() {
+            return Ok(meta);
+        }
+        let origin = meta.folder.clone();
+        let now = now_secs_ms();
+        self.relocate(&meta, TRASH_DIR, |fm| {
+            fm.deleted = Some(now);
+            fm.folder = Some(origin);
+        })
+    }
+
+    /// Brings a note back from Recently Deleted to its original folder.
+    pub fn restore(&mut self, id: &str) -> Result<NoteMeta> {
+        let meta = self.meta(id)?.clone();
+        if meta.deleted.is_none() {
+            return Ok(meta);
+        }
+        let folder = clean_folder(&meta.folder);
+        self.ensure_folder(&folder)?;
+        self.relocate(&meta, &folder, |fm| {
+            fm.deleted = None;
+            fm.folder = None;
+        })
+    }
+
+    /// Deletes a note permanently.
+    pub fn purge(&mut self, id: &str) -> Result<()> {
+        let meta = self.meta(id)?.clone();
+        match fs::remove_file(self.abs(&meta.path)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        self.notes.remove(id);
+        self.index.remove(id)?;
+        Ok(())
+    }
+
+    /// Permanently removes notes that have been in Recently Deleted for more than `days`.
+    pub fn purge_expired(&mut self, days: i64) -> Result<Vec<String>> {
+        let cutoff = note::now_ms() - days * DAY_MS;
+        let expired: Vec<String> = self
+            .notes
+            .values()
+            .filter(|m| m.deleted.is_some_and(|d| d < cutoff))
+            .map(|m| m.id.clone())
+            .collect();
+        for id in &expired {
+            self.purge(id)?;
+        }
+        Ok(expired)
+    }
+
+    pub fn empty_trash(&mut self) -> Result<Vec<String>> {
+        let ids: Vec<String> = self
+            .notes
+            .values()
+            .filter(|m| m.deleted.is_some())
+            .map(|m| m.id.clone())
+            .collect();
+        for id in &ids {
+            self.purge(id)?;
+        }
+        Ok(ids)
+    }
+
+    // -- folders -------------------------------------------------------------
+
+    fn folder_taken(&self, path: &str) -> bool {
+        let lower = path.to_lowercase();
+        self.abs(path).exists() || self.folders.iter().any(|f| f.to_lowercase() == lower)
+    }
+
+    /// Creates a folder inside `parent` ("" = top level). Returns its path.
+    pub fn create_folder(&mut self, parent: &str, name: &str) -> Result<String> {
+        let parent = clean_folder(parent);
+        let name = safe_name(name);
+        if crate::names::is_reserved_dir_name(&name) {
+            return Err(Error::Invalid(format!("\"{name}\" is a reserved name")));
+        }
+        let name = unique_dir_name(&name, |n| self.folder_taken(&join(&parent, n)));
+        let path = join(&parent, &name);
+        self.ensure_folder(&path)?;
+        Ok(path)
+    }
+
+    /// Renames a folder (keeps it in the same parent). Returns the new path.
+    pub fn rename_folder(&mut self, path: &str, new_name: &str) -> Result<String> {
+        let path = clean_folder(path);
+        let name = safe_name(new_name);
+        if crate::names::is_reserved_dir_name(&name) {
+            return Err(Error::Invalid(format!("\"{name}\" is a reserved name")));
+        }
+        let parent = dir_of(&path).to_string();
+        if file_name_of(&path) == name {
+            return Ok(path);
+        }
+        let case_only = file_name_of(&path).eq_ignore_ascii_case(&name);
+        let name = if case_only {
+            name
+        } else {
+            unique_dir_name(&name, |n| self.folder_taken(&join(&parent, n)))
+        };
+        let new_path = join(&parent, &name);
+        self.relocate_folder(&path, &new_path)?;
+        Ok(new_path)
+    }
+
+    /// Moves a folder (with everything in it) into `new_parent`. Returns the new path.
+    pub fn move_folder(&mut self, path: &str, new_parent: &str) -> Result<String> {
+        let path = clean_folder(path);
+        let new_parent = clean_folder(new_parent);
+        if new_parent == path || new_parent.starts_with(&format!("{path}/")) {
+            return Err(Error::Invalid("can't move a folder into itself".into()));
+        }
+        if dir_of(&path) == new_parent {
+            return Ok(path);
+        }
+        let name = unique_dir_name(file_name_of(&path), |n| self.folder_taken(&join(&new_parent, n)));
+        let new_path = join(&new_parent, &name);
+        self.relocate_folder(&path, &new_path)?;
+        Ok(new_path)
+    }
+
+    fn relocate_folder(&mut self, old: &str, new: &str) -> Result<()> {
+        if !self.abs(old).is_dir() {
+            return Err(Error::NotFound(format!("folder {old}")));
+        }
+        rename_with_retry(&self.abs(old), &self.abs(new))?;
+        let prefix = format!("{old}/");
+        let remap = |p: &str| -> Option<String> {
+            if p == old {
+                Some(new.to_string())
+            } else {
+                p.strip_prefix(&prefix).map(|rest| format!("{new}/{rest}"))
+            }
+        };
+        self.folders = self
+            .folders
+            .iter()
+            .map(|f| remap(f).unwrap_or_else(|| f.clone()))
+            .collect();
+        if let Some(parent) = Some(dir_of(new)).filter(|p| !p.is_empty()) {
+            let parent = parent.to_string();
+            self.ensure_folder(&parent)?;
+        }
+        self.index.set_folders(&self.folders())?;
+
+        let depth_change = depth(old) != depth(new);
+        let affected: Vec<NoteMeta> = self
+            .notes
+            .values()
+            .filter(|m| remap(&m.folder).is_some())
+            .cloned()
+            .collect();
+        self.index.begin()?;
+        let result = (|| -> Result<()> {
+            for m in affected {
+                let new_folder = remap(&m.folder).expect("filtered");
+                if m.deleted.is_some() {
+                    // In the trash: only the "restore to" folder changes.
+                    self.update_front_matter(&m.id, |fm| fm.folder = Some(new_folder))?;
+                    continue;
+                }
+                let new_path = remap(&m.path).unwrap_or_else(|| m.path.clone());
+                let moved = NoteMeta { path: new_path.clone(), folder: new_folder, ..m.clone() };
+                if depth_change {
+                    let parsed = self.load_parsed(&moved);
+                    let body = rewrite_attachment_links(&parsed.body, depth(&m.folder), depth(&moved.folder));
+                    if body != parsed.body {
+                        self.notes.insert(m.id.clone(), moved);
+                        self.write_note(&m.id, &new_path, &parsed.fm, &parsed.lead, &body)?;
+                        continue;
+                    }
+                }
+                let abs = self.abs(&new_path);
+                let (mtime, size) = fs::metadata(&abs).map(|md| (mtime_ms(&md), md.len())).unwrap_or((m.mtime, m.size));
+                let moved = NoteMeta { mtime, size, ..moved };
+                self.index.update_meta(&moved)?;
+                self.notes.insert(m.id.clone(), moved);
+            }
+            Ok(())
+        })();
+        self.index.commit()?;
+        result
+    }
+
+    /// Moves every note in the folder (and its subfolders) to Recently Deleted,
+    /// then removes the folder if nothing else is left in it.
+    pub fn delete_folder(&mut self, path: &str) -> Result<Vec<String>> {
+        let path = clean_folder(path);
+        if path.is_empty() {
+            return Err(Error::Invalid("can't delete the top-level folder".into()));
+        }
+        let prefix = format!("{path}/");
+        let ids: Vec<String> = self
+            .notes
+            .values()
+            .filter(|m| m.deleted.is_none() && (m.folder == path || m.folder.starts_with(&prefix)))
+            .map(|m| m.id.clone())
+            .collect();
+        for id in &ids {
+            self.trash(id)?;
+        }
+        remove_empty_dirs(&self.abs(&path));
+        let root = self.root.clone();
+        self.folders.retain(|f| !(f == &path || f.starts_with(&prefix)) || root.join(f).is_dir());
+        self.index.set_folders(&self.folders())?;
+        Ok(ids)
+    }
+
+    // -- attachments ---------------------------------------------------------
+
+    /// Saves an image/file into `_attachments` and returns the relative link to
+    /// use inside the note (e.g. `../_attachments/01J….png`).
+    pub fn save_attachment(&mut self, note_id: &str, bytes: &[u8], ext: &str) -> Result<String> {
+        let meta = self.meta(note_id)?;
+        let note_depth = depth(dir_of(&meta.path));
+        let ext: String = ext
+            .trim_start_matches('.')
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(8)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let ext = if ext.is_empty() { "bin".to_string() } else { ext };
+        let name = format!("{}.{ext}", ulid::Ulid::generate().to_string().to_lowercase());
+        atomic_write(&self.abs(&join(ATTACHMENTS_DIR, &name)), bytes)?;
+        Ok(format!("{}{ATTACHMENTS_DIR}/{name}", "../".repeat(note_depth)))
+    }
+
+    /// File names in `_attachments`.
+    pub fn list_attachments(&self) -> Result<Vec<String>> {
+        let dir = self.abs(ATTACHMENTS_DIR);
+        if !dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut names = Vec::new();
+        for e in fs::read_dir(dir)? {
+            let e = e?;
+            let name = e.file_name().to_string_lossy().into_owned();
+            if e.file_type()?.is_file() && !name.starts_with('.') {
+                names.push(name);
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    pub fn read_attachment(&self, name: &str) -> Result<Vec<u8>> {
+        Ok(fs::read(self.abs(&join(ATTACHMENTS_DIR, &safe_attachment_name(name)?)))?)
+    }
+
+    pub fn write_attachment(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+        atomic_write(&self.abs(&join(ATTACHMENTS_DIR, &safe_attachment_name(name)?)), bytes)?;
+        Ok(())
+    }
+
+    // -- sync primitives -------------------------------------------------------
+
+    /// Creates or replaces a note from complete file text (front matter must
+    /// contain an id). `path_hint` is the path the note has elsewhere; it
+    /// decides the folder. The text is written exactly as given.
+    pub fn write_raw(&mut self, path_hint: &str, text: &str) -> Result<NoteMeta> {
+        let parsed = note::parse(text);
+        let id = parsed
+            .fm
+            .id
+            .clone()
+            .ok_or_else(|| Error::Invalid("note has no id".into()))?;
+        let current = self.notes.get(&id).cloned();
+        let dir = if parsed.fm.deleted.is_some() {
+            TRASH_DIR.to_string()
+        } else {
+            let hinted = dir_of(path_hint);
+            if hinted == TRASH_DIR || hinted.starts_with(&format!("{TRASH_DIR}/")) {
+                String::new()
+            } else {
+                clean_folder(hinted)
+            }
+        };
+        if dir != TRASH_DIR {
+            self.ensure_folder(&dir)?;
+        }
+        let title = note::derive_title(&parsed.body);
+        let cur_path = current.as_ref().map(|m| m.path.as_str());
+        let path = self.choose_path(&dir, &title, cur_path);
+        if let Some(cur) = cur_path
+            && self.abs(cur).exists() {
+                self.move_file(cur, &path)?;
+            }
+        self.write_text(&id, &path, &parsed.fm, &parsed.body, text)
+    }
+
+    /// Makes sure a (possibly empty) folder exists.
+    pub fn ensure_folder_path(&mut self, folder: &str) -> Result<String> {
+        let folder = clean_folder(folder);
+        self.ensure_folder(&folder)?;
+        Ok(folder)
+    }
+}
+
+fn safe_attachment_name(name: &str) -> Result<String> {
+    let ok = !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\'])
+        && name != ".."
+        && name.len() <= 200;
+    if ok {
+        Ok(name.to_string())
+    } else {
+        Err(Error::Invalid(format!("bad attachment name {name:?}")))
+    }
+}
+
+/// Removes `dir` and its subfolders if they contain no files.
+fn remove_empty_dirs(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    let mut empty = true;
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            empty &= remove_empty_dirs(&p);
+        } else {
+            empty = false;
+        }
+    }
+    empty && fs::remove_dir(dir).is_ok()
+}
