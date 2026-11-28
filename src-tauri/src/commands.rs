@@ -1,0 +1,250 @@
+//! Commands the UI calls (via `invoke`). They're all `async` so they run on
+//! background threads, never on the UI thread.
+
+use std::path::PathBuf;
+
+use notter_core::{NoteDoc, NoteMeta, SearchHit};
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State};
+
+use crate::settings::Settings;
+use crate::state::AppState;
+
+type CmdResult<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    name: String,
+    version: String,
+    platform: &'static str,
+    /// Desktop apps let the user choose the notes folder; Android uses app storage.
+    can_choose_folder: bool,
+}
+
+pub fn app_info_of(app: &AppHandle) -> AppInfo {
+    let pkg = app.package_info();
+    AppInfo {
+        name: pkg.name.clone(),
+        version: pkg.version.to_string(),
+        platform: std::env::consts::OS,
+        can_choose_folder: cfg!(desktop),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    notes: Vec<NoteMeta>,
+    folders: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bootstrap {
+    info: AppInfo,
+    settings: Settings,
+    /// Suggested notes folder for first-run setup (desktop).
+    default_folder: String,
+    /// `None` until a notes folder is chosen.
+    library: Option<Snapshot>,
+}
+
+fn snapshot(state: &AppState) -> CmdResult<Snapshot> {
+    let lib = state.library()?;
+    let lib = lib.lock().map_err(err)?;
+    Ok(Snapshot { notes: lib.list(), folders: lib.folders() })
+}
+
+/// The suggested place for notes: Documents/<App name>.
+pub fn default_notes_folder(app: &AppHandle) -> PathBuf {
+    if cfg!(mobile) {
+        return app.path().app_data_dir().unwrap_or_default().join("notes");
+    }
+    let base = app
+        .path()
+        .document_dir()
+        .or_else(|_| app.path().home_dir())
+        .unwrap_or_else(|_| PathBuf::from("."));
+    base.join(&app.package_info().name)
+}
+
+/// Everything the UI needs to draw its first screen, in one call.
+#[tauri::command]
+pub async fn bootstrap(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Bootstrap> {
+    let library = if state.has_library() { Some(snapshot(&state)?) } else { None };
+    Ok(Bootstrap {
+        info: app_info_of(&app),
+        settings: state.settings(),
+        default_folder: default_notes_folder(&app).to_string_lossy().into_owned(),
+        library,
+    })
+}
+
+/// Shows the window once the UI has drawn (avoids a blank flash at startup).
+#[tauri::command]
+pub async fn frontend_ready(app: AppHandle) -> CmdResult<()> {
+    #[cfg(desktop)]
+    if let Some(w) = app.get_webview_window("main") {
+        if !w.is_visible().unwrap_or(true) {
+            w.show().map_err(err)?;
+            let _ = w.set_focus();
+        }
+    }
+    let _ = app;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_notes_folder(app: AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<Snapshot> {
+    let folder = PathBuf::from(path.trim());
+    if folder.as_os_str().is_empty() {
+        return Err("Please choose a folder.".into());
+    }
+    state.open_library(&app, &folder)?;
+    let mut s = state.settings();
+    s.notes_folder = Some(folder.to_string_lossy().into_owned());
+    state.set_settings(s)?;
+    snapshot(&state)
+}
+
+#[tauri::command]
+pub async fn update_settings(state: State<'_, AppState>, patch: serde_json::Value) -> CmdResult<Settings> {
+    let next = state.settings().merged(patch)?;
+    state.set_settings(next.clone())?;
+    Ok(next)
+}
+
+#[tauri::command]
+pub async fn list_notes(state: State<'_, AppState>) -> CmdResult<Snapshot> {
+    snapshot(&state)
+}
+
+/// Runs `f` with the library locked.
+fn with_lib<T>(state: &AppState, f: impl FnOnce(&mut notter_core::Library) -> notter_core::Result<T>) -> CmdResult<T> {
+    let lib = state.library()?;
+    let mut lib = lib.lock().map_err(err)?;
+    f(&mut lib).map_err(err)
+}
+
+#[tauri::command]
+pub async fn read_note(state: State<'_, AppState>, id: String) -> CmdResult<NoteDoc> {
+    with_lib(&state, |l| l.read(&id))
+}
+
+#[tauri::command]
+pub async fn save_note(state: State<'_, AppState>, id: String, body: String) -> CmdResult<NoteMeta> {
+    with_lib(&state, |l| l.save_body(&id, &body))
+}
+
+#[tauri::command]
+pub async fn create_note(state: State<'_, AppState>, folder: String, body: Option<String>) -> CmdResult<NoteMeta> {
+    with_lib(&state, |l| l.create(&folder, body.as_deref().unwrap_or("")))
+}
+
+#[tauri::command]
+pub async fn set_pinned(state: State<'_, AppState>, id: String, pinned: bool) -> CmdResult<NoteMeta> {
+    with_lib(&state, |l| l.set_pinned(&id, pinned))
+}
+
+#[tauri::command]
+pub async fn set_note_math(state: State<'_, AppState>, id: String, math: Option<bool>) -> CmdResult<NoteMeta> {
+    with_lib(&state, |l| l.set_math(&id, math))
+}
+
+#[tauri::command]
+pub async fn move_note(state: State<'_, AppState>, id: String, folder: String) -> CmdResult<NoteMeta> {
+    with_lib(&state, |l| l.move_note(&id, &folder))
+}
+
+#[tauri::command]
+pub async fn trash_note(state: State<'_, AppState>, id: String) -> CmdResult<NoteMeta> {
+    with_lib(&state, |l| l.trash(&id))
+}
+
+#[tauri::command]
+pub async fn restore_note(state: State<'_, AppState>, id: String) -> CmdResult<NoteMeta> {
+    with_lib(&state, |l| l.restore(&id))
+}
+
+#[tauri::command]
+pub async fn purge_note(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    with_lib(&state, |l| l.purge(&id))
+}
+
+#[tauri::command]
+pub async fn empty_trash(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
+    with_lib(&state, |l| l.empty_trash())
+}
+
+#[tauri::command]
+pub async fn create_folder(state: State<'_, AppState>, parent: String, name: String) -> CmdResult<Snapshot> {
+    with_lib(&state, |l| l.create_folder(&parent, &name))?;
+    snapshot(&state)
+}
+
+#[tauri::command]
+pub async fn rename_folder(state: State<'_, AppState>, path: String, name: String) -> CmdResult<Snapshot> {
+    with_lib(&state, |l| l.rename_folder(&path, &name))?;
+    snapshot(&state)
+}
+
+#[tauri::command]
+pub async fn move_folder(state: State<'_, AppState>, path: String, parent: String) -> CmdResult<Snapshot> {
+    with_lib(&state, |l| l.move_folder(&path, &parent))?;
+    snapshot(&state)
+}
+
+#[tauri::command]
+pub async fn delete_folder(state: State<'_, AppState>, path: String) -> CmdResult<Snapshot> {
+    with_lib(&state, |l| l.delete_folder(&path))?;
+    snapshot(&state)
+}
+
+#[tauri::command]
+pub async fn search(state: State<'_, AppState>, query: String) -> CmdResult<Vec<SearchHit>> {
+    with_lib(&state, |l| l.search(&query))
+}
+
+/// Saves a pasted/dropped image. The image bytes are sent as the raw request
+/// body (fast), with the note id and file extension in headers.
+#[tauri::command]
+pub async fn save_attachment(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected raw image bytes".into());
+    };
+    let header = |name: &str| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .ok_or_else(|| format!("missing {name}"))
+    };
+    let note_id = header("x-note-id")?;
+    let ext = header("x-ext")?;
+    with_lib(&state, |l| l.save_attachment(&note_id, bytes, &ext))
+}
+
+/// Opens the notes folder (or a note's file) in the system file manager.
+#[tauri::command]
+pub async fn show_notes_folder(app: AppHandle, state: State<'_, AppState>, id: Option<String>) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let lib = state.library()?;
+    let (root, file) = {
+        let lib = lib.lock().map_err(err)?;
+        let file = id.and_then(|id| lib.get(&id).map(|m| lib.abs(&m.path)));
+        (lib.root().to_path_buf(), file)
+    };
+    match file {
+        Some(f) => app.opener().reveal_item_in_dir(f).map_err(err),
+        None => app
+            .opener()
+            .open_path(root.to_string_lossy(), None::<&str>)
+            .map_err(err),
+    }
+}

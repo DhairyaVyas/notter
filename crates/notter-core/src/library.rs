@@ -85,6 +85,9 @@ pub struct ScanResult {
     /// Paths whose size and modification time match the snapshot.
     unchanged: HashSet<String>,
     folders: BTreeSet<String>,
+    /// Partial scans (from the file watcher) only look at some paths: these
+    /// are the ones that no longer exist. `None` for a full scan.
+    missing: Option<HashSet<String>>,
 }
 
 #[derive(Debug)]
@@ -301,6 +304,74 @@ pub fn scan(root: &Path, known: &StatSnapshot) -> ScanResult {
     result
 }
 
+/// Looks only at specific files (from the file watcher). Returns `None` when
+/// a full [`scan`] is needed instead (a folder changed, or too many paths).
+pub fn scan_paths(root: &Path, paths: &[PathBuf], known: &StatSnapshot) -> Option<ScanResult> {
+    if paths.len() > 200 || !root.is_dir() {
+        return None;
+    }
+    let mut result = ScanResult {
+        root_exists: true,
+        missing: Some(HashSet::new()),
+        ..Default::default()
+    };
+    for abs in paths {
+        let Ok(rel) = abs.strip_prefix(root) else { continue };
+        let parts: Vec<String> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        if parts.is_empty() {
+            return None;
+        }
+        let name = parts.last().expect("non-empty");
+        let in_trash = parts[0] == TRASH_DIR;
+        // Ignore our temp files, hidden files and attachments entirely.
+        if name.starts_with('.') && !(in_trash && parts.len() == 1) {
+            continue;
+        }
+        if parts.iter().enumerate().any(|(i, p)| {
+            crate::names::is_reserved_dir_name(p) && !(i == 0 && p == TRASH_DIR)
+        }) {
+            continue;
+        }
+        let rel = parts.join("/");
+        let is_md = name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("md"));
+        match fs::metadata(abs) {
+            Ok(md) if md.is_dir() => return None,
+            Ok(md) if md.is_file() && is_md => {
+                if in_trash && parts.len() != 2 {
+                    continue;
+                }
+                if md.len() > MAX_NOTE_BYTES {
+                    continue;
+                }
+                let stat = (mtime_ms(&md), md.len());
+                if known.get(&rel) == Some(&stat) {
+                    continue;
+                }
+                if let Ok(text) = fs::read_to_string(abs) {
+                    result.files.push(ScannedFile { path: rel, mtime: stat.0, size: stat.1, text });
+                }
+            }
+            Ok(_) => {}
+            Err(_) => {
+                if is_md {
+                    result.missing.as_mut().expect("partial").insert(rel);
+                } else if !known.keys().any(|k| k.starts_with(&format!("{rel}/"))) {
+                    // Something that wasn't a note vanished: nothing to do.
+                } else {
+                    // A folder containing notes vanished.
+                    return None;
+                }
+            }
+        }
+    }
+    Some(result)
+}
+
 impl Library {
     /// Opens the library using the cached index (fast). Call [`scan`] +
     /// [`Library::apply_scan`] afterwards to pick up changes made while the app was closed.
@@ -417,14 +488,33 @@ impl Library {
             // Folder unavailable (e.g. unplugged drive): keep what we know.
             return Ok(changes);
         }
+        let partial = scan.missing.is_some();
+        let missing = scan.missing.unwrap_or_default();
+        let touched: HashSet<String> = scan
+            .files
+            .iter()
+            .map(|f| f.path.clone())
+            .chain(missing.iter().cloned())
+            .collect();
         self.index.begin()?;
         let outcome = (|| -> Result<()> {
-            let mut seen: HashSet<String> = scan.unchanged.clone();
+            // Paths known to still exist unchanged. In a partial scan that is
+            // every note we didn't look at.
+            let present: HashSet<String> = if partial {
+                self.notes
+                    .values()
+                    .map(|m| m.path.clone())
+                    .filter(|p| !touched.contains(p))
+                    .collect()
+            } else {
+                scan.unchanged.clone()
+            };
+            let mut seen = present.clone();
             // Ids already claimed by unchanged files (they win duplicate-id contests).
             let mut claimed: HashSet<String> = self
                 .notes
                 .values()
-                .filter(|m| scan.unchanged.contains(&m.path))
+                .filter(|m| present.contains(&m.path))
                 .map(|m| m.id.clone())
                 .collect();
             for f in scan.files {
@@ -436,7 +526,14 @@ impl Library {
             let gone: Vec<String> = self
                 .notes
                 .values()
-                .filter(|m| !seen.contains(&m.path) && !claimed.contains(&m.id))
+                .filter(|m| {
+                    let path_gone = if partial {
+                        missing.contains(&m.path)
+                    } else {
+                        !seen.contains(&m.path)
+                    };
+                    path_gone && !claimed.contains(&m.id)
+                })
                 .map(|m| m.id.clone())
                 .collect();
             for id in gone {
@@ -444,7 +541,7 @@ impl Library {
                 self.index.remove(&id)?;
                 changes.removed.push(id);
             }
-            if scan.folders != self.folders {
+            if !partial && scan.folders != self.folders {
                 self.folders = scan.folders;
                 self.index.set_folders(&self.folders.iter().cloned().collect::<Vec<_>>())?;
                 changes.folders_changed = true;
@@ -513,6 +610,15 @@ impl Library {
         let (text, mtime, size) = if rewrite {
             let text = note::serialize(&fm, &parsed.lead, &parsed.body);
             let abs = self.abs(&f.path);
+            // Only rewrite if the file is still exactly what we read; otherwise
+            // something else just changed it and a later scan will pick that up.
+            let unchanged_since_read = fs::metadata(&abs)
+                .map(|md| (mtime_ms(&md), md.len()) == (f.mtime, f.size))
+                .unwrap_or(false);
+            if !unchanged_since_read {
+                claimed.remove(&id);
+                return Ok(None);
+            }
             atomic_write(&abs, text.as_bytes())?;
             let md = fs::metadata(&abs)?;
             (text, mtime_ms(&md), md.len())

@@ -251,3 +251,37 @@ fn attachments() {
     assert_eq!(l.read_attachment(&names[0]).unwrap(), b"PNGDATA");
     assert!(l.read_attachment("../secret").is_err());
 }
+
+#[test]
+fn partial_scans_from_the_watcher() {
+    use notter_core::library::{scan_paths, scan};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut l = lib(tmp.path());
+    let root = tmp.path().join("notes");
+    let a = l.create("", "# A\n").unwrap();
+    l.create("", "# B\n").unwrap();
+
+    // Own writes: nothing to do.
+    let r = scan_paths(&root, &[root.join("A.md")], &l.stat_snapshot()).unwrap();
+    assert!(l.apply_scan(r).unwrap().is_empty());
+
+    // A new file from another program.
+    fs::write(root.join("C.md"), "# C\n").unwrap();
+    let r = scan_paths(&root, &[root.join("C.md"), root.join(".notter-x.tmp")], &l.stat_snapshot()).unwrap();
+    let ch = l.apply_scan(r).unwrap();
+    assert_eq!(ch.changed.len(), 1);
+    assert_eq!(l.len(), 3);
+
+    // Deleted by another program: only that note goes away.
+    fs::remove_file(root.join("A.md")).unwrap();
+    let r = scan_paths(&root, &[root.join("A.md")], &l.stat_snapshot()).unwrap();
+    let ch = l.apply_scan(r).unwrap();
+    assert_eq!(ch.removed, vec![a.id]);
+    assert_eq!(l.len(), 2);
+
+    // A folder event needs a full scan.
+    fs::create_dir(root.join("New")).unwrap();
+    assert!(scan_paths(&root, &[root.join("New")], &l.stat_snapshot()).is_none());
+    let ch = l.apply_scan(scan(&root, &l.stat_snapshot())).unwrap();
+    assert!(ch.folders_changed);
+}

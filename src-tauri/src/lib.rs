@@ -1,31 +1,32 @@
-use serde::Serialize;
+mod commands;
+mod settings;
+mod state;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
 use tauri::Manager;
 
-/// Basic facts about the running app, shown in the UI.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AppInfo {
-    /// The app's display name (the `productName` in tauri.conf.json).
-    name: String,
-    version: String,
-    core_version: &'static str,
-    platform: &'static str,
-}
-
-#[tauri::command]
-fn app_info(app: tauri::AppHandle) -> AppInfo {
-    let pkg = app.package_info();
-    AppInfo {
-        name: pkg.name.clone(),
-        version: pkg.version.to_string(),
-        core_version: notter_core::VERSION,
-        platform: std::env::consts::OS,
-    }
-}
+use crate::state::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init());
+
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_window_state::StateFlags;
+        builder = builder.plugin(
+            tauri_plugin_window_state::Builder::default()
+                // We decide when the window becomes visible (after the UI drew).
+                .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
+                .build(),
+        );
+    }
+
+    builder
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -35,17 +36,65 @@ pub fn run() {
                 )?;
             }
 
-            // The window starts hidden so it never flashes with a placeholder
-            // title. Its title always comes from `productName`, so the app name
-            // lives in exactly one place (src-tauri/tauri.conf.json).
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let state = AppState::new(data_dir);
+
+            // Open the notes folder right away so the first screen has notes.
+            let folder = if cfg!(mobile) {
+                Some(commands::default_notes_folder(app.handle()))
+            } else {
+                state.settings().notes_folder.map(PathBuf::from)
+            };
+            app.manage(state);
+            if let Some(folder) = folder {
+                let state = app.state::<AppState>();
+                if let Err(e) = state.open_library(app.handle(), &folder) {
+                    log::error!("couldn't open notes folder {}: {e}", folder.display());
+                }
+            }
+
+            // The window starts hidden and is shown once the UI has drawn.
+            // Its title always comes from `productName`, so the app name lives
+            // in exactly one place (src-tauri/tauri.conf.json).
             #[cfg(desktop)]
             if let Some(window) = app.get_webview_window("main") {
                 window.set_title(&app.package_info().name)?;
-                window.show()?;
+                // Safety net: show the window even if the UI never says it's ready.
+                let w = window.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(2500));
+                    if !w.is_visible().unwrap_or(true) {
+                        let _ = w.show();
+                    }
+                });
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_info])
+        .invoke_handler(tauri::generate_handler![
+            commands::bootstrap,
+            commands::frontend_ready,
+            commands::set_notes_folder,
+            commands::update_settings,
+            commands::list_notes,
+            commands::read_note,
+            commands::save_note,
+            commands::create_note,
+            commands::set_pinned,
+            commands::set_note_math,
+            commands::move_note,
+            commands::trash_note,
+            commands::restore_note,
+            commands::purge_note,
+            commands::empty_trash,
+            commands::create_folder,
+            commands::rename_folder,
+            commands::move_folder,
+            commands::delete_folder,
+            commands::search,
+            commands::save_attachment,
+            commands::show_notes_folder,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running the app");
 }
