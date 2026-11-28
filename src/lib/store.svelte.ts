@@ -168,6 +168,8 @@ class Store {
   findOpen = $state(false)
   /** The Ctrl+/ command list. */
   paletteOpen = $state(false)
+  /** The version history window: one note's versions, or notes deleted permanently. */
+  history = $state<{ kind: 'note'; id: string } | { kind: 'deleted' } | null>(null)
   /** Smart (meaning) search add-on. */
   smart = $state<SmartStatus | null>(null)
   /** Locked notes: is there a password, is the session unlocked. */

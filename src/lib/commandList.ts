@@ -53,6 +53,7 @@ export function buildCommands(): Command[] {
     ...(live
       ? [
           { id: 'pin', group: 'Notes', label: note.pinned ? 'Unpin Note' : 'Pin Note', run: onNote((id) => void store.togglePin(id)) },
+          { id: 'history', group: 'Notes', label: 'Version History…', keywords: 'versions undo restore older backup', run: onNote((id) => (store.history = { kind: 'note', id })) },
           { id: 'duplicate', group: 'Notes', label: 'Duplicate Note', keywords: 'copy', run: onNote((id) => void store.duplicateNote(id)) },
           { id: 'move', group: 'Notes', label: 'Move Note to…', keywords: 'folder', run: onNote((id) => (store.moveTarget = id)) },
           { id: 'copy-text', group: 'Notes', label: 'Copy Note as Text', keywords: 'share clipboard', run: onNote((id) => void copyNote(id, 'text')) },
@@ -73,6 +74,7 @@ export function buildCommands(): Command[] {
     { id: 'back', group: 'Go', label: 'Back', keys: mac ? 'Mod+[' : 'Alt+←', keywords: 'previous history mouse', run: () => void store.goBack() },
     { id: 'forward', group: 'Go', label: 'Forward', keys: mac ? 'Mod+]' : 'Alt+→', keywords: 'next history mouse', run: () => void store.goForward() },
     { id: 'all', group: 'Go', label: 'Go to All Notes', run: () => void store.selectView({ kind: 'all' }) },
+    { id: 'recover', group: 'Go', label: 'Recover Notes Deleted Permanently…', keywords: 'undelete history restore', run: () => (store.history = { kind: 'deleted' }) },
     { id: 'trash', group: 'Go', label: 'Go to Recently Deleted', keywords: 'trash bin', run: () => void store.selectView({ kind: 'trash' }) },
     { id: 'settings', group: 'Go', label: 'Settings', keys: 'Mod+,', keywords: 'preferences options', run: () => (store.settingsOpen = true) },
     // View

@@ -369,6 +369,7 @@
     const items: MenuItem[] = readOnly
       ? [
           { label: 'Restore', icon: 'restore', action: () => void store.restoreNote(id) },
+          { label: 'Version History…', icon: 'history', action: () => { store.history = { kind: 'note', id } } },
           { label: 'Delete Permanently', icon: 'trash', danger: true, action: () => void store.deleteNote(id) },
         ]
       : [
@@ -380,6 +381,7 @@
             ? { label: 'Remove Lock', icon: 'unlock', action: () => void store.removeLock(id) }
             : { label: 'Lock Note', icon: 'lock', action: () => void store.lockNote(id) },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
+          { label: 'Version History…', icon: 'history', action: () => { store.history = { kind: 'note', id } } },
           { label: 'Attach File…', icon: 'attach', disabled: !editor, action: () => void pickFile() },
           ...(store.narrow && editor
             ? [{ label: 'Outline', icon: 'outline', action: () => outlineMenu(x, y) }]

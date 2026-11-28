@@ -4,6 +4,7 @@
   import { store, type Pane } from './lib/store.svelte'
   import BulkPanel from './lib/components/BulkPanel.svelte'
   import CommandPalette from './lib/components/CommandPalette.svelte'
+  import HistoryPanel from './lib/components/HistoryPanel.svelte'
   import PasswordDialog from './lib/components/PasswordDialog.svelte'
   import EditorPane from './lib/components/EditorPane.svelte'
   import NoteList from './lib/components/NoteList.svelte'
@@ -153,7 +154,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!store.hasLibrary || store.dialog || store.passwordDialog) return
+    if (!store.hasLibrary || store.dialog || store.passwordDialog || store.history) return
     const mod = isMac ? e.metaKey : e.ctrlKey
     // Back / Forward: Alt+←/→ (Windows, Linux), ⌘[ / ⌘] (Mac).
     const back = isMac ? e.metaKey && e.key === '[' : e.altKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowLeft'
@@ -244,6 +245,7 @@
 <Overlays />
 {#if store.settingsOpen}<SettingsPanel />{/if}
 {#if store.paletteOpen}<CommandPalette />{/if}
+<HistoryPanel />
 <PasswordDialog />
 
 <style>

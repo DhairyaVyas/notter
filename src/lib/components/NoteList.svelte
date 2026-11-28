@@ -63,6 +63,7 @@
             { label: m.pinned ? 'Unpin Note' : 'Pin Note', icon: m.pinned ? 'unpin' : 'pin', action: () => void store.togglePin(id) },
             { label: 'Move to…', icon: 'move', action: () => (store.moveTarget = id) },
             { label: 'Duplicate', icon: 'copy', action: () => void store.duplicateNote(id) },
+            { label: 'Version History…', icon: 'history', action: () => { store.history = { kind: 'note', id } } },
             { label: 'Share…', icon: 'share', disabled: m.locked, action: () => shareMenu(id, x, y) },
             m.locked
               ? { label: 'Remove Lock', icon: 'unlock', action: () => void store.removeLock(id) }
@@ -244,10 +245,13 @@
     </div>
   {/if}
 
-  {#if store.view.kind === 'trash' && store.counts.trash > 0}
+  {#if store.view.kind === 'trash'}
     <div class="trash-note">
       <span>Notes are removed permanently after 30 days.</span>
-      <button class="link-btn" onclick={() => store.emptyTrash()}>Empty</button>
+      {#if store.counts.trash > 0}<button class="link-btn" onclick={() => store.emptyTrash()}>Empty</button>{/if}
+    </div>
+    <div class="trash-note">
+      <button class="link-btn" onclick={() => { store.history = { kind: 'deleted' } }}>Recover notes deleted permanently…</button>
     </div>
   {/if}
 
