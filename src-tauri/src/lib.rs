@@ -1,4 +1,5 @@
 mod addons;
+mod capture;
 mod commands;
 mod lock;
 mod mobile;
@@ -36,6 +37,8 @@ pub fn run() {
                 tauri_plugin_window_state::Builder::default()
                     // We decide when the window becomes visible (after the UI drew).
                     .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
+                    // The Quick Note window places itself.
+                    .with_denylist(&[capture::LABEL])
                     .build(),
             );
     }
@@ -68,6 +71,10 @@ pub fn run() {
                     log::error!("couldn't open notes folder {}: {e}", folder.display());
                 }
             }
+
+            // Quick Note: the system-wide shortcut and its window.
+            #[cfg(desktop)]
+            capture::setup(app.handle());
 
             commands::spawn_update_check(app.handle().clone());
             sync::start(app.handle().clone());
@@ -142,6 +149,13 @@ pub fn run() {
             lock::save_locked_note,
             lock::remove_note_lock,
             lock::change_lock_password,
+            capture::capture_init,
+            capture::capture_status,
+            capture::capture_reregister,
+            capture::capture_open,
+            capture::capture_ready,
+            capture::capture_close,
+            capture::take_share,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");

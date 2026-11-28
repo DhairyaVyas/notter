@@ -50,6 +50,12 @@ pub struct Settings {
     pub show_note_path: bool,
     /// Folder name on note list rows: "auto" (search results and All Notes), "always" or "never".
     pub list_folder_labels: String,
+    /// Quick Note (desktop): the system-wide shortcut, e.g. "CmdOrCtrl+Alt+N".
+    pub capture_shortcut: String,
+    /// The Quick Note shortcut is on.
+    pub capture_enabled: bool,
+    /// Folder for quick notes and for text shared from other apps ("" = top level).
+    pub capture_folder: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -109,6 +115,9 @@ impl Default for Settings {
             ai_allow_edits: false,
             show_note_path: true,
             list_folder_labels: "auto".into(),
+            capture_shortcut: crate::capture::DEFAULT_SHORTCUT.into(),
+            capture_enabled: true,
+            capture_folder: String::new(),
         }
     }
 }
@@ -201,5 +210,18 @@ mod tests {
             Some("#00ff00")
         );
         assert_eq!(s4.notes_folder, None);
+    }
+
+    #[test]
+    fn older_settings_get_quick_note_defaults() {
+        let s: Settings = serde_json::from_str(r##"{ "accent": "#ff0000" }"##).unwrap();
+        assert_eq!(s.capture_shortcut, "CmdOrCtrl+Alt+N");
+        assert!(s.capture_enabled);
+        assert_eq!(s.capture_folder, "");
+        let s2 = s
+            .merged(serde_json::json!({ "captureEnabled": false, "captureFolder": "Inbox" }))
+            .unwrap();
+        assert!(!s2.capture_enabled);
+        assert_eq!(s2.capture_folder, "Inbox");
     }
 }

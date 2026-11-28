@@ -1,7 +1,19 @@
 // In-memory stand-in for the Rust backend, used only when the UI runs in a
 // normal browser (development and UI tests). Never shipped in the real app.
 
-import type { Bootstrap, Changes, LockStatus, NoteDoc, NoteMeta, Reencrypted, SearchHit, Settings, Snapshot } from './api'
+import type {
+  Bootstrap,
+  CaptureInit,
+  CaptureStatus,
+  Changes,
+  LockStatus,
+  NoteDoc,
+  NoteMeta,
+  Reencrypted,
+  SearchHit,
+  Settings,
+  Snapshot,
+} from './api'
 
 const DAY = 86_400_000
 const now = Date.now()
@@ -40,6 +52,9 @@ const settings: Settings = {
   aiAllowEdits: false,
   showNotePath: true,
   listFolderLabels: 'auto',
+  captureShortcut: 'CmdOrCtrl+Alt+N',
+  captureEnabled: true,
+  captureFolder: '',
 }
 
 /** Like the Rust side: nested objects merge, null removes a key. */
@@ -392,6 +407,26 @@ const handlers: Record<string, (a: Args) => unknown> = {
   check_for_update: () => 'Updates are checked in the installed app.',
   export_zip: () => 0,
   import_folder: () => 0,
+  capture_status: (): CaptureStatus => captureStatus(),
+  capture_reregister: (a): CaptureStatus => ({ ...captureStatus(), ...(a.pause ? { registered: false } : {}) }),
+  // In the browser the Quick Note "window" is a pop-up of the same page.
+  capture_open: () => void globalThis.open?.('?capture=1', 'notter-capture', 'width=460,height=300'),
+  capture_init: (): CaptureInit => ({
+    settings: structuredClone(settings),
+    folders: [...folders].sort(),
+    platform: 'browser',
+    hasLibrary: true,
+  }),
+  capture_ready: () => undefined,
+  capture_close: (a) => {
+    if (a.savedId) mockEmit('library-changed', { changed: [a.savedId], removed: [], foldersChanged: true })
+  },
+  take_share: (): NoteMeta[] => [],
+}
+
+function captureStatus(): CaptureStatus {
+  const enabled = settings.captureEnabled
+  return { supported: true, enabled, shortcut: settings.captureShortcut, registered: enabled, error: null }
 }
 
 function mockMath(lines: string[]): { line: number; result: string }[] {

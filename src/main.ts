@@ -1,8 +1,11 @@
 import { mount } from 'svelte'
 import './app.css'
 import App from './App.svelte'
+import { isCaptureWindow } from './lib/capture'
+import QuickCapture from './lib/components/QuickCapture.svelte'
 
-const app = mount(App, {
+// The Quick Note window (desktop) loads this same page as index.html?capture=1.
+const app = mount(isCaptureWindow() ? QuickCapture : App, {
   target: document.getElementById('app')!,
 })
 
