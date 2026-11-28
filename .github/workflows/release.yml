@@ -1,0 +1,176 @@
+# Builds the app for every platform and attaches the installers to a GitHub Release.
+#
+#  - Push a tag like v0.2.0 (see `npm run release`) -> a Release with all installers.
+#  - "Run workflow" by hand on GitHub -> test builds only (downloadable from the run page).
+#
+# Secrets used (Settings -> Secrets and variables -> Actions):
+#   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD  - sign desktop updates
+#   ANDROID_KEY_BASE64, ANDROID_KEY_PASSWORD                         - sign the Android app
+#   RELEASES_TOKEN (optional)                                        - publish to another repo
+# Variables (optional): RELEASES_NAME (+ RELEASES_OWNER) = a separate public repo for
+#   downloads and auto-updates, so this code repo can stay private.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+  RELEASE_REPO: ${{ vars.RELEASES_NAME && format('{0}/{1}', vars.RELEASES_OWNER || github.repository_owner, vars.RELEASES_NAME) || github.repository }}
+
+jobs:
+  create-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release (if it doesn't exist yet)
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$RELEASE_REPO" >/dev/null 2>&1 || \
+          gh release create "$GITHUB_REF_NAME" --repo "$RELEASE_REPO" --title "$GITHUB_REF_NAME" \
+            --notes "Download the file for your system below. Install steps: https://github.com/${{ github.repository }}#installing"
+
+  desktop:
+    needs: [create-release]
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ''
+          - platform: macos-latest
+            args: '--target universal-apple-darwin'
+          - platform: ubuntu-22.04
+            args: ''
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+          key: ${{ matrix.platform }}
+
+      - name: Install Linux build libraries
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
+
+      - run: npm ci
+
+      - name: Build and upload
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN || secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ env.IS_TAG == 'true' && github.ref_name || '' }}
+          releaseName: ${{ env.IS_TAG == 'true' && github.ref_name || '' }}
+          releaseDraft: false
+          prerelease: false
+          owner: ${{ vars.RELEASES_NAME && (vars.RELEASES_OWNER || github.repository_owner) || '' }}
+          repo: ${{ vars.RELEASES_NAME || '' }}
+          uploadWorkflowArtifacts: ${{ env.IS_TAG != 'true' }}
+          args: ${{ matrix.args }}
+
+  android:
+    needs: [create-release]
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install the Android NDK
+        run: |
+          sdkmanager "ndk;30.0.16248370"
+          echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/30.0.16248370" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+          key: android
+
+      - run: npm ci
+
+      - name: Set up the signing key
+        env:
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEY_BASE64" ]; then
+            echo "::warning::ANDROID_KEY_BASE64 is not set - building an unsigned APK"
+            exit 0
+          fi
+          echo "$ANDROID_KEY_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "password=$ANDROID_KEY_PASSWORD"
+            echo "keyAlias=notter"
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+          } > src-tauri/gen/android/keystore.properties
+
+      - name: Build the APK
+        run: npx tauri android build --apk --target aarch64 --target armv7
+
+      - name: Rename the APK
+        id: apk
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          SRC=$(ls src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk | head -1)
+          DEST="Notter_${VERSION}_android.apk"
+          cp "$SRC" "$DEST"
+          echo "file=$DEST" >> "$GITHUB_OUTPUT"
+
+      - name: Attach to the release
+        if: env.IS_TAG == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" "${{ steps.apk.outputs.file }}" --repo "$RELEASE_REPO" --clobber
+
+      - name: Keep as a build artifact
+        if: env.IS_TAG != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: ${{ steps.apk.outputs.file }}
