@@ -121,7 +121,13 @@ class Store {
         continue
       }
       all++
-      folder.set(m.folder, (folder.get(m.folder) ?? 0) + 1)
+      // A folder's count includes the notes in its subfolders.
+      let f = m.folder
+      while (f) {
+        folder.set(f, (folder.get(f) ?? 0) + 1)
+        const cut = f.lastIndexOf('/')
+        f = cut < 0 ? '' : f.slice(0, cut)
+      }
     }
     return { all, trash, folder }
   })

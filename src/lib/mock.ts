@@ -77,7 +77,8 @@ add('', '# Groceries\n\n- [ ] Milk\n- [ ] Eggs\n- [x] Coffee\n', 20)
 add('Personal', '# Trip to Lisbon\n\nVisit the Musée-like tiles museum, eat pastéis de nata.\n', 45)
 add('', '# Reading list\n\n* Thinking, Fast and Slow\n* The Pragmatic Programmer\n', 75)
 add('', '# Old idea\n\nSomething from last year.\n', 400)
-for (let i = 0; i < 40; i++) add(i % 2 ? 'Work' : '', `# Note ${i + 1}\n\nFiller text number ${i + 1} for scrolling.\n`, 30 + i * 9)
+const fillers = Number(new URLSearchParams(globalThis.location?.search ?? '').get('n') ?? 40)
+for (let i = 0; i < fillers; i++) add(i % 2 ? 'Work' : '', `# Note ${i + 1}\n\nFiller text number ${i + 1} for scrolling.\n`, 30 + (i * 800) / fillers)
 
 const listeners = new Map<string, Set<(p: unknown) => void>>()
 
