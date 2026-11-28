@@ -57,6 +57,8 @@ impl Index {
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
              PRAGMA temp_store=MEMORY;
+             PRAGMA cache_size=-32768;
+             PRAGMA mmap_size=268435456;
              CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         let get = |k: &str| -> Result<Option<String>> {
