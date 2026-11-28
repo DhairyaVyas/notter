@@ -1,0 +1,1331 @@
+//! Sync scenarios: several "devices" (libraries in temp folders) syncing
+//! through one shared store (in memory, unless stated otherwise).
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::Path as FsPath;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use async_trait::async_trait;
+use futures_util::TryStreamExt;
+use futures_util::stream::BoxStream;
+use notter_core::sync::{BackendConfig, SyncConfig, SyncEngine, SyncReport};
+use notter_core::{Error, Library, NoteMeta, note};
+use object_store::memory::InMemory;
+use object_store::path::Path;
+use object_store::{
+    CopyOptions, GetOptions, GetResult, ListResult, MultipartUpload, ObjectMeta, ObjectStore,
+    PutMode, PutMultipartOptions, PutOptions, PutPayload, PutResult,
+};
+
+// ---------------------------------------------------------------------------
+// Harness
+// ---------------------------------------------------------------------------
+
+struct Dev {
+    dir: tempfile::TempDir,
+    lib: Mutex<Library>,
+    engine: SyncEngine,
+}
+
+fn dev_with(backend: BackendConfig, name: &str, passphrase: Option<&str>) -> Dev {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Library::open_in_memory(dir.path().join("notes")).unwrap();
+    let engine = SyncEngine::new(
+        SyncConfig {
+            backend,
+            device_name: name.into(),
+            passphrase: passphrase.map(Into::into),
+        },
+        dir.path().join("state"),
+    )
+    .unwrap();
+    Dev {
+        dir,
+        lib: Mutex::new(lib),
+        engine,
+    }
+}
+
+fn dev(store: &Arc<InMemory>, name: &str) -> Dev {
+    dev_with(BackendConfig::Memory(store.clone()), name, None)
+}
+
+impl Dev {
+    fn l(&self) -> MutexGuard<'_, Library> {
+        self.lib.lock().unwrap()
+    }
+
+    async fn sync(&self) -> SyncReport {
+        self.engine.sync(&self.lib).await.expect("sync")
+    }
+
+    fn create(&self, folder: &str, body: &str) -> String {
+        self.l().create(folder, body).unwrap().id
+    }
+
+    fn edit(&self, id: &str, body: &str) {
+        self.l().save_body(id, body).unwrap();
+    }
+
+    fn body(&self, id: &str) -> String {
+        self.l().read(id).unwrap().body
+    }
+
+    fn meta(&self, id: &str) -> NoteMeta {
+        self.l()
+            .get(id)
+            .unwrap_or_else(|| panic!("note {id} missing"))
+            .clone()
+    }
+
+    /// id -> full file text of every note.
+    fn texts(&self) -> BTreeMap<String, String> {
+        let l = self.l();
+        l.metas()
+            .map(|m| (m.id.clone(), l.read_raw(&m.id).unwrap()))
+            .collect()
+    }
+
+    /// relative path -> text of every .md file on disk (to catch stray duplicates).
+    fn files(&self) -> BTreeMap<String, String> {
+        let root = self.dir.path().join("notes");
+        let mut out = BTreeMap::new();
+        for e in walk(&root) {
+            if e.extension().is_some_and(|x| x == "md") {
+                let rel = e
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(rel, std::fs::read_to_string(&e).unwrap());
+            }
+        }
+        out
+    }
+
+    fn titles(&self) -> Vec<String> {
+        let mut t: Vec<String> = self.l().metas().map(|m| m.title.clone()).collect();
+        t.sort();
+        t
+    }
+
+    fn by_title(&self, title: &str) -> NoteMeta {
+        self.l()
+            .metas()
+            .find(|m| m.title == title)
+            .unwrap_or_else(|| panic!("no note titled {title:?}"))
+            .clone()
+    }
+}
+
+fn walk(dir: &FsPath) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(walk(&p));
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// Syncs every device a few rounds and checks that they all agree.
+async fn converge(devs: &[&Dev]) {
+    for _ in 0..2 {
+        for d in devs {
+            d.sync().await;
+        }
+    }
+    let first = devs[0].texts();
+    for d in &devs[1..] {
+        assert_eq!(d.texts(), first, "devices disagree");
+    }
+}
+
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+async fn remote_objects(store: &InMemory) -> BTreeMap<String, Vec<u8>> {
+    let metas: Vec<ObjectMeta> = store.list(None).try_collect().await.unwrap();
+    let mut out = BTreeMap::new();
+    for m in metas {
+        let bytes = store
+            .get_opts(&m.location, GetOptions::default())
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        out.insert(m.location.to_string(), bytes.to_vec());
+    }
+    out
+}
+
+async fn manifest_json(store: &InMemory) -> serde_json::Value {
+    let objs = remote_objects(store).await;
+    serde_json::from_slice(&objs[".notter/manifest.json"]).unwrap()
+}
+
+/// A store wrapper that counts writes and can fail on demand.
+#[derive(Debug)]
+struct TestStore {
+    inner: Arc<InMemory>,
+    puts: AtomicUsize,
+    /// Fail every put once this many puts have happened.
+    fail_after: AtomicUsize,
+    fail_manifest: AtomicBool,
+}
+
+impl TestStore {
+    fn new(inner: Arc<InMemory>) -> Arc<Self> {
+        Arc::new(TestStore {
+            inner,
+            puts: AtomicUsize::new(0),
+            fail_after: AtomicUsize::new(usize::MAX),
+            fail_manifest: AtomicBool::new(false),
+        })
+    }
+    fn puts(&self) -> usize {
+        self.puts.load(Ordering::SeqCst)
+    }
+}
+
+impl fmt::Display for TestStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "TestStore")
+    }
+}
+
+fn injected(path: &Path) -> object_store::Error {
+    object_store::Error::Generic {
+        store: "TestStore",
+        source: format!("injected failure writing {path}").into(),
+    }
+}
+
+#[async_trait]
+impl ObjectStore for TestStore {
+    async fn put_opts(
+        &self,
+        location: &Path,
+        payload: PutPayload,
+        opts: PutOptions,
+    ) -> object_store::Result<PutResult> {
+        if self.fail_manifest.load(Ordering::SeqCst)
+            && location.as_ref().starts_with(".notter/manifest")
+        {
+            return Err(injected(location));
+        }
+        let n = self.puts.fetch_add(1, Ordering::SeqCst);
+        if n >= self.fail_after.load(Ordering::SeqCst) {
+            return Err(injected(location));
+        }
+        self.inner.put_opts(location, payload, opts).await
+    }
+    async fn put_multipart_opts(
+        &self,
+        location: &Path,
+        opts: PutMultipartOptions,
+    ) -> object_store::Result<Box<dyn MultipartUpload>> {
+        self.inner.put_multipart_opts(location, opts).await
+    }
+    async fn get_opts(
+        &self,
+        location: &Path,
+        options: GetOptions,
+    ) -> object_store::Result<GetResult> {
+        self.inner.get_opts(location, options).await
+    }
+    fn delete_stream(
+        &self,
+        locations: BoxStream<'static, object_store::Result<Path>>,
+    ) -> BoxStream<'static, object_store::Result<Path>> {
+        self.inner.delete_stream(locations)
+    }
+    fn list(&self, prefix: Option<&Path>) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
+        self.inner.list(prefix)
+    }
+    async fn list_with_delimiter(&self, prefix: Option<&Path>) -> object_store::Result<ListResult> {
+        self.inner.list_with_delimiter(prefix).await
+    }
+    async fn copy_opts(
+        &self,
+        from: &Path,
+        to: &Path,
+        options: CopyOptions,
+    ) -> object_store::Result<()> {
+        self.inner.copy_opts(from, to, options).await
+    }
+}
+
+fn custom(store: &Arc<TestStore>, cas: bool) -> BackendConfig {
+    BackendConfig::Custom {
+        store: store.clone(),
+        conditional_writes: cas,
+    }
+}
+
+const PLAN: &str = "# Plan\n\nline one\n\nline two\n\nline three\n";
+
+// ---------------------------------------------------------------------------
+// Edits on two devices
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn non_overlapping_edits_merge_cleanly() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("", PLAN);
+    a.sync().await;
+    assert_eq!(b.sync().await.downloaded, 1);
+    assert_eq!(b.body(&id), PLAN);
+
+    a.edit(&id, "# Plan\n\nline ONE\n\nline two\n\nline three\n");
+    b.edit(&id, "# Plan\n\nline one\n\nline two\n\nline THREE\n");
+    a.sync().await;
+    let r = b.sync().await;
+    assert_eq!(r.merged, 1);
+    assert!(r.conflicts.is_empty());
+    converge(&[&a, &b]).await;
+
+    let merged = "# Plan\n\nline ONE\n\nline two\n\nline THREE\n";
+    assert_eq!(a.body(&id), merged);
+    assert_eq!(b.body(&id), merged);
+    assert_eq!(a.files().len(), 1);
+    assert_eq!(b.files().len(), 1);
+    assert_eq!(a.files(), b.files());
+}
+
+#[tokio::test]
+async fn overlapping_edits_keep_both_versions() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("", PLAN);
+    a.sync().await;
+    b.sync().await;
+
+    a.edit(
+        &id,
+        "# Plan\n\nline one\n\nline two from the laptop\n\nline three\n",
+    );
+    b.edit(
+        &id,
+        "# Plan\n\nline one\n\nline two from the phone\n\nline three\n",
+    );
+    a.sync().await;
+    let r = b.sync().await;
+    assert_eq!(r.conflicts, vec!["Plan".to_string()]);
+    converge(&[&a, &b]).await;
+
+    for d in [&a, &b] {
+        // The original takes the version that reached the storage first.
+        assert_eq!(
+            d.body(&id),
+            "# Plan\n\nline one\n\nline two from the laptop\n\nline three\n"
+        );
+        let copy_title = format!("Plan (conflict – Phone – {})", today());
+        let copy = d.by_title(&copy_title);
+        assert_ne!(copy.id, id);
+        assert_eq!(
+            d.body(&copy.id),
+            format!("# {copy_title}\n\nline one\n\nline two from the phone\n\nline three\n")
+        );
+        assert_eq!(copy.path, format!("{copy_title}.md"));
+        assert_eq!(d.l().len(), 2);
+    }
+    // Syncing again doesn't create more copies.
+    converge(&[&a, &b]).await;
+    assert_eq!(a.l().len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// Edit vs delete
+// ---------------------------------------------------------------------------
+
+async fn edit_vs_delete(delete_first: bool) {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let folder = a.l().create_folder("", "Work").unwrap();
+    let id = a.create(&folder, PLAN);
+    a.sync().await;
+    b.sync().await;
+
+    let edited = "# Plan\n\nline one\n\nline two\n\nline three, edited\n";
+    if delete_first {
+        a.l().trash(&id).unwrap();
+        a.sync().await;
+        b.edit(&id, edited);
+        b.sync().await;
+    } else {
+        b.edit(&id, edited);
+        b.sync().await;
+        a.l().trash(&id).unwrap();
+        a.sync().await;
+    }
+    converge(&[&a, &b]).await;
+    for d in [&a, &b] {
+        let m = d.meta(&id);
+        assert!(m.deleted.is_none(), "the edit wins over the delete");
+        assert_eq!(m.path, "Work/Plan.md");
+        assert_eq!(d.body(&id), edited);
+        assert_eq!(d.files().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn edit_vs_delete_delete_synced_first() {
+    edit_vs_delete(true).await;
+}
+
+#[tokio::test]
+async fn edit_vs_delete_edit_synced_first() {
+    edit_vs_delete(false).await;
+}
+
+#[tokio::test]
+async fn trash_and_restore_sync_like_edits() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("", "# Old\n\nstuff\n");
+    converge(&[&a, &b]).await;
+    a.l().trash(&id).unwrap();
+    converge(&[&a, &b]).await;
+    let m = b.meta(&id);
+    assert!(m.deleted.is_some());
+    assert_eq!(m.path, ".trash/Old.md");
+    b.l().restore(&id).unwrap();
+    converge(&[&a, &b]).await;
+    assert_eq!(a.meta(&id).path, "Old.md");
+    assert!(a.meta(&id).deleted.is_none());
+}
+
+// ---------------------------------------------------------------------------
+// Rename / move on one device, edit on the other
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn rename_and_move_on_one_device_edit_on_other() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("", PLAN);
+    converge(&[&a, &b]).await;
+
+    // A renames (title line) and moves it into a folder; B edits the last line.
+    a.edit(&id, "# Roadmap\n\nline one\n\nline two\n\nline three\n");
+    a.l().move_note(&id, "Work").unwrap();
+    b.edit(
+        &id,
+        "# Plan\n\nline one\n\nline two\n\nline three and more\n",
+    );
+    b.sync().await;
+    a.sync().await;
+    converge(&[&a, &b]).await;
+
+    for d in [&a, &b] {
+        let m = d.meta(&id);
+        assert_eq!(m.path, "Work/Roadmap.md");
+        assert_eq!(m.title, "Roadmap");
+        assert_eq!(
+            d.body(&id),
+            "# Roadmap\n\nline one\n\nline two\n\nline three and more\n"
+        );
+        assert_eq!(d.files().len(), 1);
+    }
+    // The old remote file is gone; the bucket mirrors the notes folder.
+    let objs = remote_objects(&store).await;
+    assert!(objs.contains_key("Work/Roadmap.md"));
+    assert!(!objs.contains_key("Plan.md"));
+}
+
+// ---------------------------------------------------------------------------
+// New notes on both devices
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn new_notes_on_both_devices_including_same_title() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let a1 = a.create("", "# Ideas\n\nfrom the laptop\n");
+    let a2 = a.create("", "# Laptop only\n");
+    let b1 = b.create("", "# Ideas\n\nfrom the phone\n");
+    let b2 = b.create("", "# Phone only\n");
+    converge(&[&a, &b]).await;
+
+    for d in [&a, &b] {
+        assert_eq!(
+            d.titles(),
+            vec!["Ideas", "Ideas", "Laptop only", "Phone only"]
+        );
+        assert_eq!(d.body(&a1), "# Ideas\n\nfrom the laptop\n");
+        assert_eq!(d.body(&b1), "# Ideas\n\nfrom the phone\n");
+        assert_eq!(d.body(&a2), "# Laptop only\n");
+        assert_eq!(d.body(&b2), "# Phone only\n");
+        let mut paths: Vec<String> = d.files().into_keys().collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec!["Ideas 2.md", "Ideas.md", "Laptop only.md", "Phone only.md"]
+        );
+    }
+    // Remote names are unique too.
+    let objs = remote_objects(&store).await;
+    assert!(objs.contains_key("Ideas.md") && objs.contains_key("Ideas 2.md"));
+}
+
+#[tokio::test]
+async fn first_sync_with_existing_notes_on_both_sides() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let shared = a.create("", "# Shared\n\noriginal\n");
+    a.create("", "# Only on A\n");
+    a.sync().await;
+    // B already has notes, including a diverged copy of `shared` (same id) that it never synced.
+    let text = a
+        .l()
+        .read_raw(&shared)
+        .unwrap()
+        .replace("original", "changed on B");
+    std::fs::create_dir_all(b.dir.path().join("notes")).unwrap();
+    std::fs::write(b.dir.path().join("notes/Shared.md"), &text).unwrap();
+    b.l().rescan().unwrap();
+    b.create("", "# Only on B\n");
+    converge(&[&a, &b]).await;
+
+    let copy_title = format!("Shared (conflict – Phone – {})", today());
+    for d in [&a, &b] {
+        assert_eq!(
+            d.titles(),
+            vec![
+                "Only on A".to_string(),
+                "Only on B".into(),
+                "Shared".into(),
+                copy_title.clone()
+            ]
+        );
+        assert_eq!(d.body(&shared), "# Shared\n\noriginal\n");
+        assert_eq!(
+            d.body(&d.by_title(&copy_title).id),
+            format!("# {copy_title}\n\nchanged on B\n")
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pins, folders, attachments
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn pin_change_syncs() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("", "# Pin me\n");
+    converge(&[&a, &b]).await;
+    b.l().set_pinned(&id, true).unwrap();
+    converge(&[&a, &b]).await;
+    assert!(a.meta(&id).pinned);
+    // Pin on one side + edit on the other merge.
+    a.l().set_pinned(&id, false).unwrap();
+    b.edit(&id, "# Pin me\n\nmore\n");
+    converge(&[&a, &b]).await;
+    for d in [&a, &b] {
+        assert!(!d.meta(&id).pinned);
+        assert_eq!(d.body(&id), "# Pin me\n\nmore\n");
+    }
+}
+
+#[tokio::test]
+async fn folders_create_move_rename_delete_sync() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let garden = a.l().create_folder("", "Projects").unwrap();
+    let garden = a.l().create_folder(&garden, "Garden").unwrap();
+    let id = a.create("", "# Seeds\n");
+    a.l().move_note(&id, "Work").unwrap();
+    converge(&[&a, &b]).await;
+    assert_eq!(b.l().folders(), vec!["Projects", "Projects/Garden", "Work"]);
+    assert!(
+        b.dir.path().join("notes/Projects/Garden").is_dir(),
+        "empty folder created"
+    );
+    assert_eq!(b.meta(&id).path, "Work/Seeds.md");
+
+    // Rename a folder with a note in it, and delete the empty one.
+    b.l().rename_folder("Work", "Job").unwrap();
+    b.l().delete_folder(&garden).unwrap();
+    converge(&[&a, &b]).await;
+    for d in [&a, &b] {
+        assert_eq!(d.l().folders(), vec!["Job", "Projects"]);
+        assert_eq!(d.meta(&id).path, "Job/Seeds.md");
+        assert!(!d.dir.path().join("notes/Work").exists());
+    }
+    assert!(!remote_objects(&store).await.contains_key("Work/Seeds.md"));
+}
+
+#[tokio::test]
+async fn attachments_sync_both_ways() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("Trips", "# Rome\n");
+    let link = a.l().save_attachment(&id, b"PNG-ROME", "png").unwrap();
+    a.edit(&id, &format!("# Rome\n\n![photo]({link})\n"));
+    converge(&[&a, &b]).await;
+    let names = b.l().list_attachments().unwrap();
+    assert_eq!(names.len(), 1);
+    assert_eq!(b.l().read_attachment(&names[0]).unwrap(), b"PNG-ROME");
+    assert!(b.body(&id).contains(&link));
+
+    let id2 = b.create("", "# Paris\n");
+    b.l().save_attachment(&id2, b"PNG-PARIS", "png").unwrap();
+    converge(&[&a, &b]).await;
+    assert_eq!(a.l().list_attachments().unwrap().len(), 2);
+    assert_eq!(
+        b.l().list_attachments().unwrap(),
+        a.l().list_attachments().unwrap()
+    );
+    assert_eq!(
+        manifest_json(&store).await["attachments"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Permanent deletion
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn purge_propagates_as_tombstone() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("", "# Gone soon\n");
+    let keep = a.create("", "# Keep\n");
+    converge(&[&a, &b]).await;
+    a.l().trash(&id).unwrap();
+    converge(&[&a, &b]).await;
+    assert!(b.meta(&id).deleted.is_some());
+
+    a.l().purge(&id).unwrap();
+    converge(&[&a, &b]).await;
+    assert!(b.l().get(&id).is_none());
+    assert!(b.l().get(&keep).is_some());
+    assert!(!b.dir.path().join("notes/.trash/Gone soon.md").exists());
+    let m = manifest_json(&store).await;
+    assert_eq!(m["notes"][&id]["purged"], true);
+    assert!(
+        !remote_objects(&store)
+            .await
+            .contains_key(".trash/Gone soon.md")
+    );
+}
+
+#[tokio::test]
+async fn purged_note_with_local_edits_is_reuploaded() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("", "# Draft\n\nv1\n");
+    converge(&[&a, &b]).await;
+    a.l().trash(&id).unwrap();
+    converge(&[&a, &b]).await;
+    // B restores and edits it while A empties the trash.
+    b.l().restore(&id).unwrap();
+    b.edit(&id, "# Draft\n\nv2, still needed\n");
+    a.l().purge(&id).unwrap();
+    a.sync().await;
+    converge(&[&b, &a]).await;
+    for d in [&a, &b] {
+        assert_eq!(d.body(&id), "# Draft\n\nv2, still needed\n");
+        assert!(d.meta(&id).deleted.is_none());
+    }
+}
+
+#[tokio::test]
+async fn note_deleted_outside_the_app_goes_to_recently_deleted_elsewhere() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("", "# Doomed\n\ntext\n");
+    converge(&[&a, &b]).await;
+    std::fs::remove_file(a.dir.path().join("notes/Doomed.md")).unwrap();
+    a.sync().await;
+    b.sync().await;
+    a.sync().await;
+    assert!(
+        a.l().get(&id).is_none(),
+        "not brought back where it was deleted"
+    );
+    let m = b.meta(&id);
+    assert!(m.deleted.is_some());
+    assert_eq!(b.body(&id), "# Doomed\n\ntext\n");
+    // Nothing more happens on later syncs.
+    let r = a.sync().await;
+    assert_eq!((r.uploaded, r.downloaded), (0, 0));
+}
+
+// ---------------------------------------------------------------------------
+// A device offline for a week
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn device_offline_for_a_week() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let ids: Vec<String> = (0..10)
+        .map(|i| {
+            a.create(
+                if i % 2 == 0 { "" } else { "Work" },
+                &format!("# Note {i}\n\nfirst\n\nmiddle\n\nlast\n"),
+            )
+        })
+        .collect();
+    converge(&[&a, &b]).await;
+
+    // A keeps syncing all week.
+    for (day, id) in ids.iter().enumerate().take(7) {
+        a.edit(
+            id,
+            &format!("# Note {day}\n\nfirst (A day {day})\n\nmiddle\n\nlast\n"),
+        );
+        a.create("Diary", &format!("# Day {day}\n"));
+        a.sync().await;
+    }
+    a.l().trash(&ids[7]).unwrap();
+    a.l().set_pinned(&ids[8], true).unwrap();
+    a.l().move_note(&ids[9], "Archive").unwrap();
+    a.sync().await;
+
+    // B, offline, edits too.
+    b.edit(&ids[0], "# Note 0\n\nfirst\n\nmiddle\n\nlast (B)\n"); // merges with A's edit
+    b.edit(&ids[7], "# Note 7\n\nfirst\n\nmiddle (B)\n\nlast\n"); // A trashed it: edit wins
+    b.edit(&ids[9], "# Renamed nine\n\nfirst\n\nmiddle\n\nlast\n"); // A moved it
+    b.l().trash(&ids[6]).unwrap(); // A edited it: edit wins
+    let b_new = b.create("", "# Written offline\n");
+    let r = b.sync().await;
+    assert!(r.conflicts.is_empty(), "{r:?}");
+    converge(&[&a, &b]).await;
+
+    for d in [&a, &b] {
+        assert_eq!(
+            d.body(&ids[0]),
+            "# Note 0\n\nfirst (A day 0)\n\nmiddle\n\nlast (B)\n"
+        );
+        assert_eq!(
+            d.body(&ids[3]),
+            "# Note 3\n\nfirst (A day 3)\n\nmiddle\n\nlast\n"
+        );
+        let m7 = d.meta(&ids[7]);
+        assert!(m7.deleted.is_none());
+        assert_eq!(m7.path, "Work/Note 7.md");
+        assert_eq!(d.body(&ids[7]), "# Note 7\n\nfirst\n\nmiddle (B)\n\nlast\n");
+        assert!(d.meta(&ids[8]).pinned);
+        assert_eq!(d.meta(&ids[9]).path, "Archive/Renamed nine.md");
+        let m6 = d.meta(&ids[6]);
+        assert!(m6.deleted.is_none());
+        assert_eq!(
+            d.body(&ids[6]),
+            "# Note 6\n\nfirst (A day 6)\n\nmiddle\n\nlast\n"
+        );
+        assert_eq!(d.body(&b_new), "# Written offline\n");
+        assert_eq!(d.l().len(), 18);
+        assert_eq!(d.files().len(), 18);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Interrupted syncs
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn interrupted_upload_converges_without_duplicates() {
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let a = dev_with(custom(&ts, true), "Laptop", None);
+    let b = dev(&mem, "Phone");
+    let ids: Vec<String> = (0..6)
+        .map(|i| a.create("", &format!("# Note {i}\n")))
+        .collect();
+    let link = {
+        let mut l = a.l();
+        l.save_attachment(&ids[0], b"IMG", "png").unwrap()
+    };
+    a.edit(&ids[0], &format!("# Note 0\n\n![x]({link})\n"));
+
+    // The connection drops after 3 uploads.
+    ts.fail_after.store(ts.puts() + 3, Ordering::SeqCst);
+    assert!(a.engine.sync(&a.lib).await.is_err());
+    assert!(
+        !remote_objects(&mem)
+            .await
+            .contains_key(".notter/manifest.json")
+    );
+    // It drops again, this time right before the manifest.
+    ts.fail_after.store(usize::MAX, Ordering::SeqCst);
+    ts.fail_manifest.store(true, Ordering::SeqCst);
+    assert!(a.engine.sync(&a.lib).await.is_err());
+    ts.fail_manifest.store(false, Ordering::SeqCst);
+
+    converge(&[&a, &b]).await;
+    assert_eq!(b.l().len(), 6);
+    let objs = remote_objects(&mem).await;
+    let notes: Vec<&String> = objs.keys().filter(|k| k.ends_with(".md")).collect();
+    assert_eq!(
+        notes.len(),
+        6,
+        "no duplicate files in the bucket: {notes:?}"
+    );
+    assert_eq!(
+        manifest_json(&mem).await["notes"]
+            .as_object()
+            .unwrap()
+            .len(),
+        6
+    );
+    assert_eq!(b.l().list_attachments().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn interrupted_conflict_resolution_converges_without_duplicates() {
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let a = dev(&mem, "Laptop");
+    let b = dev_with(custom(&ts, true), "Phone", None);
+    let id = a.create("", PLAN);
+    let other = a.create("", "# Other\n\none\n\ntwo\n\nthree\n");
+    converge(&[&a, &b]).await;
+
+    a.edit(&id, "# Plan\n\nline one\n\nline two (A)\n\nline three\n");
+    a.edit(&other, "# Other\n\nONE\n\ntwo\n\nthree\n");
+    a.sync().await;
+    b.edit(&id, "# Plan\n\nline one\n\nline two (B)\n\nline three\n");
+    b.edit(&other, "# Other\n\none\n\ntwo\n\nTHREE\n");
+    b.create("", "# New on B\n");
+
+    // B downloads, merges, makes the conflict copy, uploads... and the manifest write fails.
+    ts.fail_manifest.store(true, Ordering::SeqCst);
+    assert!(b.engine.sync(&b.lib).await.is_err());
+    ts.fail_manifest.store(false, Ordering::SeqCst);
+
+    // Then B "crashes" after writing the manifest but before saving its state.
+    let state = b.dir.path().join("state");
+    let saved = b.dir.path().join("state-before");
+    copy_dir(&state, &saved);
+    b.sync().await;
+    std::fs::remove_dir_all(&state).unwrap();
+    std::fs::rename(&saved, &state).unwrap();
+
+    converge(&[&a, &b]).await;
+    let copy_title = format!("Plan (conflict – Phone – {})", today());
+    for d in [&a, &b] {
+        assert_eq!(
+            d.titles(),
+            vec![
+                "New on B".to_string(),
+                "Other".into(),
+                "Plan".into(),
+                copy_title.clone()
+            ]
+        );
+        assert_eq!(
+            d.body(&id),
+            "# Plan\n\nline one\n\nline two (A)\n\nline three\n"
+        );
+        assert_eq!(d.body(&other), "# Other\n\nONE\n\ntwo\n\nTHREE\n");
+        assert_eq!(d.files().len(), 4);
+    }
+    let objs = remote_objects(&mem).await;
+    assert_eq!(
+        objs.keys().filter(|k| k.ends_with(".md")).count(),
+        4,
+        "{:?}",
+        objs.keys()
+    );
+}
+
+fn copy_dir(from: &FsPath, to: &FsPath) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            copy_dir(&p, &to.join(e.file_name()));
+        } else {
+            std::fs::copy(&p, to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Backends without conditional writes: lost manifest updates heal
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn lost_manifest_update_self_heals_without_conditional_writes() {
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let (a, b) = (
+        dev_with(custom(&ts, false), "Laptop", None),
+        dev_with(custom(&ts, false), "Phone", None),
+    );
+    let id = a.create("", PLAN);
+    converge(&[&a, &b]).await;
+
+    let manifest_path = Path::from(".notter/manifest.json");
+    let old = mem
+        .get_opts(&manifest_path, GetOptions::default())
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    a.edit(&id, "# Plan\n\nline ONE\n\nline two\n\nline three\n");
+    let new_a = a.create("", "# From A\n");
+    a.sync().await;
+    // B, which read the old manifest, overwrites A's update.
+    mem.put_opts(
+        &manifest_path,
+        PutPayload::from(old),
+        PutMode::Overwrite.into(),
+    )
+    .await
+    .unwrap();
+    let new_b = b.create("", "# From B\n");
+    b.sync().await;
+
+    converge(&[&a, &b]).await;
+    for d in [&a, &b] {
+        assert_eq!(
+            d.body(&id),
+            "# Plan\n\nline ONE\n\nline two\n\nline three\n"
+        );
+        assert_eq!(d.body(&new_a), "# From A\n");
+        assert_eq!(d.body(&new_b), "# From B\n");
+    }
+}
+
+#[tokio::test]
+async fn concurrent_writes_on_storage_without_conditional_writes_keep_both() {
+    // Two devices edit the same note and both "win" a race on WebDAV-like storage:
+    // B's manifest (written without seeing A's) replaces A's.
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let (a, b) = (
+        dev_with(custom(&ts, false), "Laptop", None),
+        dev_with(custom(&ts, false), "Phone", None),
+    );
+    let id = a.create("", PLAN);
+    converge(&[&a, &b]).await;
+
+    let manifest_path = Path::from(".notter/manifest.json");
+    let old = mem
+        .get_opts(&manifest_path, GetOptions::default())
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    a.edit(&id, "# Plan\n\nline one\n\nline two (A)\n\nline three\n");
+    a.sync().await;
+    // B syncs against the old manifest (as if it read it before A wrote).
+    mem.put_opts(
+        &manifest_path,
+        PutPayload::from(old),
+        PutMode::Overwrite.into(),
+    )
+    .await
+    .unwrap();
+    b.edit(&id, "# Plan\n\nline one\n\nline two\n\nline three (B)\n");
+    b.sync().await;
+
+    converge(&[&a, &b]).await;
+    // Neither edit is lost (here as a conflict copy, since the versions were siblings).
+    let all: String = a.texts().values().cloned().collect();
+    assert!(all.contains("line two (A)"), "{all}");
+    assert!(all.contains("line three (B)"), "{all}");
+}
+
+// ---------------------------------------------------------------------------
+// Encryption
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn encrypted_round_trip_leaks_no_titles() {
+    let store = Arc::new(InMemory::new());
+    let a = dev_with(
+        BackendConfig::Memory(store.clone()),
+        "Laptop",
+        Some("correct horse battery"),
+    );
+    let b = dev_with(
+        BackendConfig::Memory(store.clone()),
+        "Phone",
+        Some("correct horse battery"),
+    );
+    let id = a.create("Secret Folder", "# Surprise party\n\nfor Alice\n");
+    let link = a.l().save_attachment(&id, b"PHOTO-BYTES", "jpg").unwrap();
+    a.edit(
+        &id,
+        &format!("# Surprise party\n\nfor Alice\n\n![p]({link})\n"),
+    );
+    converge(&[&a, &b]).await;
+    assert_eq!(b.body(&id), a.body(&id));
+    assert_eq!(b.meta(&id).path, "Secret Folder/Surprise party.md");
+    assert_eq!(b.l().list_attachments().unwrap().len(), 1);
+
+    // Edits and merges work the same.
+    a.edit(
+        &id,
+        &format!("# Surprise party\n\nfor Alice and Bob\n\n![p]({link})\n"),
+    );
+    b.l().set_pinned(&id, true).unwrap();
+    converge(&[&a, &b]).await;
+    assert!(a.meta(&id).pinned);
+    assert!(b.body(&id).contains("Alice and Bob"));
+
+    let objs = remote_objects(&store).await;
+    assert!(objs.contains_key(".notter/crypto.json"));
+    assert!(objs.contains_key(".notter/manifest.enc"));
+    assert!(!objs.contains_key(".notter/manifest.json"));
+    for (key, bytes) in &objs {
+        assert!(key.starts_with(".notter/"), "{key}");
+        for secret in ["Surprise", "Alice", "Secret Folder", ".jpg", "PHOTO-BYTES"] {
+            assert!(!key.contains(secret), "{key}");
+            assert!(
+                !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+                "{key} leaks {secret}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn wrong_or_missing_passphrase_is_a_clear_error() {
+    let store = Arc::new(InMemory::new());
+    let a = dev_with(
+        BackendConfig::Memory(store.clone()),
+        "Laptop",
+        Some("right"),
+    );
+    a.create("", "# Hi\n");
+    a.sync().await;
+
+    let wrong = dev_with(BackendConfig::Memory(store.clone()), "Phone", Some("wrong"));
+    match wrong.engine.sync(&wrong.lib).await {
+        Err(Error::Auth(msg)) => assert!(msg.contains("passphrase"), "{msg}"),
+        other => panic!("expected Auth error, got {other:?}"),
+    }
+    assert!(matches!(
+        wrong.engine.test_connection().await,
+        Err(Error::Auth(_))
+    ));
+
+    let none = dev(&store, "Tablet");
+    match none.engine.sync(&none.lib).await {
+        Err(Error::Auth(msg)) => assert!(msg.contains("encrypted"), "{msg}"),
+        other => panic!("expected Auth error, got {other:?}"),
+    }
+
+    // Turning encryption on for a bucket that already has plain notes is refused.
+    let plain = Arc::new(InMemory::new());
+    let p = dev(&plain, "Laptop");
+    p.create("", "# Plain\n");
+    p.sync().await;
+    let e = dev_with(BackendConfig::Memory(plain.clone()), "Phone", Some("pw"));
+    assert!(matches!(
+        e.engine.sync(&e.lib).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        e.engine.test_connection().await,
+        Err(Error::Invalid(_))
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// Idle syncs, connection test, remote layout
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn repeated_sync_without_changes_uploads_nothing() {
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let (a, b) = (
+        dev_with(custom(&ts, true), "Laptop", None),
+        dev_with(custom(&ts, true), "Phone", None),
+    );
+    let id = a.create("Work", "# One\n");
+    a.create("", "# Two\n");
+    a.l().create_folder("", "Empty").unwrap();
+    let link = a.l().save_attachment(&id, b"X", "png").unwrap();
+    a.edit(&id, &format!("# One\n\n![x]({link})\n"));
+    a.l().trash(&id).unwrap();
+    converge(&[&a, &b]).await;
+
+    let before = ts.puts();
+    for d in [&a, &b, &a, &b] {
+        let r = d.sync().await;
+        assert_eq!(r.uploaded, 0);
+        assert_eq!(r.downloaded, 0);
+        assert!(r.changes.is_empty(), "{r:?}");
+    }
+    assert_eq!(ts.puts(), before, "no writes at all");
+}
+
+#[tokio::test]
+async fn plain_layout_mirrors_the_notes_folder() {
+    let store = Arc::new(InMemory::new());
+    let a = dev(&store, "Laptop");
+    let id = a.create("Work", "# Plan\n\nhello\n");
+    let gone = a.create("", "# Old\n");
+    a.l().trash(&gone).unwrap();
+    a.sync().await;
+    assert!(a.engine.test_connection().await.is_ok());
+    let objs = remote_objects(&store).await;
+    let keys: Vec<&str> = objs.keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        vec![".notter/manifest.json", ".trash/Old.md", "Work/Plan.md"]
+    );
+    assert_eq!(
+        objs["Work/Plan.md"],
+        a.l().read_raw(&id).unwrap().into_bytes()
+    );
+    let m = manifest_json(&store).await;
+    assert_eq!(m["version"], 1);
+    assert_eq!(m["notes"][&id]["path"], "Work/Plan.md");
+    assert_eq!(m["notes"][&id]["hash"], a.meta(&id).hash);
+    assert_eq!(m["notes"][&id]["device"], "Laptop");
+    assert_eq!(m["notes"][&gone]["deleted"], true);
+    assert_eq!(m["folders"], serde_json::json!(["Work"]));
+    // The remote copy is plain Markdown with the front matter.
+    let text = String::from_utf8(objs["Work/Plan.md"].clone()).unwrap();
+    assert_eq!(note::parse(&text).body, "# Plan\n\nhello\n");
+}
+
+// ---------------------------------------------------------------------------
+// WebDAV against a real (local) server
+// ---------------------------------------------------------------------------
+
+async fn start_webdav(user: &'static str, pass: &'static str) -> String {
+    use base64::Engine;
+    use hyper::server::conn::http1;
+    use hyper::service::service_fn;
+    use hyper_util::rt::TokioIo;
+
+    let dav = dav_server::DavHandler::builder()
+        .filesystem(dav_server::memfs::MemFs::new())
+        .locksystem(dav_server::fakels::FakeLs::new())
+        .build_handler();
+    let expected = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let dav = dav.clone();
+            let expected = expected.clone();
+            tokio::spawn(async move {
+                let svc = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+                    let dav = dav.clone();
+                    let ok = req
+                        .headers()
+                        .get(hyper::header::AUTHORIZATION)
+                        .is_some_and(|v| v.as_bytes() == expected.as_bytes());
+                    async move {
+                        if !ok {
+                            let mut res = hyper::Response::new(dav_server::body::Body::from(
+                                "login required",
+                            ));
+                            *res.status_mut() = hyper::StatusCode::UNAUTHORIZED;
+                            return Ok::<_, std::convert::Infallible>(res);
+                        }
+                        Ok(dav.handle(req).await)
+                    }
+                });
+                let _ = http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), svc)
+                    .await;
+            });
+        }
+    });
+    format!("http://{addr}/notter")
+}
+
+#[tokio::test]
+async fn webdav_sync_round_trip() {
+    let url = start_webdav("alice", "s3cret").await;
+    let webdav = |user: &str, pass: &str| BackendConfig::WebDav {
+        url: url.clone(),
+        username: user.into(),
+        password: pass.into(),
+    };
+    let a = dev_with(webdav("alice", "s3cret"), "Laptop", None);
+    let b = dev_with(webdav("alice", "s3cret"), "Phone", None);
+
+    // The base folder doesn't exist yet: the first upload creates it.
+    let id = a.create("Work", "# Plan\n\nline one\n\nline two\n\nline three\n");
+    let link = a.l().save_attachment(&id, b"PNG", "png").unwrap();
+    a.edit(
+        &id,
+        &format!("# Plan\n\nline one\n\nline two\n\nline three\n\n![i]({link})\n"),
+    );
+    a.sync().await;
+    a.engine.test_connection().await.expect("connection test");
+    b.sync().await;
+    assert_eq!(b.body(&id), a.body(&id));
+    assert_eq!(b.l().list_attachments().unwrap().len(), 1);
+
+    // Edits on both, a rename and a delete all go through WebDAV too.
+    a.edit(
+        &id,
+        &format!("# Plan\n\nline ONE\n\nline two\n\nline three\n\n![i]({link})\n"),
+    );
+    b.edit(
+        &id,
+        &format!("# Plan\n\nline one\n\nline two\n\nline THREE\n\n![i]({link})\n"),
+    );
+    let gone = b.create("", "# Temporary\n");
+    converge(&[&a, &b]).await;
+    b.l().trash(&gone).unwrap();
+    converge(&[&a, &b]).await;
+    assert_eq!(
+        a.body(&id),
+        format!("# Plan\n\nline ONE\n\nline two\n\nline THREE\n\n![i]({link})\n")
+    );
+    assert!(a.meta(&gone).deleted.is_some());
+    let r = a.sync().await;
+    assert_eq!(r.uploaded, 0);
+
+    // Wrong password: a clear auth error.
+    let bad = dev_with(webdav("alice", "nope"), "Tablet", None);
+    assert!(matches!(
+        bad.engine.test_connection().await,
+        Err(Error::Auth(_))
+    ));
+    assert!(matches!(
+        bad.engine.sync(&bad.lib).await,
+        Err(Error::Auth(_))
+    ));
+}
+
+#[tokio::test]
+async fn offline_is_reported_as_offline() {
+    // Nothing listens on this port.
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    drop(l);
+    let d = dev_with(
+        BackendConfig::WebDav {
+            url: format!("http://127.0.0.1:{port}/dav"),
+            username: "u".into(),
+            password: "p".into(),
+        },
+        "Laptop",
+        None,
+    );
+    match d.engine.test_connection().await {
+        Err(Error::Offline(_)) => {}
+        other => panic!("expected Offline, got {other:?}"),
+    }
+    d.create("", "# Still saved locally\n");
+    assert!(matches!(
+        d.engine.sync(&d.lib).await,
+        Err(Error::Offline(_))
+    ));
+    assert_eq!(d.l().len(), 1);
+
+    // Same for S3 (R2-style settings pointing at a dead endpoint).
+    let s3 = dev_with(
+        BackendConfig::S3 {
+            endpoint: format!("http://127.0.0.1:{port}"),
+            bucket: "notes".into(),
+            region: "auto".into(),
+            access_key: "key".into(),
+            secret_key: "secret".into(),
+            prefix: "notter".into(),
+        },
+        "Laptop",
+        None,
+    );
+    match s3.engine.test_connection().await {
+        Err(Error::Offline(_)) => {}
+        other => panic!("expected Offline, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn broken_tls_is_an_error_not_offline() {
+    // A server that answers HTTPS with plain text: the TLS handshake fails.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        while let Ok((mut s, _)) = listener.accept().await {
+            let _ = s
+                .write_all(b"HTTP/1.1 400 Bad Request\r\n\r\nnot tls")
+                .await;
+        }
+    });
+    let d = dev_with(
+        BackendConfig::S3 {
+            endpoint: format!("https://127.0.0.1:{port}"),
+            bucket: "notes".into(),
+            region: "auto".into(),
+            access_key: "key".into(),
+            secret_key: "secret".into(),
+            prefix: String::new(),
+        },
+        "Laptop",
+        None,
+    );
+    match d.engine.test_connection().await {
+        Err(Error::Remote(msg)) => assert!(msg.contains("Secure connection"), "{msg}"),
+        other => panic!("expected a TLS error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn switching_to_another_notes_folder_deletes_nothing() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("", "# Keep me\n");
+    converge(&[&a, &b]).await;
+    // A is pointed at a new, empty notes folder but keeps its sync state.
+    let other = Mutex::new(Library::open_in_memory(a.dir.path().join("other-notes")).unwrap());
+    a.engine.sync(&other).await.unwrap();
+    assert_eq!(other.lock().unwrap().get(&id).unwrap().title, "Keep me");
+    b.sync().await;
+    assert!(
+        b.meta(&id).deleted.is_none(),
+        "not moved to Recently Deleted"
+    );
+    assert_eq!(b.l().len(), 1);
+}
+
+#[tokio::test]
+async fn local_folder_backend_and_lots_of_notes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let backend = BackendConfig::Local(tmp.path().join("bucket"));
+    let (a, b) = (
+        dev_with(backend.clone(), "Laptop", None),
+        dev_with(backend, "Phone", None),
+    );
+    for i in 0..120 {
+        a.create(
+            if i % 3 == 0 { "Work" } else { "" },
+            &format!("# Note {i}\n\nbody {i}\n"),
+        );
+    }
+    converge(&[&a, &b]).await;
+    assert_eq!(b.l().len(), 120);
+    assert!(tmp.path().join("bucket/Work/Note 0.md").is_file());
+    assert_eq!(b.files(), a.files());
+}

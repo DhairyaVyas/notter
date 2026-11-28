@@ -19,5 +19,30 @@ unicode-normalization = "0.1"
 walkdir = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
+# --- sync ---
+# Remote storage: S3-compatible (Cloudflare R2, …) and WebDAV (HTTP store), plus
+# in-memory / local-folder stores for tests. The `*-base` features avoid
+# object_store's default aws-lc-rs TLS stack: TLS comes from reqwest + rustls
+# with the `ring` provider, which cross-compiles to Windows MSVC and Android.
+object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "http-base", "fs", "reqwest", "ring"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+base64 = "0.23"
+diffy = "0.5"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+getrandom = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# The app doesn't set up rustls-platform-verifier on Android, so use Mozilla's roots there.
+webpki-root-certs = "1"
+
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+async-trait = "0.1"
+dav-server = { version = "0.12", default-features = false, features = ["memfs"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }

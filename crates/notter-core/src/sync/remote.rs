@@ -1,0 +1,559 @@
+//! Thin wrapper around an `object_store` backend: key prefix, conditional
+//! writes when the backend has them, and friendly error messages.
+//!
+//! Only the core `ObjectStore` methods are used (their futures are `Send`).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use futures_util::StreamExt;
+use object_store::path::Path;
+use object_store::{
+    BackoffConfig, ClientOptions, GetOptions, ObjectMeta, ObjectStore, PutMode, PutOptions,
+    PutPayload, PutResult, RetryConfig,
+};
+
+use super::BackendConfig;
+use crate::{Error, Result};
+
+pub struct Got {
+    pub bytes: Vec<u8>,
+    pub e_tag: Option<String>,
+    pub version: Option<String>,
+    pub last_modified: DateTime<Utc>,
+}
+
+pub enum Fetch {
+    NotModified,
+    Missing,
+    Got(Got),
+}
+
+/// Why a conditional write was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// `PutMode::Create` and something is already there.
+    Exists,
+    /// `PutMode::Update` and the object changed since it was read.
+    Changed,
+}
+
+pub struct Remote {
+    store: Arc<dyn ObjectStore>,
+    prefix: String,
+    cas: AtomicBool,
+    pub kind: &'static str,
+    /// WebDAV: a store for the parent folder plus the base folder's name, used
+    /// to create the base folder (object_store can't MKCOL its own root).
+    base_parent: Option<(Arc<dyn ObjectStore>, String)>,
+    base_ready: tokio::sync::Mutex<bool>,
+}
+
+impl std::fmt::Debug for Remote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Remote({}, prefix {:?})", self.kind, self.prefix)
+    }
+}
+
+fn retry_config() -> RetryConfig {
+    // Fail fast when offline instead of object_store's default of 3 minutes.
+    RetryConfig {
+        backoff: BackoffConfig::default(),
+        max_retries: 3,
+        retry_timeout: Duration::from_secs(20),
+    }
+}
+
+fn client_options(url: &str) -> Result<ClientOptions> {
+    #[allow(unused_mut)]
+    let mut o = ClientOptions::new()
+        .with_timeout(Duration::from_secs(120))
+        .with_connect_timeout(Duration::from_secs(15))
+        .with_allow_http(url.trim_start().to_ascii_lowercase().starts_with("http://"))
+        .with_content_type_for_suffix("md", "text/markdown; charset=utf-8")
+        .with_content_type_for_suffix("json", "application/json");
+    #[cfg(target_os = "android")]
+    {
+        o = o.with_no_system_certificates(true);
+        for der in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
+            let cert = object_store::Certificate::from_der(der.as_ref())
+                .map_err(|e| Error::Other(format!("bad built-in certificate: {e}")))?;
+            o = o.with_root_certificate(cert);
+        }
+    }
+    Ok(o)
+}
+
+/// Uses rustls' `ring` provider for every HTTPS connection (no-op if the app
+/// already installed a provider).
+fn install_tls_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+/// Accepts what people paste: with or without `https://`, and with the bucket
+/// appended (the Cloudflare dashboard shows `https://<account>.r2.cloudflarestorage.com/<bucket>`).
+pub fn normalize_s3(endpoint: &str, bucket: &str) -> (String, String) {
+    let mut ep = endpoint.trim().trim_end_matches('/').to_string();
+    if !ep.is_empty() && !ep.contains("://") {
+        ep = format!("https://{ep}");
+    }
+    let mut bucket = bucket.trim().trim_matches('/').to_string();
+    if let Some(scheme_end) = ep.find("://").map(|i| i + 3)
+        && let Some(slash) = ep[scheme_end..].find('/')
+    {
+        let path = ep[scheme_end + slash + 1..].trim_matches('/').to_string();
+        ep.truncate(scheme_end + slash);
+        let first = path.split('/').next().unwrap_or("").to_string();
+        if bucket.is_empty() {
+            bucket = first;
+        }
+    }
+    (ep, bucket)
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && let Some(v) = s
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn basic_auth(user: &str, pass: &str) -> String {
+    use base64::Engine;
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))
+    )
+}
+
+impl Remote {
+    pub fn new(backend: &BackendConfig) -> Result<Remote> {
+        let bad = |e: object_store::Error| Error::Invalid(format!("invalid sync settings: {e}"));
+        let mut base_parent = None;
+        let (store, prefix, cas, kind): (Arc<dyn ObjectStore>, String, bool, &'static str) =
+            match backend {
+                BackendConfig::S3 {
+                    endpoint,
+                    bucket,
+                    region,
+                    access_key,
+                    secret_key,
+                    prefix,
+                } => {
+                    install_tls_provider();
+                    let (endpoint, bucket) = normalize_s3(endpoint, bucket);
+                    if endpoint.is_empty() || bucket.is_empty() {
+                        return Err(Error::Invalid(
+                            "Enter the endpoint URL and the bucket name.".into(),
+                        ));
+                    }
+                    let region = if region.trim().is_empty() {
+                        "auto"
+                    } else {
+                        region.trim()
+                    };
+                    let store = object_store::aws::AmazonS3Builder::new()
+                        .with_endpoint(&endpoint)
+                        .with_bucket_name(&bucket)
+                        .with_region(region)
+                        .with_access_key_id(access_key.trim())
+                        .with_secret_access_key(secret_key.trim())
+                        .with_virtual_hosted_style_request(false)
+                        .with_conditional_put(object_store::aws::S3ConditionalPut::ETagMatch)
+                        .with_client_options(client_options(&endpoint)?)
+                        .with_retry(retry_config())
+                        .build()
+                        .map_err(bad)?;
+                    (Arc::new(store), prefix.clone(), true, "S3")
+                }
+                BackendConfig::WebDav {
+                    url,
+                    username,
+                    password,
+                } => {
+                    install_tls_provider();
+                    let url = url.trim();
+                    if url.is_empty() {
+                        return Err(Error::Invalid("Enter the WebDAV URL.".into()));
+                    }
+                    let url = if url.contains("://") {
+                        url.to_string()
+                    } else {
+                        format!("https://{url}")
+                    };
+                    // object_store appends path segments, so no trailing slash (unless it's the root).
+                    let url = match url
+                        .find("://")
+                        .map(|i| i + 3)
+                        .and_then(|s| url[s..].find('/').map(|p| s + p))
+                    {
+                        Some(path_start) if url.len() > path_start + 1 => {
+                            url.trim_end_matches('/').to_string()
+                        }
+                        _ => url,
+                    };
+                    let mut opts = client_options(&url)?;
+                    if !username.is_empty() || !password.is_empty() {
+                        let mut v =
+                            object_store::HeaderValue::from_str(&basic_auth(username, password))
+                                .map_err(|_| {
+                                    Error::Invalid(
+                                "the username or password contains characters that can't be sent"
+                                    .into(),
+                            )
+                                })?;
+                        v.set_sensitive(true);
+                        let mut headers = object_store::HeaderMap::new();
+                        headers.insert("authorization", v);
+                        opts = opts.with_default_headers(headers);
+                    }
+                    if let Some(scheme_end) = url.find("://").map(|i| i + 3)
+                        && let Some((parent, name)) = url[scheme_end..].rsplit_once('/')
+                        && !name.is_empty()
+                    {
+                        let parent_url = format!("{}{parent}", &url[..scheme_end]);
+                        let parent_store = object_store::http::HttpBuilder::new()
+                            .with_url(parent_url)
+                            .with_client_options(opts.clone())
+                            .with_retry(retry_config())
+                            .build()
+                            .map_err(bad)?;
+                        let name = percent_decode(name);
+                        base_parent = Some((Arc::new(parent_store) as Arc<dyn ObjectStore>, name));
+                    }
+                    let store = object_store::http::HttpBuilder::new()
+                        .with_url(url)
+                        .with_client_options(opts)
+                        .with_retry(retry_config())
+                        .build()
+                        .map_err(bad)?;
+                    (Arc::new(store), String::new(), false, "WebDAV")
+                }
+                BackendConfig::Memory(m) => (
+                    m.clone() as Arc<dyn ObjectStore>,
+                    String::new(),
+                    true,
+                    "memory",
+                ),
+                BackendConfig::Local(dir) => {
+                    std::fs::create_dir_all(dir)?;
+                    let store =
+                        object_store::local::LocalFileSystem::new_with_prefix(dir).map_err(bad)?;
+                    (Arc::new(store), String::new(), false, "folder")
+                }
+                BackendConfig::Custom {
+                    store,
+                    conditional_writes,
+                } => (store.clone(), String::new(), *conditional_writes, "custom"),
+            };
+        let prefix = prefix
+            .split('/')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("/");
+        Ok(Remote {
+            store,
+            prefix,
+            cas: AtomicBool::new(cas),
+            kind,
+            base_parent,
+            base_ready: tokio::sync::Mutex::new(false),
+        })
+    }
+
+    /// WebDAV: creates the configured folder (and its parents) if it doesn't
+    /// exist yet. Returns whether it exists now (so a failed write is worth retrying).
+    async fn ensure_base(&self) -> bool {
+        let Some((parent, name)) = &self.base_parent else {
+            return false;
+        };
+        // Concurrent uploads that all failed wait for one attempt.
+        let mut ready = self.base_ready.lock().await;
+        if *ready {
+            return true;
+        }
+        let Ok(probe) = Path::parse(format!("{name}/.notter-folder-check")) else {
+            return false;
+        };
+        // A PUT into the folder makes object_store create the missing folders.
+        let made = parent
+            .put_opts(&probe, PutPayload::from(Vec::new()), PutOptions::default())
+            .await
+            .is_ok();
+        let _ = parent
+            .delete_stream(futures_util::stream::once(async move { Ok(probe) }).boxed())
+            .collect::<Vec<_>>()
+            .await;
+        *ready = made;
+        made
+    }
+
+    async fn put_plain(&self, path: &Path, bytes: Vec<u8>) -> Result<PutResult> {
+        self.store
+            .put_opts(path, PutPayload::from(bytes), PutOptions::default())
+            .await
+            .map_err(|e| store_error(e, "uploading"))
+    }
+
+    /// Whether conditional writes (If-Match / If-None-Match) are used.
+    pub fn cas(&self) -> bool {
+        self.cas.load(Ordering::Relaxed)
+    }
+
+    /// Whether "a.md" and "A.md" may be the same object (file-system backed storage).
+    pub fn case_insensitive(&self) -> bool {
+        matches!(self.kind, "WebDAV" | "folder")
+    }
+
+    fn path(&self, key: &str) -> Result<Path> {
+        let full = if self.prefix.is_empty() {
+            key.to_string()
+        } else {
+            format!("{}/{key}", self.prefix)
+        };
+        Path::parse(&full).map_err(|e| Error::Invalid(format!("can't store {key:?} remotely: {e}")))
+    }
+
+    pub async fn get(&self, key: &str) -> Result<Option<Got>> {
+        match self.fetch(key, None).await? {
+            Fetch::Got(g) => Ok(Some(g)),
+            _ => Ok(None),
+        }
+    }
+
+    /// GET, optionally only if the ETag differs from `if_none_match`.
+    pub async fn fetch(&self, key: &str, if_none_match: Option<&str>) -> Result<Fetch> {
+        let path = self.path(key)?;
+        let opts = GetOptions {
+            if_none_match: if_none_match.map(str::to_string),
+            ..Default::default()
+        };
+        let res = match self.store.get_opts(&path, opts).await {
+            Ok(r) => r,
+            Err(object_store::Error::NotFound { .. }) => return Ok(Fetch::Missing),
+            Err(object_store::Error::NotModified { .. }) => return Ok(Fetch::NotModified),
+            Err(e) => return Err(store_error(e, "downloading")),
+        };
+        let meta = res.meta.clone();
+        let bytes = match res.bytes().await {
+            Ok(b) => b,
+            Err(object_store::Error::NotFound { .. }) => return Ok(Fetch::Missing),
+            Err(e) => return Err(store_error(e, "downloading")),
+        };
+        Ok(Fetch::Got(Got {
+            bytes: bytes.to_vec(),
+            e_tag: meta.e_tag,
+            version: meta.version,
+            last_modified: meta.last_modified,
+        }))
+    }
+
+    pub async fn head(&self, key: &str) -> Result<Option<ObjectMeta>> {
+        let path = self.path(key)?;
+        let opts = GetOptions {
+            head: true,
+            ..Default::default()
+        };
+        match self.store.get_opts(&path, opts).await {
+            Ok(r) => Ok(Some(r.meta)),
+            Err(object_store::Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(store_error(e, "checking")),
+        }
+    }
+
+    /// Writes an object. Conditional modes are downgraded to a plain overwrite
+    /// on backends without conditional writes.
+    pub async fn put(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+        mode: PutMode,
+    ) -> Result<std::result::Result<PutResult, Refused>> {
+        let path = self.path(key)?;
+        let mode = if self.cas() { mode } else { PutMode::Overwrite };
+        let conditional = mode != PutMode::Overwrite;
+        let opts = PutOptions {
+            mode: mode.clone(),
+            ..Default::default()
+        };
+        let payload = PutPayload::from(bytes.clone());
+        match self.store.put_opts(&path, payload, opts).await {
+            Ok(r) => Ok(Ok(r)),
+            Err(object_store::Error::AlreadyExists { .. }) if conditional => {
+                Ok(Err(Refused::Exists))
+            }
+            Err(object_store::Error::Precondition { .. }) if conditional => Ok(Err(match mode {
+                PutMode::Create => Refused::Exists,
+                _ => Refused::Changed,
+            })),
+            Err(e)
+                if conditional
+                    && (matches!(e, object_store::Error::NotImplemented { .. })
+                        || e.to_string().contains("501 Not Implemented")) =>
+            {
+                // The backend can't do conditional writes after all: overwrite from now on.
+                self.cas.store(false, Ordering::Relaxed);
+                Ok(Ok(self.put_plain(&path, bytes).await?))
+            }
+            Err(
+                e @ (object_store::Error::AlreadyExists { .. }
+                | object_store::Error::NotFound { .. }),
+            ) if !conditional => {
+                // WebDAV: the configured folder may not exist yet.
+                if self.ensure_base().await {
+                    return Ok(Ok(self.put_plain(&path, bytes).await?));
+                }
+                Err(store_error(e, "uploading"))
+            }
+            Err(e) => Err(store_error(e, "uploading")),
+        }
+    }
+
+    /// Deletes an object; a missing object is fine.
+    pub async fn delete(&self, key: &str) -> Result<()> {
+        let path = self.path(key)?;
+        let mut results = self
+            .store
+            .delete_stream(futures_util::stream::once(async move { Ok(path) }).boxed());
+        while let Some(r) = results.next().await {
+            match r {
+                Ok(_) | Err(object_store::Error::NotFound { .. }) => {}
+                Err(e) => return Err(store_error(e, "deleting")),
+            }
+        }
+        Ok(())
+    }
+
+    /// Lists one level under `dir` (used by the connection test).
+    pub async fn list_dir(&self, dir: &str) -> Result<()> {
+        let path = self.path(dir)?;
+        match self.store.list_with_delimiter(Some(&path)).await {
+            Ok(_) => Ok(()),
+            // A folder that doesn't exist yet is fine; a missing bucket isn't.
+            Err(e @ object_store::Error::NotFound { .. })
+                if !e.to_string().contains("NoSuchBucket") =>
+            {
+                Ok(())
+            }
+            Err(e) => Err(store_error(e, "listing")),
+        }
+    }
+}
+
+fn source_chain<'a>(
+    e: &'a (dyn std::error::Error + 'static),
+) -> impl Iterator<Item = &'a (dyn std::error::Error + 'static)> {
+    std::iter::successors(Some(e), |e| e.source())
+}
+
+/// The TLS failure (bad certificate, …) somewhere in the chain, if any. rustls
+/// errors usually travel inside nested `io::Error`s, whose `source()` skips them.
+fn tls_error(e: &(dyn std::error::Error + 'static)) -> Option<String> {
+    source_chain(e).find_map(|s| {
+        let mut cur: &(dyn std::error::Error + 'static) = s;
+        loop {
+            if let Some(t) = cur.downcast_ref::<rustls::Error>() {
+                return Some(t.to_string());
+            }
+            cur = cur
+                .downcast_ref::<std::io::Error>()
+                .and_then(|io| io.get_ref())?;
+        }
+    })
+}
+
+fn is_offline(e: &(dyn std::error::Error + 'static)) -> bool {
+    tls_error(e).is_none()
+        && source_chain(e).any(|s| {
+            if let Some(h) = s.downcast_ref::<object_store::client::HttpError>() {
+                use object_store::client::HttpErrorKind as K;
+                return matches!(h.kind(), K::Connect | K::Timeout | K::Interrupted);
+            }
+            if let Some(r) = s.downcast_ref::<reqwest::Error>() {
+                return r.is_connect() || r.is_timeout();
+            }
+            false
+        })
+}
+
+/// Turns a storage error into a message the app can show.
+pub fn store_error(e: object_store::Error, what: &str) -> Error {
+    let text = e.to_string();
+    let has = |needle: &str| text.contains(needle);
+    if has("SignatureDoesNotMatch") || has("InvalidAccessKeyId") || has("InvalidAccessKey") {
+        return Error::Auth("The access key ID or secret access key is wrong.".into());
+    }
+    match &e {
+        object_store::Error::Unauthenticated { .. } => {
+            return Error::Auth(
+                "The sync storage didn't accept the login. Check the access key and secret (S3) or the username and password (WebDAV)."
+                    .into(),
+            );
+        }
+        object_store::Error::PermissionDenied { .. } => {
+            return Error::Auth(
+                "Access denied by the sync storage: check that the key / account may read and write this bucket or folder."
+                    .into(),
+            );
+        }
+        _ => {}
+    }
+    if has("NoSuchBucket") {
+        return Error::Remote(
+            "The bucket doesn't exist. Check the bucket name (and the account ID in the endpoint)."
+                .into(),
+        );
+    }
+    if is_offline(&e) {
+        return Error::Offline(format!("Can't reach the sync storage (offline?): {text}"));
+    }
+    if let Some(tls) = tls_error(&e) {
+        return Error::Remote(format!(
+            "Secure connection to the sync storage failed: {tls}"
+        ));
+    }
+    Error::Remote(format!("Sync storage error while {what}: {text}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn s3_endpoint_normalisation() {
+        assert_eq!(
+            normalize_s3("abc.r2.cloudflarestorage.com/", "notes"),
+            (
+                "https://abc.r2.cloudflarestorage.com".into(),
+                "notes".into()
+            )
+        );
+        assert_eq!(
+            normalize_s3("https://abc.r2.cloudflarestorage.com/my-bucket", ""),
+            (
+                "https://abc.r2.cloudflarestorage.com".into(),
+                "my-bucket".into()
+            )
+        );
+        assert_eq!(
+            normalize_s3("http://localhost:9000", "b"),
+            ("http://localhost:9000".into(), "b".into())
+        );
+    }
+}
