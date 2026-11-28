@@ -56,7 +56,10 @@
             { label: m.pinned ? 'Unpin Note' : 'Pin Note', icon: m.pinned ? 'unpin' : 'pin', action: () => void store.togglePin(id) },
             { label: 'Move to…', icon: 'move', action: () => (store.moveTarget = id) },
             { label: 'Duplicate', icon: 'copy', action: () => void store.duplicateNote(id) },
-            { label: 'Share…', icon: 'share', action: () => shareMenu(id, x, y) },
+            { label: 'Share…', icon: 'share', disabled: m.locked, action: () => shareMenu(id, x, y) },
+            m.locked
+              ? { label: 'Remove Lock', icon: 'unlock', action: () => void store.removeLock(id) }
+              : { label: 'Lock Note', icon: 'lock', action: () => void store.lockNote(id) },
             ...(store.info?.canChooseFolder
               ? [{ label: 'Show in File Manager', icon: 'folder-open', action: () => void showInFolder(id) }]
               : []),

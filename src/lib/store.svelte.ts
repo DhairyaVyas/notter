@@ -6,6 +6,7 @@ import {
   listen,
   type AppInfo,
   type Changes,
+  type LockStatus,
   type NoteMeta,
   type ScanProgress,
   type SearchHit,
@@ -39,6 +40,17 @@ export interface DialogRequest {
   confirm: string
   danger?: boolean
   resolve: (value: string | null) => void
+}
+
+export interface PasswordRequest {
+  mode: 'create' | 'enter' | 'change'
+  title: string
+  message?: string
+  hint?: string | null
+  confirm: string
+  /** Does the work; returns an error message to show (dialog stays open), or null when done. */
+  submit: (v: { password: string; newPassword: string; hint: string }) => Promise<string | null>
+  resolve: (ok: boolean) => void
 }
 
 export interface FolderNode {
@@ -139,6 +151,9 @@ class Store {
   findOpen = $state(false)
   /** The Ctrl+/ command list. */
   paletteOpen = $state(false)
+  /** Locked notes: is there a password, is the session unlocked. */
+  lockStatus = $state<LockStatus | null>(null)
+  passwordDialog = $state<PasswordRequest | null>(null)
   /** Progress of a big scan (a newly opened notes folder); null when idle. */
   scan = $state<ScanProgress | null>(null)
   /** Set by the search box so shortcuts can focus it. */
@@ -252,6 +267,8 @@ class Store {
     this.loaded = true
     await listen<Changes>('library-changed', (c) => void this.onExternalChange(c))
     await listen<ScanProgress>('scan-progress', (p) => (this.scan = p.finished ? null : p))
+    await listen<LockStatus>('lock-status', (st) => (this.lockStatus = st))
+    this.lockStatus = await api.lockStatus().catch(() => null)
     const p = await api.scanProgress().catch(() => null)
     if (p && !p.finished) this.scan = p
   }
@@ -477,6 +494,109 @@ class Store {
     this.upsert(meta)
     await this.selectNote(meta.id)
     this.notify('Duplicated')
+  }
+
+  // -- locked notes -------------------------------------------------------------------
+
+  askPassword(req: Omit<PasswordRequest, 'resolve'>): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.passwordDialog = { ...req, resolve }
+    })
+  }
+
+  private async attempt(f: () => Promise<unknown>): Promise<string | null> {
+    try {
+      await f()
+      return null
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  /** Locks a note, creating the password first if there isn't one yet. */
+  async lockNote(id: string): Promise<void> {
+    await this.flushEditor?.()
+    const st = await this.guard(api.lockStatus())
+    if (!st) return
+    this.lockStatus = st
+    const lock = async (password?: string) => {
+      const meta = await api.lockNote(id, password)
+      this.upsert(meta)
+      this.lockStatus = await api.lockStatus()
+    }
+    let ok = true
+    if (!st.hasPassword) {
+      ok = await this.askPassword({
+        mode: 'create',
+        title: 'Create a Password',
+        message: 'One password protects all your locked notes. You only need to set it up once.',
+        confirm: 'Lock Note',
+        submit: ({ password, hint }) =>
+          this.attempt(async () => {
+            this.lockStatus = await api.setLockPassword(password, hint)
+            await lock()
+          }),
+      })
+    } else if (!st.unlocked) {
+      ok = await this.askPassword({
+        mode: 'enter',
+        title: 'Lock Note',
+        message: 'Enter the password for locked notes.',
+        hint: st.hint,
+        confirm: 'Lock Note',
+        submit: ({ password }) => this.attempt(() => lock(password)),
+      })
+    } else {
+      const err = await this.attempt(() => lock())
+      if (err) return this.showError(err)
+    }
+    if (ok) this.notify('Note locked. It stays open until you lock again or leave it for 15 minutes.')
+  }
+
+  async removeLock(id: string): Promise<void> {
+    await this.flushEditor?.()
+    const st = this.lockStatus
+    const remove = async (password?: string) => this.upsert(await api.removeNoteLock(id, password))
+    if (st?.unlocked) {
+      const err = await this.attempt(() => remove())
+      if (!err) return this.notify('Lock removed')
+      if (!/password/i.test(err)) return this.showError(err)
+    }
+    const ok = await this.askPassword({
+      mode: 'enter',
+      title: 'Remove Lock',
+      message: 'Enter the password to turn this back into a normal note.',
+      hint: st?.hint,
+      confirm: 'Remove Lock',
+      submit: ({ password }) => this.attempt(() => remove(password)),
+    })
+    if (ok) this.notify('Lock removed')
+  }
+
+  /** "Lock Now": closes every open locked note. */
+  async lockNow(): Promise<void> {
+    await this.flushEditor?.()
+    const st = await this.guard(api.lockSession())
+    if (st) this.lockStatus = st
+  }
+
+  async changeLockPassword(): Promise<void> {
+    let result = ''
+    const ok = await this.askPassword({
+      mode: 'change',
+      title: 'Change Password',
+      message: 'All locked notes are re-encrypted with the new password.',
+      confirm: 'Change',
+      submit: ({ password, newPassword, hint }) =>
+        this.attempt(async () => {
+          const r = await api.changeLockPassword(password, newPassword, hint)
+          this.lockStatus = await api.lockStatus()
+          result = r.skipped.length
+            ? `Password changed for ${r.reencrypted} notes. ${r.skipped.length} note(s) use a different, older password and were left as they were.`
+            : `Password changed for ${r.reencrypted} note${r.reencrypted === 1 ? '' : 's'}.`
+        }),
+    })
+    if (ok) this.notify(result)
   }
 
   async togglePin(id: string): Promise<void> {

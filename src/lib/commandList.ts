@@ -60,8 +60,14 @@ export function buildCommands(): Command[] {
           { id: 'export-md', group: 'Notes', label: 'Save Note as Markdown File…', keywords: 'share export', run: onNote((id) => void exportNote(id, 'md')) },
           { id: 'export-html', group: 'Notes', label: 'Save Note as Web Page…', keywords: 'share export html', run: onNote((id) => void exportNote(id, 'html')) },
           ...(canPrint() ? [{ id: 'print', group: 'Notes', label: 'Print or Save as PDF…', keywords: 'share export', keys: undefined, run: onNote((id) => void printNote(id)) }] : []),
+          note.locked
+            ? { id: 'unlock-note', group: 'Notes', label: 'Remove Lock from Note', keywords: 'password', run: onNote((id) => void store.removeLock(id)) }
+            : { id: 'lock-note', group: 'Notes', label: 'Lock Note', keywords: 'password private secure', run: onNote((id) => void store.lockNote(id)) },
           { id: 'delete', group: 'Notes', label: 'Delete Note', keys: mac ? 'Mod+Delete' : 'Delete', keywords: 'trash remove', run: onNote((id) => void store.deleteNote(id)) },
         ]
+      : []),
+    ...(store.lockStatus?.unlocked
+      ? [{ id: 'lock-now', group: 'Notes', label: 'Lock Now (close all locked notes)', keywords: 'password', run: () => void store.lockNow() }]
       : []),
     // Go
     { id: 'back', group: 'Go', label: 'Back', keys: mac ? 'Mod+[' : 'Alt+←', keywords: 'previous history mouse', run: () => void store.goBack() },

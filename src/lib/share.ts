@@ -12,6 +12,7 @@ async function contentOf(id: string): Promise<{ title: string; body: string }> {
     await store.flushEditor?.()
     return { title: meta?.title || 'Note', body: store.activeEditor.getMarkdown() }
   }
+  if (meta?.locked) throw new Error('Open and unlock the note first.')
   const doc = await api.readNote(id)
   return { title: doc.title || 'Note', body: doc.body }
 }

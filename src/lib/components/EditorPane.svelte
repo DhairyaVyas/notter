@@ -43,17 +43,41 @@
     untrack(() => void load(id))
   })
 
-  async function load(id: string | null) {
+  // Locked notes: the unlock screen, shown instead of the text.
+  let lockedId = $state<string | null>(null)
+  let unlockPw = $state('')
+  let unlockErr = $state<string | null>(null)
+  let unlockBusy = $state(false)
+  let showHint = $state(false)
+  let unlockInput: HTMLInputElement | undefined = $state()
+
+  async function load(id: string | null, password?: string) {
     if (doc?.id === id && editor) return
     loadingId = id
     await saving
     destroyEditor()
     doc = null
+    lockedId = null
     if (!id) return
     let d: NoteDoc
+    const isLocked = !!store.notes.get(id)?.locked
     try {
-      d = await api.readNote(id)
+      if (isLocked) {
+        if (!password && !store.lockStatus?.unlocked) {
+          showLockScreen(id, null)
+          return
+        }
+        d = await api.readLockedNote(id, password)
+        store.lockStatus = await api.lockStatus().catch(() => store.lockStatus)
+      } else {
+        d = await api.readNote(id)
+      }
     } catch (e) {
+      if (isLocked) {
+        const msg = e instanceof Error ? e.message : String(e)
+        showLockScreen(id, password || /password/i.test(msg) ? msg : null)
+        return
+      }
       store.showError(e)
       return
     }
@@ -88,6 +112,45 @@
     if (!d.body.trim() && d.deleted == null) editor.focus(true)
   }
 
+  function showLockScreen(id: string, error: string | null) {
+    if (loadingId !== id) return
+    lockedId = id
+    unlockPw = ''
+    unlockErr = error
+    showHint = false
+    void tick().then(() => unlockInput?.focus())
+  }
+
+  async function unlock(e: SubmitEvent) {
+    e.preventDefault()
+    const id = lockedId
+    if (!id || !unlockPw || unlockBusy) return
+    unlockBusy = true
+    const pw = unlockPw
+    unlockPw = ''
+    try {
+      await load(id, pw)
+    } finally {
+      unlockBusy = false
+    }
+  }
+
+  // The password session ended ("Lock Now", or 15 idle minutes): hide open locked text.
+  $effect(() => {
+    const unlocked = store.lockStatus?.unlocked
+    untrack(() => {
+      if (unlocked === false && doc && store.notes.get(doc.id)?.locked) {
+        const id = doc.id
+        clearTimeout(saveTimer)
+        dirty = false
+        destroyEditor()
+        doc = null
+        loadingId = id
+        showLockScreen(id, null)
+      }
+    })
+  })
+
   function destroyEditor() {
     clearTimeout(saveTimer)
     unsubSelection?.()
@@ -117,7 +180,7 @@
     lastSaved = body
     saving = saving.then(async () => {
       try {
-        const m = await api.saveNote(id, body)
+        const m = store.notes.get(id)?.locked ? await api.saveLockedNote(id, body) : await api.saveNote(id, body)
         store.upsert(m)
         if (doc?.id === id) doc = { ...doc, ...m, body }
       } catch (e) {
@@ -145,8 +208,7 @@
   function reloadIfChanged(ids: Set<string>) {
     if (!doc || !editor || !ids.has(doc.id) || dirty) return
     const id = doc.id
-    void api
-      .readNote(id)
+    void (store.notes.get(id)?.locked ? api.readLockedNote(id) : api.readNote(id))
       .then((d) => {
         if (doc?.id !== id || !editor || dirty) return
         if (d.body !== lastSaved) {
@@ -287,7 +349,10 @@
           { label: meta.pinned ? 'Unpin Note' : 'Pin Note', icon: meta.pinned ? 'unpin' : 'pin', action: () => void store.togglePin(id) },
           { label: 'Move to…', icon: 'move', action: () => (store.moveTarget = id) },
           { label: 'Duplicate', icon: 'copy', action: () => void store.duplicateNote(id) },
-          { label: 'Share…', icon: 'share', action: () => shareMenu(id, x, y) },
+          { label: 'Share…', icon: 'share', disabled: meta.locked && !editor, action: () => shareMenu(id, x, y) },
+          meta.locked
+            ? { label: 'Remove Lock', icon: 'unlock', action: () => void store.removeLock(id) }
+            : { label: 'Lock Note', icon: 'lock', action: () => void store.lockNote(id) },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
           ...(store.narrow && editor
             ? [{ label: 'Outline', icon: 'outline', action: () => outlineMenu(x, y) }]
@@ -379,7 +444,7 @@
       </button>
     {/if}
 
-    {#if meta && !readOnly && !store.narrow}
+    {#if meta && !readOnly && !store.narrow && lockedId !== meta.id}
       <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} compact={false} />
     {:else}
       <div class="spacer"></div>
@@ -387,6 +452,9 @@
 
     {#if store.settings?.listCollapsed && !store.narrow}
       <button class="icon-btn" onclick={() => store.newNote()} aria-label="New note" title="New note"><Icon name="compose" /></button>
+    {/if}
+    {#if meta?.locked && editor}
+      <button class="icon-btn" onclick={() => store.lockNow()} aria-label="Lock now" title="Lock now (closes all locked notes)"><Icon name="unlock" /></button>
     {/if}
     {#if meta}
       <button class="icon-btn" onclick={moreMenu} aria-label="More actions" title="More"><Icon name="more" size={20} stroke={2.4} /></button>
@@ -419,7 +487,7 @@
   {/if}
 
   <div class="editor-body" class:outline-left={outlineLeft}>
-  {#if showOutline}<Outline {editor} {scroller} />{/if}
+  {#if showOutline && lockedId !== meta?.id}<Outline {editor} {scroller} />{/if}
   <div class="scroller" bind:this={scroller}>
     {#if meta}
       <div class="date">
@@ -442,11 +510,25 @@
         {#if store.orderedIds.length}Select a note{:else}{''}{/if}
       </div>
     {/if}
-    <div class="host" class:hidden={!meta} bind:this={host}></div>
+    {#if meta && lockedId === meta.id}
+      <form class="lock-screen" onsubmit={unlock}>
+        <div class="lock-badge"><Icon name="lock" size={26} /></div>
+        <h2>This note is locked</h2>
+        <p>Enter the password for locked notes to view it.</p>
+        <input bind:this={unlockInput} type="password" bind:value={unlockPw} placeholder="Password" aria-label="Password" autocomplete="current-password" />
+        {#if unlockErr}<p class="lock-err" role="alert">{unlockErr}</p>{/if}
+        <button type="submit" class="primary" disabled={!unlockPw || unlockBusy}>{unlockBusy ? 'Unlocking…' : 'Unlock'}</button>
+        {#if store.lockStatus?.hint}
+          {#if showHint}<p class="lock-hint">Hint: {store.lockStatus.hint}</p>
+          {:else}<button type="button" class="link-btn" onclick={() => (showHint = true)}>Show hint</button>{/if}
+        {/if}
+      </form>
+    {/if}
+    <div class="host" class:hidden={!meta || lockedId === meta.id} bind:this={host}></div>
   </div>
   </div>
 
-  {#if meta && !readOnly && store.narrow}
+  {#if meta && !readOnly && store.narrow && lockedId !== meta.id}
     <!-- On phones the formatting bar sits at the bottom, just above the keyboard. -->
     <div class="bottom-bar">
       <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} compact={true} />
@@ -606,6 +688,54 @@
 
   .host.hidden {
     display: none;
+  }
+
+  .lock-screen {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    max-width: 300px;
+    margin: 12vh auto 0;
+    text-align: center;
+  }
+
+  .lock-screen h2 {
+    margin: 4px 0 0;
+    font-size: 1.15rem;
+  }
+
+  .lock-screen p {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.88rem;
+  }
+
+  .lock-screen input {
+    width: 100%;
+    text-align: center;
+  }
+
+  .lock-screen .primary {
+    width: 100%;
+  }
+
+  .lock-badge {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .lock-err {
+    color: var(--danger) !important;
+  }
+
+  .lock-hint {
+    font-style: italic;
   }
 
   .bottom-bar {

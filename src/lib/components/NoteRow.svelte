@@ -31,7 +31,7 @@
   } = $props()
 
   const title = $derived(note.title || 'New Note')
-  const secondLine = $derived(snippet ?? (note.preview || 'No additional text'))
+  const secondLine = $derived(note.locked ? 'Locked' : (snippet ?? (note.preview || 'No additional text')))
   const date = $derived(
     note.deleted != null
       ? `${daysLeft(note.deleted)} days`
@@ -125,6 +125,7 @@
   >
     <div class="title">
       {#if note.pinned && note.deleted == null}<span class="pin-dot" aria-label="Pinned"><Icon name="pin" size={12} stroke={2} /></span>{/if}
+      {#if note.locked}<span class="pin-dot" aria-label="Locked"><Icon name="lock" size={12} stroke={2} /></span>{/if}
       {#each highlight(title, terms) as seg, i (i)}{#if seg.match}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
     </div>
     <div class="meta">

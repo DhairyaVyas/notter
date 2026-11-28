@@ -3,6 +3,7 @@
   import { api, call, isTauri } from './lib/api'
   import { store, type Pane } from './lib/store.svelte'
   import CommandPalette from './lib/components/CommandPalette.svelte'
+  import PasswordDialog from './lib/components/PasswordDialog.svelte'
   import EditorPane from './lib/components/EditorPane.svelte'
   import NoteList from './lib/components/NoteList.svelte'
   import Overlays from './lib/components/Overlays.svelte'
@@ -114,7 +115,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!store.hasLibrary || store.dialog) return
+    if (!store.hasLibrary || store.dialog || store.passwordDialog) return
     const mod = isMac ? e.metaKey : e.ctrlKey
     // Back / Forward: Alt+←/→ (Windows, Linux), ⌘[ / ⌘] (Mac).
     const back = isMac ? e.metaKey && e.key === '[' : e.altKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowLeft'
@@ -200,6 +201,7 @@
 <Overlays />
 {#if store.settingsOpen}<SettingsPanel />{/if}
 {#if store.paletteOpen}<CommandPalette />{/if}
+<PasswordDialog />
 
 <style>
   .boot {
