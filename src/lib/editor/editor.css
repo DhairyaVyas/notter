@@ -282,9 +282,25 @@
   color: var(--text-muted);
   opacity: 0.6;
   white-space: pre;
-  pointer-events: none;
+  border-radius: 4px;
+  cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.notter-editor .math-ghost:hover {
+  opacity: 0.95;
+  background: var(--editor-tint);
+}
+
+/* Phones: make the result look tappable. */
+@media (pointer: coarse) {
+  .notter-editor .math-ghost {
+    opacity: 0.75;
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+  }
 }
 
 .notter-editor .find-match {

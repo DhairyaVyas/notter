@@ -221,7 +221,8 @@ function decorationsPlugin(host: Host): Plugin<DecorationSet> {
           return false
         },
         click(_view, event) {
-          if (!(event.metaKey || event.ctrlKey)) return false
+          // Ctrl/Cmd+click with a mouse; a plain tap on a touch screen.
+          if (!(event.metaKey || event.ctrlKey || isTouch(event))) return false
           const el = targetOf(event)
           if (!el) return false
           event.preventDefault()
@@ -235,6 +236,12 @@ function decorationsPlugin(host: Host): Plugin<DecorationSet> {
       },
     },
   })
+}
+
+/** A tap on a touch screen (or pen), as opposed to a mouse click. */
+export function isTouch(event: MouseEvent): boolean {
+  const type = (event as PointerEvent).pointerType
+  return type === 'touch' || type === 'pen'
 }
 
 function targetOf(event: MouseEvent): Element | null {

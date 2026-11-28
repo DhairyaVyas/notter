@@ -321,6 +321,18 @@ describe('math ghost results', () => {
     expect(element.querySelectorAll('.math-ghost')).toHaveLength(0)
   })
 
+  it('clicking or tapping a result writes it into the note (phones have no Tab)', async () => {
+    vi.useFakeTimers()
+    const { element, editor } = mount(md, { evaluateMath: evaluate })
+    await vi.advanceTimersByTimeAsync(150)
+    await flush()
+    const ghost = element.querySelector('.math-ghost')!
+    ghost.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    expect(editor.getMarkdown()).toBe('rent = 1450\n\nfood = 600\n\nrent + food = 2050\n\n```\nx =\n```\n')
+    expect(element.querySelectorAll('.math-ghost')).toHaveLength(0)
+    vi.useRealTimers()
+  })
+
   it('keeps Tab for lists when there is no ghost', async () => {
     const { editor, view } = mount('* a\n* b\n', { evaluateMath: evaluate })
     select(view, 'b', { collapse: true })

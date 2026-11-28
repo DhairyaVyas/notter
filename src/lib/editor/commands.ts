@@ -273,7 +273,9 @@ export function linkClickPlugin(getOpen: () => ((href: string) => void) | undefi
           event.preventDefault() // never navigate the app window
           const open = getOpen()
           const href = link.getAttribute('href')
-          if ((event.metaKey || event.ctrlKey) && open && href) open(href)
+          // Ctrl/Cmd+click with a mouse; a plain tap on a touch screen.
+          const touch = (event as PointerEvent).pointerType === 'touch' || (event as PointerEvent).pointerType === 'pen'
+          if ((event.metaKey || event.ctrlKey || touch) && open && href) open(href)
           return true
         },
       },

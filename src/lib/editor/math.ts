@@ -106,6 +106,7 @@ function ghostDecoration(ghost: Ghost): Decoration {
       span.textContent = text
       span.setAttribute('contenteditable', 'false')
       span.setAttribute('aria-hidden', 'true')
+      span.title = 'Click (or press Tab) to write the result into the note'
       return span
     },
     { side: 1, key: `math:${text}`, ignoreSelection: true, marks: [], mathResult: ghost.result },
@@ -139,6 +140,15 @@ export function mathPlugin(evaluate: EvaluateMath, initiallyEnabled: () => boole
     },
     props: {
       decorations: (state) => mathKey.getState(state)?.decorations,
+      handleDOMEvents: {
+        // Clicking or tapping a grey result writes it into the note (phones have no Tab key).
+        mousedown(view, event) {
+          const el = event.target instanceof Element ? event.target.closest('.math-ghost') : null
+          if (!el || !view.editable) return false
+          event.preventDefault()
+          return acceptGhostAt(view, view.posAtDOM(el, 0))
+        },
+      },
     },
     view: (view) => new MathScheduler(view, evaluate),
   })
@@ -212,6 +222,24 @@ class MathScheduler {
 export function setMathEnabled(view: EditorView, on: boolean) {
   if (!mathKey.get(view.state)) return
   view.dispatch(view.state.tr.setMeta(mathKey, { type: 'enable', on } satisfies MathMeta).setMeta('addToHistory', false))
+}
+
+/** Writes the ghost result shown at `pos` (a line end) into the note. */
+export function acceptGhostAt(view: EditorView, pos: number): boolean {
+  const { state } = view
+  const math = mathKey.getState(state)
+  if (!math?.enabled) return false
+  const ghost = math.decorations.find(pos, pos).find((deco) => typeof deco.spec.mathResult === 'string')
+  if (!ghost) return false
+  const line = lineAround(state.doc, ghost.from)
+  if (!line) return false
+  const lineText = line.before + line.after
+  const insert = (/\s$/.test(lineText) ? '' : ' ') + ghost.spec.mathResult
+  const tr = state.tr.insertText(insert, ghost.from)
+  tr.setSelection(TextSelection.create(tr.doc, ghost.from + insert.length))
+  view.dispatch(tr.scrollIntoView())
+  view.focus()
+  return true
 }
 
 /** Tab: write the ghost result of the cursor's line into the note. */
