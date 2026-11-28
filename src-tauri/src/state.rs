@@ -90,8 +90,13 @@ impl AppState {
         std::fs::create_dir_all(folder)
             .map_err(|e| format!("Can't create the notes folder: {e}"))?;
         let index_path = index_path_for(&self.data_dir, folder);
-        let lib = Library::open(folder, &index_path).map_err(|e| e.to_string())?;
+        let mut lib = Library::open(folder, &index_path).map_err(|e| e.to_string())?;
         prune_indexes(&self.data_dir, &index_path);
+        // Version history lives in <app data>/history (never in the notes folder).
+        match notter_core::HistoryStore::open_for_folder(&self.data_dir.join("history"), folder) {
+            Ok(h) => lib.set_history(Some(h)),
+            Err(e) => log::warn!("version history unavailable: {e}"),
+        }
         let shared: SharedLibrary = Arc::new(Mutex::new(lib));
 
         // Images in notes are shown through the asset protocol; allow this folder only.
@@ -116,6 +121,9 @@ impl AppState {
                             },
                         );
                     }
+                }
+                if let Err(e) = shared.lock().expect("library").prune_history() {
+                    log::warn!("couldn't tidy the version history: {e}");
                 }
                 start_watcher(&app, shared, root);
             })
