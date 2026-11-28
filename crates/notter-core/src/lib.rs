@@ -10,6 +10,7 @@ pub mod index;
 pub mod library;
 pub mod names;
 pub mod note;
+pub mod sync;
 
 pub use index::SearchHit;
 pub use library::{Changes, Library, NoteDoc, NoteMeta};
@@ -29,6 +30,12 @@ pub enum Error {
     NotFound(String),
     Invalid(String),
     Other(String),
+    /// Sync: the storage can't be reached (no network, DNS, timeout).
+    Offline(String),
+    /// Sync: credentials or the encryption passphrase were rejected.
+    Auth(String),
+    /// Sync: the storage answered with an error (bucket missing, server error, …).
+    Remote(String),
 }
 
 impl std::fmt::Display for Error {
@@ -37,7 +44,11 @@ impl std::fmt::Display for Error {
             Error::Io(e) => write!(f, "file error: {e}"),
             Error::Db(e) => write!(f, "index error: {e}"),
             Error::NotFound(what) => write!(f, "{what} not found"),
-            Error::Invalid(msg) | Error::Other(msg) => f.write_str(msg),
+            Error::Invalid(msg)
+            | Error::Other(msg)
+            | Error::Offline(msg)
+            | Error::Auth(msg)
+            | Error::Remote(msg) => f.write_str(msg),
         }
     }
 }
