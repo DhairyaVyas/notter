@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte'
   import { api, call, isTauri } from './lib/api'
   import { store, type Pane } from './lib/store.svelte'
+  import BulkPanel from './lib/components/BulkPanel.svelte'
   import CommandPalette from './lib/components/CommandPalette.svelte'
   import PasswordDialog from './lib/components/PasswordDialog.svelte'
   import EditorPane from './lib/components/EditorPane.svelte'
@@ -71,7 +72,44 @@
     if (s.theme === 'system') delete root.dataset.theme
     else root.dataset.theme = s.theme
     root.style.setProperty('--accent', s.accent)
+    // Note text: size, font and width.
+    root.style.setProperty('--note-font-size', `${s.noteFontSize || 16}px`)
+    const fonts: Record<string, string> = {
+      system: 'inherit',
+      serif: "'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, 'Times New Roman', serif",
+      rounded: "ui-rounded, 'SF Pro Rounded', 'Segoe UI Variable Display', 'Nunito', system-ui, sans-serif",
+      mono: "ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace",
+    }
+    root.style.setProperty('--note-font', fonts[s.noteFont] ?? 'inherit')
+    const widths: Record<string, string> = { narrow: '600px', normal: '720px', wide: '920px', full: '100%' }
+    root.style.setProperty('--note-width', widths[s.noteWidth] ?? '720px')
   })
+
+  // Whole-app zoom (Ctrl/Cmd + = / - / 0).
+  $effect(() => {
+    const z = store.settings?.zoom ?? 1
+    void setZoom(z)
+  })
+
+  async function setZoom(z: number) {
+    if (isTauri) {
+      try {
+        const { getCurrentWebview } = await import('@tauri-apps/api/webview')
+        await getCurrentWebview().setZoom(z)
+        return
+      } catch {
+        /* fall back to CSS zoom */
+      }
+    }
+    document.documentElement.style.setProperty('zoom', String(z))
+  }
+
+  function zoomBy(step: number) {
+    const cur = store.settings?.zoom ?? 1
+    const next = step === 0 ? 1 : Math.round(Math.min(2, Math.max(0.7, cur + step)) * 10) / 10
+    void store.updateSettings({ zoom: next })
+    store.notify(`Zoom ${Math.round(next * 100)}%`)
+  }
 
   // Back/Forward history: remember every note, folder and the settings page as they're opened.
   $effect(() => {
@@ -127,6 +165,11 @@
     }
     if (!mod) return
     const key = e.key.toLowerCase()
+    if (!e.altKey && (key === '=' || key === '+' || key === '-' || (key === '0' && !e.shiftKey))) {
+      e.preventDefault()
+      zoomBy(key === '0' ? 0 : key === '-' ? -0.1 : 0.1)
+      return
+    }
     if (key === '/' || e.code === 'Slash') {
       e.preventDefault()
       store.menu = null
@@ -194,7 +237,7 @@
   <div class="shell" class:no-sidebar={sidebarHidden} class:no-list={listHidden}>
     <div class="col sidebar-col" inert={sidebarHidden}><Sidebar /></div>
     <div class="col list-col" inert={listHidden}><NoteList /></div>
-    <div class="col editor-col"><EditorPane /></div>
+    <div class="col editor-col"><EditorPane />{#if store.multi.size > 1}<BulkPanel />{/if}</div>
   </div>
 {/if}
 
@@ -235,6 +278,10 @@
     min-width: 0;
     height: 100%;
     overflow: hidden;
+  }
+
+  .editor-col {
+    position: relative;
   }
 
   .sidebar-col {

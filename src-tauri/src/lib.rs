@@ -102,6 +102,7 @@ pub fn run() {
             commands::duplicate_note,
             commands::export_note,
             commands::print_page,
+            commands::open_attachment,
             commands::ai_status,
             commands::ai_install,
             commands::ai_remove,

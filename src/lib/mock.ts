@@ -40,6 +40,11 @@ const settings: Settings = {
   aiAllowEdits: false,
   showNotePath: true,
   listFolderLabels: 'auto',
+  noteFontSize: 16,
+  noteFont: 'system',
+  noteWidth: 'normal',
+  zoom: 1,
+  favoriteFolders: [],
 }
 
 /** Like the Rust side: nested objects merge, null removes a key. */

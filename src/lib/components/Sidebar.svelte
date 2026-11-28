@@ -6,6 +6,7 @@
   const EXPANDED_KEY = 'notter.expandedFolders'
   let expanded = $state<Set<string>>(load())
   let dropTarget = $state<string | null>(null)
+  const favorites = $derived((store.settings?.favoriteFolders ?? []).filter((f) => store.folders.includes(f)))
 
   function load(): Set<string> {
     try {
@@ -42,6 +43,11 @@
         { label: 'New Folder Inside', icon: 'folder-plus', action: () => void store.newFolder(path) },
         { label: 'Rename', icon: 'compose', action: () => void store.renameFolder(path) },
         { label: 'Folder Colour…', icon: 'palette', action: () => colorMenu(path, e.clientX, e.clientY) },
+        {
+          label: store.isFavorite(path) ? 'Remove from Favourites' : 'Add to Favourites',
+          icon: 'star',
+          action: () => store.toggleFavorite(path),
+        },
         ...(path.includes('/')
           ? [{ label: 'Move to Top Level', icon: 'move', action: () => void store.moveFolder(path, '') }]
           : []),
@@ -79,9 +85,11 @@
   function drop(target: string, e: DragEvent) {
     e.preventDefault()
     dropTarget = null
+    const many = e.dataTransfer?.getData('application/x-notter-notes')
     const note = e.dataTransfer?.getData('application/x-notter-note')
     const folder = e.dataTransfer?.getData('application/x-notter-folder')
-    if (note) void store.moveNote(note, target)
+    if (many) void store.moveNotes(JSON.parse(many) as string[], target)
+    else if (note) void store.moveNote(note, target)
     else if (folder && folder !== target && !target.startsWith(folder + '/')) void store.moveFolder(folder, target)
   }
 </script>
@@ -169,6 +177,41 @@
       </li>
     </ul>
 
+    {#if favorites.length}
+      <div class="section"><span>Favourites</span></div>
+      <ul role="tree" aria-label="Favourite folders">
+        {#each favorites as path (path)}
+          {@const view: View = { kind: 'folder', path }}
+          <li role="treeitem" aria-selected={isActive(view)}>
+            <div
+              class="item"
+              class:active={isActive(view)}
+              class:drop={dropTarget === 'fav:' + path}
+              ondragover={(e) => {
+                if (!accepts(e)) return
+                e.preventDefault()
+                dropTarget = 'fav:' + path
+              }}
+              ondragleave={() => dropTarget === 'fav:' + path && (dropTarget = null)}
+              ondrop={(e) => drop(path, e)}
+              oncontextmenu={(e) => folderMenu(path, e)}
+              onclick={() => store.selectView(view)}
+              onkeydown={(e) => e.key === 'Enter' && store.selectView(view)}
+              role="button"
+              tabindex="0"
+              title={path.split('/').join(' › ')}
+            >
+              <span class="disclosure-space"></span>
+              <span class="icon" style:color={store.folderColor(path)}><Icon name="star" /></span>
+              <span class="label">{path.split('/').pop()}</span>
+              <span class="badge">{store.counts.folder.get(path) ?? 0}</span>
+              {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
     <div class="section">
       <span>Folders</span>
       <button class="icon-btn small" onclick={() => store.newFolder('')} aria-label="New folder" title="New folder">
@@ -201,8 +244,10 @@
           ondrop={(e) => {
             e.preventDefault()
             dropTarget = null
+            const many = e.dataTransfer?.getData('application/x-notter-notes')
             const id = e.dataTransfer?.getData('application/x-notter-note')
-            if (id) void store.deleteNote(id)
+            if (many) void store.deleteNotes(JSON.parse(many) as string[])
+            else if (id) void store.deleteNote(id)
           }}
           onclick={() => store.selectView({ kind: 'trash' })}
           onkeydown={(e) => e.key === 'Enter' && store.selectView({ kind: 'trash' })}

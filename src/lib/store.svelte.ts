@@ -143,7 +143,11 @@ class Store {
   toast = $state<{ text: string; seq: number } | null>(null)
   menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null)
   dialog = $state<DialogRequest | null>(null)
-  moveTarget = $state<string | null>(null)
+  /** Note(s) the "Move to…" picker is open for. */
+  moveTarget = $state<string | string[] | null>(null)
+  /** Several notes picked with Ctrl/Cmd-click or Shift-click (2 or more = bulk actions). */
+  multi = $state.raw<Set<string>>(new Set())
+  private anchor: string | null = null
   settingsOpen = $state(false)
   settingsTab = $state<SettingsTab>('general')
   /** Milliseconds from launch until the first screen was ready. */
@@ -160,6 +164,8 @@ class Store {
   focusSearch: (() => void) | null = null
   /** Set by the editor pane: saves pending edits now. */
   flushEditor: (() => Promise<void>) | null = null
+  /** Set by the editor pane: lets the user pick a file to attach to the open note. */
+  attachFile: (() => void) | null = null
   /** The open note's editor (set by the editor pane), for commands like "Insert date". */
   activeEditor: NotterEditor | null = null
 
@@ -418,6 +424,7 @@ class Store {
   }
 
   async selectView(view: View): Promise<void> {
+    this.clearMulti()
     await this.leaveCurrentNote()
     this.view = view
     this.selectedId = null
@@ -425,7 +432,109 @@ class Store {
     if (this.narrow) this.pane = 'list'
   }
 
+  /** A click on a note in the list: plain, Ctrl/Cmd (add/remove) or Shift (range). */
+  async clickNote(id: string, add: boolean, range: boolean): Promise<void> {
+    if (range && (this.anchor ?? this.selectedId)) {
+      const ids = this.orderedIds
+      const from = ids.indexOf((this.anchor ?? this.selectedId)!)
+      const to = ids.indexOf(id)
+      if (from >= 0 && to >= 0) {
+        const [a, b] = from < to ? [from, to] : [to, from]
+        this.multi = new Set(ids.slice(a, b + 1))
+        return
+      }
+    }
+    if (add) {
+      const next = new Set(this.multi.size ? this.multi : this.selectedId ? [this.selectedId] : [])
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      this.anchor = id
+      if (next.size <= 1) {
+        this.multi = new Set()
+        const only = [...next][0]
+        if (only) await this.selectNote(only)
+      } else {
+        this.multi = next
+      }
+      return
+    }
+    this.anchor = id
+    await this.selectNote(id)
+  }
+
+  clearMulti(): void {
+    if (this.multi.size) this.multi = new Set()
+  }
+
+  /** The notes a bulk action applies to: the multi-selection, else just `id`. */
+  targetsFor(id: string): string[] {
+    return this.multi.size > 1 && this.multi.has(id) ? [...this.multi] : [id]
+  }
+
+  async moveNotes(ids: string[], folder: string): Promise<void> {
+    if (ids.length === 1) return this.moveNote(ids[0], folder)
+    await this.flushEditor?.()
+    let n = 0
+    for (const id of ids) {
+      const meta = await this.guard(api.moveNote(id, folder))
+      if (meta) {
+        this.upsert(meta)
+        n++
+      }
+    }
+    this.clearMulti()
+    this.notify(`Moved ${n} notes to ${folder ? folderName(folder) : 'Notes'}`)
+  }
+
+  async pinNotes(ids: string[], pinned: boolean): Promise<void> {
+    for (const id of ids) {
+      const meta = await this.guard(api.setPinned(id, pinned))
+      if (meta) this.upsert(meta)
+    }
+    this.clearMulti()
+  }
+
+  /** Moves to Recently Deleted, or (already there) deletes permanently after asking. */
+  async deleteNotes(ids: string[]): Promise<void> {
+    if (ids.length === 1) return this.deleteNote(ids[0])
+    const inTrash = ids.every((id) => this.notes.get(id)?.deleted != null)
+    if (inTrash) {
+      const ok = await this.ask({
+        title: `Delete ${ids.length} notes permanently?`,
+        message: "They will be deleted immediately. This can't be undone.",
+        confirm: 'Delete',
+        danger: true,
+      })
+      if (ok === null) return
+    }
+    await this.flushEditor?.()
+    for (const id of ids) {
+      if (inTrash) {
+        if (await this.guard(api.purgeNote(id).then(() => true))) this.remove(id)
+      } else {
+        const meta = await this.guard(api.trashNote(id))
+        if (meta) this.upsert(meta)
+      }
+    }
+    if (this.selectedId && ids.includes(this.selectedId)) this.selectedId = null
+    this.clearMulti()
+    this.notify(inTrash ? `Deleted ${ids.length} notes` : `Moved ${ids.length} notes to Recently Deleted`)
+  }
+
+  async restoreNotes(ids: string[]): Promise<void> {
+    if (ids.length === 1) return this.restoreNote(ids[0])
+    for (const id of ids) {
+      const meta = await this.guard(api.restoreNote(id))
+      if (meta) this.upsert(meta)
+    }
+    const snap = await this.guard(api.listNotes())
+    if (snap) this.applySnapshot(snap)
+    this.clearMulti()
+    this.notify(`Restored ${ids.length} notes`)
+  }
+
   async selectNote(id: string | null): Promise<void> {
+    this.clearMulti()
     if (id === this.selectedId) {
       if (this.narrow && id) this.pane = 'editor'
       return
@@ -703,17 +812,35 @@ class Store {
     void this.updateSettings({ folderColors: { [path]: color } })
   }
 
-  /** Folder colours follow a folder (and its subfolders) when it's renamed or moved. */
+  isFavorite(path: string): boolean {
+    return this.settings?.favoriteFolders?.includes(path) ?? false
+  }
+
+  toggleFavorite(path: string): void {
+    const favs = this.settings?.favoriteFolders ?? []
+    void this.updateSettings({ favoriteFolders: favs.includes(path) ? favs.filter((f) => f !== path) : [...favs, path] })
+  }
+
+  /** Folder colours and favourites follow a folder (and its subfolders) when it's
+   *  renamed or moved, and go away when it's deleted (to = null). */
   private moveFolderColors(from: string, to: string | null): void {
+    const inside = (path: string) => path === from || path.startsWith(from + '/')
+    const moved = (path: string) => (to === null ? null : to + path.slice(from.length))
     const colors = this.settings?.folderColors ?? {}
-    const patch: Record<string, string | null> = {}
+    const patch: Record<string, unknown> = {}
+    const colorPatch: Record<string, string | null> = {}
     for (const [path, color] of Object.entries(colors)) {
-      if (path === from || path.startsWith(from + '/')) {
-        patch[path] = null
-        if (to !== null) patch[to + path.slice(from.length)] = color
-      }
+      if (!inside(path)) continue
+      colorPatch[path] = null
+      const next = moved(path)
+      if (next !== null) colorPatch[next] = color
     }
-    if (Object.keys(patch).length) void this.updateSettings({ folderColors: patch })
+    if (Object.keys(colorPatch).length) patch.folderColors = colorPatch
+    const favs = this.settings?.favoriteFolders ?? []
+    if (favs.some(inside)) {
+      patch.favoriteFolders = favs.flatMap((f) => (inside(f) ? (moved(f) === null ? [] : [moved(f) as string]) : [f]))
+    }
+    if (Object.keys(patch).length) void this.updateSettings(patch)
   }
 
   async renameFolder(path: string): Promise<void> {

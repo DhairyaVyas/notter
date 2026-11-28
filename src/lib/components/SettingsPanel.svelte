@@ -264,6 +264,37 @@
         </section>
       {:else if store.settingsTab === 'editor'}
         <section>
+          <h3>Text</h3>
+          <div class="field">
+            <span>Size</span>
+            <div class="size-row">
+              <button class="icon-btn small" onclick={() => store.updateSettings({ noteFontSize: Math.max(12, (s.noteFontSize || 16) - 1) })} aria-label="Smaller text">A−</button>
+              <span class="size-value">{s.noteFontSize || 16}px</span>
+              <button class="icon-btn small" onclick={() => store.updateSettings({ noteFontSize: Math.min(28, (s.noteFontSize || 16) + 1) })} aria-label="Larger text">A+</button>
+            </div>
+          </div>
+          <div class="field">
+            <span>Font</span>
+            <select value={s.noteFont} onchange={(e) => store.updateSettings({ noteFont: e.currentTarget.value })} aria-label="Font">
+              <option value="system">System</option>
+              <option value="serif">Serif</option>
+              <option value="rounded">Rounded</option>
+              <option value="mono">Monospaced</option>
+            </select>
+          </div>
+          <div class="field">
+            <span>Line width</span>
+            <select value={s.noteWidth} onchange={(e) => store.updateSettings({ noteWidth: e.currentTarget.value })} aria-label="Line width">
+              <option value="narrow">Narrow</option>
+              <option value="normal">Normal</option>
+              <option value="wide">Wide</option>
+              <option value="full">Full width</option>
+            </select>
+          </div>
+          <p class="muted">The whole app can be made bigger or smaller with {isMac ? '⌘ +' : 'Ctrl + +'} and {isMac ? '⌘ −' : 'Ctrl + −'} ({isMac ? '⌘0' : 'Ctrl+0'} resets). Now {Math.round((s.zoom || 1) * 100)}%.</p>
+        </section>
+
+        <section>
           <h3>Editing</h3>
           <div class="field">
             <span>{isMac ? '⌘A' : 'Ctrl+A'} selects</span>
@@ -558,6 +589,24 @@
     color: var(--text);
     font: inherit;
     font-size: 0.85rem;
+  }
+
+  .size-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .size-row .icon-btn {
+    width: auto;
+    padding: 0 8px;
+    font-weight: 600;
+  }
+
+  .size-value {
+    min-width: 42px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
   }
 
   .snippet {

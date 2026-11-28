@@ -45,6 +45,11 @@
   function noteMenu(id: string, x: number, y: number) {
     const m = store.notes.get(id)
     if (!m) return
+    const ids = store.targetsFor(id)
+    if (ids.length > 1) {
+      store.menu = { x, y, items: bulkItems(ids) }
+      return
+    }
     void store.selectNote(id)
     const items: MenuItem[] =
       m.deleted != null
@@ -66,6 +71,21 @@
             { label: 'Delete', icon: 'trash', danger: true, action: () => void store.deleteNote(id) },
           ]
     store.menu = { x, y, items }
+  }
+
+  function bulkItems(ids: string[]): MenuItem[] {
+    const inTrash = ids.every((i) => store.notes.get(i)?.deleted != null)
+    if (inTrash)
+      return [
+        { label: `Restore ${ids.length} Notes`, icon: 'restore', action: () => void store.restoreNotes(ids) },
+        { label: `Delete ${ids.length} Notes Permanently`, icon: 'trash', danger: true, action: () => void store.deleteNotes(ids) },
+      ]
+    const allPinned = ids.every((i) => store.notes.get(i)?.pinned)
+    return [
+      { label: `Move ${ids.length} Notes to…`, icon: 'move', action: () => (store.moveTarget = ids) },
+      { label: allPinned ? `Unpin ${ids.length} Notes` : `Pin ${ids.length} Notes`, icon: allPinned ? 'unpin' : 'pin', action: () => void store.pinNotes(ids, !allPinned) },
+      { label: `Delete ${ids.length} Notes`, icon: 'trash', danger: true, action: () => void store.deleteNotes(ids) },
+    ]
   }
 
   function sortMenu(e: MouseEvent) {
@@ -112,6 +132,11 @@
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       store.moveSelection(-1)
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && store.multi.size > 1) {
+      e.preventDefault()
+      void store.deleteNotes([...store.multi])
+    } else if (e.key === 'Escape' && store.multi.size) {
+      store.clearMulti()
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && store.selectedId) {
       e.preventDefault()
       void store.deleteNote(store.selectedId)
@@ -221,11 +246,14 @@
             <NoteRow
               note={item.note}
               snippet={item.snippet}
-              selected={item.note.id === store.selectedId}
+              selected={store.multi.size > 1 ? store.multi.has(item.note.id) : item.note.id === store.selectedId}
               {terms}
               swipeable={store.narrow}
               showFolder={showFolders}
-              onselect={() => store.selectNote(item.note.id)}
+              onselect={(e) =>
+                store.narrow
+                  ? store.selectNote(item.note.id)
+                  : store.clickNote(item.note.id, !!(e && (e.ctrlKey || e.metaKey)), !!e?.shiftKey)}
               onmenu={(x, y) => noteMenu(item.note.id, x, y)}
               onpin={() => (item.note.deleted == null ? store.togglePin(item.note.id) : store.restoreNote(item.note.id))}
               ondelete={() => store.deleteNote(item.note.id)}

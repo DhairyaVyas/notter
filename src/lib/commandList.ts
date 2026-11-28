@@ -107,6 +107,7 @@ export function buildCommands(): Command[] {
     { id: 'subheading', group: 'Formatting', label: 'Subheading', keys: 'Mod+Alt+3', keywords: 'h3', run: editor((ed) => ed.setBlock('subheading')) },
     { id: 'body', group: 'Formatting', label: 'Body Text', keys: 'Mod+Alt+0', keywords: 'paragraph normal', run: editor((ed) => ed.setBlock('body')) },
     { id: 'mono', group: 'Formatting', label: 'Monospaced', keywords: 'code', run: editor((ed) => ed.setBlock('mono')) },
+    { id: 'attach', group: 'Editing', label: 'Attach a File (PDF, document, …)', keywords: 'attachment upload pdf', run: editor(() => store.attachFile?.()) },
     { id: 'table', group: 'Formatting', label: 'Insert Table', keywords: 'grid', run: editor((ed) => ed.insertTable(3, 3)) },
     // App
     { id: 'sync', group: 'App', label: 'Sync Now', keywords: 'cloud', run: s?.sync.provider !== 'none' ? () => void call('sync_now').catch((e) => store.showError(e)) : undefined },

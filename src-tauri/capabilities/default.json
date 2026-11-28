@@ -14,6 +14,7 @@
     "opener:allow-open-url",
     "opener:allow-reveal-item-in-dir",
     "core:window:allow-destroy",
-    "core:window:allow-close"
+    "core:window:allow-close",
+    "core:webview:allow-set-webview-zoom"
   ]
 }

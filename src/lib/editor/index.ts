@@ -99,6 +99,8 @@ export interface NotterEditor {
   /** null removes the link. */
   setLink(href: string | null): void
   insertImage(src: string): void
+  /** A link to an attached file (PDF, …), shown with a paperclip. */
+  insertFileLink(name: string, href: string): void
   undo(): void
   redo(): void
   active(): ActiveState
@@ -272,6 +274,16 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     },
     insertImage: (src) => {
       editor.chain().focus().insertContent({ type: 'image', attrs: { src } }).run()
+    },
+    insertFileLink: (name, href) => {
+      editor
+        .chain()
+        .focus()
+        .insertContent([
+          { type: 'text', text: name || 'Attachment', marks: [{ type: 'link', attrs: { href } }] },
+          { type: 'text', text: ' ' },
+        ])
+        .run()
     },
     undo: () => {
       editor.chain().focus().undo().run()

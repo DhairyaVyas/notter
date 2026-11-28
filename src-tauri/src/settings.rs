@@ -50,6 +50,16 @@ pub struct Settings {
     pub show_note_path: bool,
     /// Folder name on note list rows: "auto" (search results and All Notes), "always" or "never".
     pub list_folder_labels: String,
+    /// Note text size in pixels (16 = normal).
+    pub note_font_size: u8,
+    /// "system", "serif", "rounded" or "mono".
+    pub note_font: String,
+    /// "narrow", "normal", "wide" or "full".
+    pub note_width: String,
+    /// Whole-app zoom (1.0 = 100 %).
+    pub zoom: f32,
+    /// Folders shown at the top of the sidebar.
+    pub favorite_folders: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -109,6 +119,11 @@ impl Default for Settings {
             ai_allow_edits: false,
             show_note_path: true,
             list_folder_labels: "auto".into(),
+            note_font_size: 16,
+            note_font: "system".into(),
+            note_width: "normal".into(),
+            zoom: 1.0,
+            favorite_folders: Vec::new(),
         }
     }
 }

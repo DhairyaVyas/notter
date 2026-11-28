@@ -24,7 +24,7 @@
     swipeable: boolean
     /** Show the note's folder path on a third line (search results, All Notes). */
     showFolder?: boolean
-    onselect: () => void
+    onselect: (e?: MouseEvent) => void
     onmenu: (x: number, y: number) => void
     onpin: () => void
     ondelete: () => void
@@ -84,9 +84,12 @@
       horizontal = false
       return
     }
-    onselect()
+    onselect(e)
   }
   function dragstart(e: DragEvent) {
+    // Dragging one of several selected notes drags them all.
+    const ids = store.targetsFor(note.id)
+    if (ids.length > 1) e.dataTransfer?.setData('application/x-notter-notes', JSON.stringify(ids))
     e.dataTransfer?.setData('application/x-notter-note', note.id)
     e.dataTransfer?.setData('text/plain', title)
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'

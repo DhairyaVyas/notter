@@ -62,7 +62,9 @@
   }
 
   // ---- move picker -------------------------------------------------------------
-  const moving = $derived(store.moveTarget ? store.notes.get(store.moveTarget) : null)
+  const movingIds = $derived(store.moveTarget === null ? [] : Array.isArray(store.moveTarget) ? store.moveTarget : [store.moveTarget])
+  const moving = $derived(movingIds.length ? (store.notes.get(movingIds[0]) ?? null) : null)
+  const movingTitle = $derived(movingIds.length > 1 ? `${movingIds.length} notes` : `“${moving?.title || 'New Note'}”`)
 
   function flat(nodes: FolderNode[], out: FolderNode[] = []): FolderNode[] {
     for (const n of nodes) {
@@ -73,9 +75,9 @@
   }
 
   function moveTo(folder: string) {
-    const id = store.moveTarget
+    const ids = movingIds
     store.moveTarget = null
-    if (id) void store.moveNote(id, folder)
+    if (ids.length) void store.moveNotes(ids, folder)
   }
 
   // ---- toast --------------------------------------------------------------------
@@ -147,13 +149,13 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="scrim" onclick={() => (store.moveTarget = null)}></div>
   <div class="dialog picker" role="dialog" aria-modal="true" aria-labelledby="move-title">
-    <h3 id="move-title">Move “{moving.title || 'New Note'}” to…</h3>
+    <h3 id="move-title">Move {movingTitle} to…</h3>
     <div class="folders">
-      <button class:current={moving.folder === ''} onclick={() => moveTo('')}>
+      <button class:current={movingIds.length === 1 && moving.folder === ''} onclick={() => moveTo('')}>
         <Icon name="notes" /> <span>Notes (top level)</span>
       </button>
       {#each flat(store.tree) as f (f.path)}
-        <button class:current={moving.folder === f.path} style:padding-left="{12 + f.depth * 16}px" onclick={() => moveTo(f.path)}>
+        <button class:current={movingIds.length === 1 && moving.folder === f.path} style:padding-left="{12 + f.depth * 16}px" onclick={() => moveTo(f.path)}>
           <Icon name="folder" /> <span>{f.name}</span>
         </button>
       {/each}

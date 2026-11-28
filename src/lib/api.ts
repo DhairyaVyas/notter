@@ -47,6 +47,11 @@ export interface Settings {
   aiAllowEdits: boolean
   showNotePath: boolean
   listFolderLabels: 'auto' | 'always' | 'never'
+  noteFontSize: number
+  noteFont: 'system' | 'serif' | 'rounded' | 'mono'
+  noteWidth: 'narrow' | 'normal' | 'wide' | 'full'
+  zoom: number
+  favoriteFolders: string[]
 }
 
 export interface Snippet {

@@ -197,12 +197,9 @@ export function toggleList(editor: Editor, type: ListType) {
 
 const isImageFile = (file: File) => file.type.startsWith('image/')
 
-function insertImageFiles(
-  view: EditorView,
-  files: File[],
-  at: number | null,
-  save: (file: File) => Promise<string | null>,
-) {
+/** Pasted/dropped files: images are shown in the note, other files (PDFs, …) become
+ *  a link to the saved copy in _attachments. */
+function insertFiles(view: EditorView, files: File[], at: number | null, save: (file: File) => Promise<string | null>) {
   const startDoc = view.state.doc
   void (async () => {
     for (const file of files) {
@@ -210,15 +207,20 @@ function insertImageFiles(
       try {
         src = await save(file)
       } catch (error) {
-        console.error('[editor] saving image failed', error)
+        console.error('[editor] saving file failed', error)
       }
       if (!src || view.isDestroyed) continue
       const { state } = view
-      const image = state.schema.nodes.image.create({ src })
+      const { schema } = state
+      const content = isImageFile(file)
+        ? schema.nodes.image.create({ src })
+        : schema.text(file.name || 'Attachment', [schema.marks.link.create({ href: src })])
       const tr =
         at !== null && state.doc === startDoc
-          ? state.tr.insert(at, image)
-          : state.tr.replaceSelectionWith(image, false)
+          ? state.tr.insert(at, content)
+          : isImageFile(file)
+            ? state.tr.replaceSelectionWith(content, false)
+            : state.tr.replaceSelectionWith(content, false).insertText(' ')
       view.dispatch(tr.scrollIntoView())
       at = null
     }
@@ -231,18 +233,18 @@ export function imageFilesPlugin(getSave: () => ((file: File) => Promise<string 
     props: {
       handlePaste(view, event) {
         const save = getSave()
-        const files = Array.from(event.clipboardData?.files ?? []).filter(isImageFile)
+        const files = Array.from(event.clipboardData?.files ?? [])
         if (!save || !files.length) return false
-        insertImageFiles(view, files, null, save)
+        insertFiles(view, files, null, save)
         return true
       },
       handleDrop(view, event, _slice, moved) {
         const save = getSave()
-        const files = Array.from(event.dataTransfer?.files ?? []).filter(isImageFile)
+        const files = Array.from(event.dataTransfer?.files ?? [])
         if (moved || !save || !files.length) return false
         event.preventDefault()
         const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null
-        insertImageFiles(view, files, at, save)
+        insertFiles(view, files, at, save)
         return true
       },
     },

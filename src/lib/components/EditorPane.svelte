@@ -93,7 +93,7 @@
       resolveImage,
       onChange,
       onImageFile,
-      openLink: (href) => void openExternal(href).catch((e) => store.showError(e)),
+      openLink: (href) => void openLink(href),
       evaluateMath: (lines) => call<{ line: number; result: string }[]>('math_eval', { lines }),
       mathEnabled: mathOn,
       placeholder: 'Start writing… (type / for commands)',
@@ -271,6 +271,32 @@
     }
   }
 
+  /** Web links open in the browser; links to files in the notes folder open in their app. */
+  async function openLink(href: string) {
+    try {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(href)) await openExternal(href)
+      else if (doc) await call('open_attachment', { id: doc.id, href })
+    } catch (e) {
+      store.showError(e)
+    }
+  }
+
+  /** Attach any file (PDF, document, …) to the open note. */
+  async function pickFile() {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.onchange = async () => {
+      const f = input.files?.[0]
+      if (!f) return
+      const src = await onImageFile(f)
+      if (!src) return
+      if (f.type.startsWith('image/')) editor?.insertImage(src)
+      else editor?.insertFileLink(f.name, src)
+    }
+    input.click()
+  }
+  store.attachFile = pickFile
+
   async function pickImage() {
     const input = document.createElement('input')
     input.type = 'file'
@@ -354,6 +380,7 @@
             ? { label: 'Remove Lock', icon: 'unlock', action: () => void store.removeLock(id) }
             : { label: 'Lock Note', icon: 'lock', action: () => void store.lockNote(id) },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
+          { label: 'Attach File…', icon: 'attach', disabled: !editor, action: () => void pickFile() },
           ...(store.narrow && editor
             ? [{ label: 'Outline', icon: 'outline', action: () => outlineMenu(x, y) }]
             : []),

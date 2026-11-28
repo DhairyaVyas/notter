@@ -535,6 +535,66 @@ pub async fn export_note(
     }
 }
 
+/// Opens a file linked from a note (e.g. a PDF in _attachments) with the system's
+/// default program. Only files inside the notes folder can be opened this way.
+#[tauri::command]
+pub async fn open_attachment(app: AppHandle, state: State<'_, AppState>, id: String, href: String) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let (root, dir) = {
+        let lib = state.library()?;
+        let lib = lib.lock().map_err(err)?;
+        let meta = lib.get(&id).ok_or("Note not found")?;
+        let abs = lib.abs(&meta.path);
+        (lib.root().to_path_buf(), abs.parent().map(|p| p.to_path_buf()).unwrap_or_default())
+    };
+    let rel = percent_decode(href.split(['?', '#']).next().unwrap_or(""));
+    let mut path = dir;
+    for part in rel.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                path.pop();
+            }
+            p => path.push(p),
+        }
+    }
+    let path = path.canonicalize().map_err(|_| "That file isn't there any more.".to_string())?;
+    let root = root.canonicalize().map_err(err)?;
+    if !path.starts_with(&root) {
+        return Err("Only files inside your notes folder can be opened.".into());
+    }
+    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(err)
+}
+
+fn percent_decode(s: &str) -> String {
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn percent_decoding() {
+        assert_eq!(super::percent_decode("My%20File.pdf"), "My File.pdf");
+        assert_eq!(super::percent_decode("caf%C3%A9%2"), "café%2");
+        assert_eq!(super::percent_decode("plain"), "plain");
+    }
+}
+
 /// Opens the system print dialog for the window (the UI shows only the note
 /// while printing). "Save as PDF" lives in that dialog.
 #[tauri::command]

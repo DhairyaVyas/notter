@@ -7,15 +7,15 @@
   --editor-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 
   box-sizing: border-box;
-  max-width: 720px;
+  max-width: var(--note-width, 720px);
   min-height: 100%;
   margin: 0 auto;
   padding: 28px 32px 40vh;
   outline: none;
   color: var(--text);
   caret-color: var(--accent);
-  font-family: inherit;
-  font-size: 16px;
+  font-family: var(--note-font, inherit);
+  font-size: var(--note-font-size, 16px);
   line-height: 1.55;
   overflow-wrap: break-word;
   word-break: normal;
@@ -535,4 +535,25 @@
   .notter-popup {
     animation: none;
   }
+}
+
+/* Links to attached files (PDFs, documents, …) look like small file chips. */
+.notter-editor a[href*='_attachments/'] {
+  padding: 1px 6px 1px 4px;
+  border-radius: 6px;
+  background: var(--editor-tint);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.notter-editor a[href*='_attachments/']::before {
+  content: '';
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  margin-right: 4px;
+  vertical-align: -0.12em;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9'/%3E%3C/svg%3E") center / contain no-repeat;
 }
