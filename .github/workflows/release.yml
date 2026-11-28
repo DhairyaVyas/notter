@@ -1,6 +1,7 @@
 # Builds the app for every platform and attaches the installers to a GitHub Release.
 #
-#  - Push a tag like v0.2.0 (see `npm run release`) -> a Release with all installers.
+#  - Push a tag like v0.2.0 (see `npm run release`) -> a Release with all installers
+#    and the optional AI add-on (notter-mcp) for each desktop system.
 #  - "Run workflow" by hand on GitHub -> test builds only (downloadable from the run page).
 #
 # Secrets used (Settings -> Secrets and variables -> Actions):
@@ -101,6 +102,83 @@ jobs:
           repo: ${{ vars.RELEASES_NAME || '' }}
           uploadWorkflowArtifacts: ${{ env.IS_TAG != 'true' }}
           args: ${{ matrix.args }}
+
+  # The optional AI add-on (notter-mcp), downloaded by the app only when the user
+  # turns it on. Signed with the same key as app updates; the app checks that.
+  addon:
+    needs: [create-release]
+    if: always() && !inputs.only_android && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            asset: notter-mcp-windows-x64.exe
+          - platform: macos-latest
+            asset: notter-mcp-macos-universal
+          - platform: ubuntu-22.04
+            asset: notter-mcp-linux-x64
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+          key: addon-${{ matrix.platform }}
+
+      - run: npm ci
+
+      - name: Build
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cargo build --release --locked -p notter-mcp --target aarch64-apple-darwin
+            cargo build --release --locked -p notter-mcp --target x86_64-apple-darwin
+            lipo -create -output "${{ matrix.asset }}" \
+              target/aarch64-apple-darwin/release/notter-mcp target/x86_64-apple-darwin/release/notter-mcp
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            cargo build --release --locked -p notter-mcp
+            cp target/release/notter-mcp.exe "${{ matrix.asset }}"
+          else
+            cargo build --release --locked -p notter-mcp
+            cp target/release/notter-mcp "${{ matrix.asset }}"
+          fi
+          ls -l "${{ matrix.asset }}"
+
+      - name: Sign
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri signer sign "${{ matrix.asset }}"
+
+      - name: Attach to the release
+        if: env.IS_TAG == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" "${{ matrix.asset }}" "${{ matrix.asset }}.sig" --repo "$RELEASE_REPO" --clobber
+
+      - name: Keep as a build artifact
+        if: env.IS_TAG != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: |
+            ${{ matrix.asset }}
+            ${{ matrix.asset }}.sig
 
   android:
     needs: [create-release]

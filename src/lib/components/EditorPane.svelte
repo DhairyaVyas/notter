@@ -6,6 +6,7 @@
   import { shareMenu } from '../share'
   import { store, type MenuItem } from '../store.svelte'
   import Icon from './Icon.svelte'
+  import Outline from './Outline.svelte'
   import Toolbar from './Toolbar.svelte'
 
   let host: HTMLDivElement | undefined = $state()
@@ -29,6 +30,8 @@
   if (isTauri) void import('@tauri-apps/api/core').then((m) => (convertFileSrc = m.convertFileSrc))
 
   const meta = $derived(store.selected)
+  const showOutline = $derived(!!store.settings?.outlineVisible && !store.narrow && !!meta)
+  const outlineLeft = $derived(store.settings?.outlineSide === 'left')
   const readOnly = $derived(meta?.deleted != null)
   const mathOn = $derived(!!store.settings?.mathEnabled && meta?.math !== false)
 
@@ -267,6 +270,9 @@
           { label: 'Duplicate', icon: 'copy', action: () => void store.duplicateNote(id) },
           { label: 'Share…', icon: 'share', action: () => shareMenu(id, x, y) },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
+          ...(store.narrow && editor
+            ? [{ label: 'Outline', icon: 'outline', action: () => outlineMenu(x, y) }]
+            : []),
           {
             label: meta.math === false ? 'Turn Math On for This Note' : 'Turn Math Off for This Note',
             icon: 'calc',
@@ -285,6 +291,20 @@
           { label: 'Delete Note', icon: 'trash', danger: true, action: () => void store.deleteNote(id) },
         ]
     store.menu = { x, y, items }
+  }
+
+  /** Phones: the outline as a menu of headings. */
+  function outlineMenu(x: number, y: number) {
+    const ed = editor
+    if (!ed) return
+    const items = ed.outline()
+    store.menu = {
+      x,
+      y,
+      items: items.length
+        ? items.map((h) => ({ label: `${'\u2003'.repeat(h.level - 1)}${h.text}`, action: () => ed.goToHeading(h.pos) }))
+        : [{ label: 'No headings in this note', disabled: true, action: () => {} }],
+    }
   }
 
   // Folder path above the note ("Notes › Work › Meetings"); each part opens that folder.
@@ -327,6 +347,19 @@
       </button>
     {/if}
 
+    {#if !store.narrow && meta}
+      <button
+        class="icon-btn"
+        class:active={store.settings?.outlineVisible}
+        onclick={() => store.updateSettings({ outlineVisible: !store.settings?.outlineVisible })}
+        aria-label={store.settings?.outlineVisible ? 'Hide outline' : 'Show outline'}
+        aria-pressed={!!store.settings?.outlineVisible}
+        title="Outline ({store.info?.platform === 'macos' ? '⌘⇧O' : 'Ctrl+Shift+O'})"
+      >
+        <Icon name="outline" />
+      </button>
+    {/if}
+
     {#if meta && !readOnly && !store.narrow}
       <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} compact={false} />
     {:else}
@@ -366,6 +399,8 @@
     </div>
   {/if}
 
+  <div class="editor-body" class:outline-left={outlineLeft}>
+  {#if showOutline}<Outline {editor} {scroller} />{/if}
   <div class="scroller" bind:this={scroller}>
     {#if meta}
       <div class="date">
@@ -389,6 +424,7 @@
       </div>
     {/if}
     <div class="host" class:hidden={!meta} bind:this={host}></div>
+  </div>
   </div>
 
   {#if meta && !readOnly && store.narrow}
@@ -471,8 +507,29 @@
     font-size: 0.88rem;
   }
 
+  .editor-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: row-reverse;
+  }
+
+  .editor-body.outline-left {
+    flex-direction: row;
+  }
+
+  .editor-body :global(.outline-panel) {
+    border-left: 1px solid var(--border);
+  }
+
+  .editor-body.outline-left :global(.outline-panel) {
+    border-left: 0;
+    border-right: 1px solid var(--border);
+  }
+
   .scroller {
     flex: 1;
+    min-width: 0;
     min-height: 0;
     overflow-y: auto;
     padding-bottom: 40vh;

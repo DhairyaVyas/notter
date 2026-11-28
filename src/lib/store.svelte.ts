@@ -292,6 +292,9 @@ class Store {
 
   async chooseFolder(path: string): Promise<void> {
     const snap = await api.setNotesFolder(path)
+    // History belongs to the old folder.
+    this.nav = []
+    this.navIndex = -1
     this.applySnapshot(snap)
     this.hasLibrary = true
     if (this.settings) this.settings = { ...this.settings, notesFolder: path }

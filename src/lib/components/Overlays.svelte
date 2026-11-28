@@ -103,7 +103,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="scrim clear" onclick={() => (store.menu = null)} oncontextmenu={(e) => { e.preventDefault(); store.menu = null }}></div>
   <div class="menu" bind:this={menuEl} style:left="{menuPos.x}px" style:top="{menuPos.y}px" role="menu" tabindex="-1" onkeydown={menuKey}>
-    {#each store.menu.items as item (item.label)}
+    {#each store.menu.items as item, i (i)}
       <button
         role="menuitem"
         class:danger={item.danger}
