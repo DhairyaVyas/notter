@@ -1,7 +1,21 @@
 // In-memory stand-in for the Rust backend, used only when the UI runs in a
 // normal browser (development and UI tests). Never shipped in the real app.
 
-import type { Bootstrap, Changes, LockStatus, NoteDoc, NoteMeta, Reencrypted, SearchHit, Settings, Snapshot } from './api'
+import type {
+  Bootstrap,
+  Changes,
+  DeletedNoteWithHistory,
+  LockStatus,
+  NoteDoc,
+  NoteMeta,
+  NoteVersion,
+  Reencrypted,
+  SearchHit,
+  Settings,
+  Snapshot,
+  VersionDoc,
+  VersionReason,
+} from './api'
 
 const DAY = 86_400_000
 const now = Date.now()
@@ -93,8 +107,8 @@ function add(folder: string, body: string, ageDays: number, pinned = false): Not
   return meta
 }
 
-add('', '# Welcome to Notter\n\nNotes are plain Markdown files in a folder you choose.\n\n- [x] Write a note\n- [ ] Try math: 2 + 2 =\n', 0, true)
-add('Personal', '# Budget\n\nrent = 1450\nfood = 600\nrent + food =\n\n15% of 80 =\n5 km to miles =\n', 0.1)
+const welcome = add('', '# Welcome to Notter\n\nNotes are plain Markdown files in a folder you choose.\n\n- [x] Write a note\n- [ ] Try math: 2 + 2 =\n', 0, true)
+const budget = add('Personal', '# Budget\n\nrent = 1450\nfood = 600\nrent + food =\n\n15% of 80 =\n5 km to miles =\n', 0.1)
 add('Recipes', '# Crème brûlée\n\n* 4 egg yolks\n* 500 ml cream\n* vanilla\n\nBake at 150 °C for 40 minutes.\n', 2)
 add('Work/Meetings', '# Weekly sync\n\n## Agenda\n\n1. Roadmap\n2. Hiring\n\n| Owner | Task |\n| --- | --- |\n| Ana | Draft plan |\n', 5)
 add('Work', '# Project ideas\n\n- Faster search\n- Calm design\n\n**Bold**, *italic*, <u>underline</u> and ~~strike~~.\n', 12)
@@ -104,6 +118,104 @@ add('', '# Reading list\n\n* Thinking, Fast and Slow\n* The Pragmatic Programmer
 add('', '# Old idea\n\nSomething from last year.\n', 400)
 const fillers = Number(new URLSearchParams(globalThis.location?.search ?? '').get('n') ?? 40)
 for (let i = 0; i < fillers; i++) add(i % 2 ? 'Work' : '', `# Note ${i + 1}\n\nFiller text number ${i + 1} for scrolling.\n`, 30 + (i * 800) / fillers)
+
+// ---- version history ---------------------------------------------------------
+// The same rules as the Rust side (crates/notter-core/src/history.rs), simplified:
+// edits keep one version per 10 minutes (updated as you type, so the newest is the
+// current text), sync/restore/delete keep the text from just before, locking a note
+// drops its plain versions, and nothing is kept twice in a row.
+
+const EDIT_WINDOW = 10 * 60_000
+interface MockVersion {
+  ts: number
+  /** When this version started (the 10-minute window). */
+  taken: number
+  reason: VersionReason
+  title: string
+  folder: string
+  /** What the file holds (fake-encrypted for locked notes). */
+  body: string
+  locked: boolean
+  /** The decrypted text of a locked version. */
+  plain?: string
+}
+type NoteState = Omit<MockVersion, 'ts' | 'taken' | 'reason'>
+/** id -> versions, newest first. */
+const history = new Map<string, MockVersion[]>()
+/** id -> when it was deleted permanently (while it still has versions). */
+const gone = new Map<string, number>()
+
+function stateOf(id: string): NoteState {
+  const m = get(id)
+  return { title: m.title, folder: m.folder, body: bodies.get(id) ?? '', locked: m.locked, plain: secrets.get(id) }
+}
+
+function addVersion(id: string, s: NoteState, reason: VersionReason, now = Date.now()): void {
+  const list = history.get(id) ?? []
+  const ts = Math.max(now, (list[0]?.ts ?? -Infinity) + 1)
+  list.unshift({ ...s, ts, taken: now, reason })
+  history.set(id, list.slice(0, 200))
+  gone.delete(id)
+}
+
+/** Sync, restore or delete is about to change the note: keep its text. */
+function keepBefore(id: string, reason: VersionReason): void {
+  const s = stateOf(id)
+  if (history.get(id)?.[0]?.body !== s.body) addVersion(id, s, reason)
+}
+
+function forgetPlainVersions(id: string): void {
+  const list = history.get(id)
+  if (list) history.set(id, list.filter((v) => v.locked))
+}
+
+/** An edit just changed the note from `before` to what it is now. */
+function recordEdit(id: string, before: NoteState): void {
+  const now = Date.now()
+  const after = stateOf(id)
+  if (after.locked) forgetPlainVersions(id)
+  const newest = history.get(id)?.[0]
+  if (newest?.body === after.body) return
+  if (newest && newest.reason === 'edit' && now - newest.taken < EDIT_WINDOW && newest.body === before.body) {
+    Object.assign(newest, after, { ts: Math.max(now, newest.ts) })
+    return
+  }
+  if (newest?.body !== before.body && !(after.locked && !before.locked)) addVersion(id, before, 'edit', now)
+  addVersion(id, after, 'edit', now)
+}
+
+function findVersion(id: string, ts: number): MockVersion {
+  const v = history.get(id)?.find((x) => x.ts === ts)
+  if (!v) throw new Error('version not found')
+  return v
+}
+
+function versionDoc(v: MockVersion, body: string): VersionDoc {
+  return { ts: v.ts, reason: v.reason, title: v.title, body, locked: v.locked, dir: '/mock/Notes' }
+}
+
+function seedHistory(id: string, versions: [ageMs: number, reason: VersionReason, body: string][]): void {
+  const now = Date.now()
+  for (const [age, reason, body] of versions)
+    addVersion(id, { title: derive(body).title, folder: get(id).folder, body, locked: false }, reason, now - age)
+}
+
+seedHistory(welcome.id, [
+  [3 * DAY, 'edit', '# Welcome\n\nNotes are plain Markdown files.\n'],
+  [2 * 3_600_000, 'sync', '# Welcome to Notter\n\nNotes are plain Markdown files in a folder you choose.\n\n- [ ] Write a note\n'],
+])
+seedHistory(budget.id, [[40 * 60_000, 'ai', '# Budget\n\nrent = 1400\nfood = 550\nrent + food =\n']])
+{
+  // A note deleted permanently 3 days ago that history still has.
+  const old = add('', '# Packing list\n\n- passport\n- charger\n', 4)
+  seedHistory(old.id, [
+    [4 * DAY, 'edit', '# Packing list\n\n- passport\n'],
+    [3 * DAY, 'delete', '# Packing list\n\n- passport\n- charger\n'],
+  ])
+  notes.delete(old.id)
+  bodies.delete(old.id)
+  gone.set(old.id, now - 3 * DAY)
+}
 
 // ---- locked notes ------------------------------------------------------------
 // Fake encryption (the plain text is kept in `secrets`), but the same state
@@ -183,13 +295,16 @@ function lockMock(id: string): NoteMeta {
   const plain = bodies.get(id) ?? ''
   secrets.set(id, plain)
   bodies.set(id, lockedBody(plain))
+  forgetPlainVersions(id)
   return update(id, { locked: true, preview: '' })
 }
 
 if (params.get('lock') === 'demo') {
   lockState.password = 'demo'
   lockState.hint = 'the word "demo"'
-  lockMock(add('Personal', '# Bank details\n\nIBAN DE89 3704 0044 0532 0130 00\nPIN 4321\n', 1).id)
+  const bank = lockMock(add('Personal', '# Bank details\n\nIBAN DE89 3704 0044 0532 0130 00\nPIN 4321\n', 1).id)
+  const plain = '# Bank details\n\nIBAN DE89 3704 0044 0532 0130 00\nPIN 1234\n'
+  addVersion(bank.id, { ...stateOf(bank.id), body: lockedBody(plain), plain }, 'edit', Date.now() - 2 * DAY)
 }
 
 const listeners = new Map<string, Set<(p: unknown) => void>>()
@@ -225,6 +340,14 @@ function update(id: string, patch: Partial<NoteMeta>): NoteMeta {
 }
 
 type Args = Record<string, unknown>
+
+/** Deletes a note permanently, keeping its last text in history. */
+function purgeMock(id: string): void {
+  if (!notes.has(id)) return
+  keepBefore(id, 'delete')
+  gone.set(id, Date.now())
+  notes.delete(id)
+}
 
 const handlers: Record<string, (a: Args) => unknown> = {
   bootstrap: (): Bootstrap => ({
@@ -282,9 +405,12 @@ const handlers: Record<string, (a: Args) => unknown> = {
     touchLock()
     const body = a.body as string
     if (secrets.get(m.id) === body) return m
+    const before = stateOf(m.id)
     secrets.set(m.id, body)
     bodies.set(m.id, lockedBody(body))
-    return update(m.id, { title: derive(body).title, preview: '', updated: Date.now() })
+    const saved = update(m.id, { title: derive(body).title, preview: '', updated: Date.now() })
+    recordEdit(m.id, before)
+    return saved
   },
   remove_note_lock: (a): NoteMeta => {
     expireLock()
@@ -312,9 +438,14 @@ const handlers: Record<string, (a: Args) => unknown> = {
   },
   save_note: (a) => {
     if (get(a.id as string).locked) throw new Error('This note is locked. Open it with its password to edit it.')
+    const id = a.id as string
     const body = a.body as string
-    bodies.set(a.id as string, body)
-    return update(a.id as string, { ...derive(body), updated: Date.now() })
+    if (bodies.get(id) === body) return get(id)
+    const before = stateOf(id)
+    bodies.set(id, body)
+    const saved = update(id, { ...derive(body), updated: Date.now() })
+    recordEdit(id, before)
+    return saved
   },
   create_note: (a) => add(a.folder as string, (a.body as string) ?? '', 0),
   duplicate_note: (a) => {
@@ -328,12 +459,10 @@ const handlers: Record<string, (a: Args) => unknown> = {
   move_note: (a) => update(a.id as string, { folder: a.folder as string }),
   trash_note: (a) => update(a.id as string, { deleted: Date.now() }),
   restore_note: (a) => update(a.id as string, { deleted: null }),
-  purge_note: (a) => {
-    notes.delete(a.id as string)
-  },
+  purge_note: (a) => purgeMock(a.id as string),
   empty_trash: () => {
     const ids = [...notes.values()].filter((m) => m.deleted).map((m) => m.id)
-    ids.forEach((i) => notes.delete(i))
+    ids.forEach(purgeMock)
     return ids
   },
   create_folder: (a) => {
@@ -389,6 +518,72 @@ const handlers: Record<string, (a: Args) => unknown> = {
   sync_secrets_saved: () => ({ secret: false, passphrase: false }),
   sync_test: () => 'Connected (browser preview: nothing was really checked).',
   sync_configure: (a) => Object.assign(settings, { sync: a.config }),
+  list_versions: (a): NoteVersion[] => {
+    const id = a.id as string
+    const current = notes.has(id) ? bodies.get(id) : undefined
+    return (history.get(id) ?? []).map((v) => ({
+      ts: v.ts,
+      size: new TextEncoder().encode(v.body).length + 90,
+      reason: v.reason,
+      title: v.title,
+      locked: v.locked,
+      current: v.body === current,
+    }))
+  },
+  read_version: (a): VersionDoc => {
+    const v = findVersion(a.id as string, a.ts as number)
+    return versionDoc(v, v.body)
+  },
+  read_locked_version: (a): VersionDoc => {
+    const v = findVersion(a.id as string, a.ts as number)
+    if (!v.locked) throw new Error("This version isn't locked.")
+    expireLock()
+    ensureUnlocked(a.password as string | undefined)
+    touchLock()
+    return versionDoc(v, v.plain ?? '')
+  },
+  restore_version: (a): NoteMeta => {
+    const id = a.id as string
+    const v = findVersion(id, a.ts as number)
+    const fields = { title: v.title, preview: v.locked ? '' : derive(v.body).preview, locked: v.locked, updated: Date.now() }
+    if (!notes.has(id)) {
+      // Deleted permanently: bring it back, same id, in its folder.
+      const meta: NoteMeta = {
+        id,
+        path: `${v.folder ? v.folder + '/' : ''}${v.title || 'New Note'}.md`,
+        folder: v.folder,
+        created: Date.now(),
+        pinned: false,
+        deleted: null,
+        math: null,
+        ...fields,
+      }
+      notes.set(id, meta)
+      bodies.set(id, v.body)
+      if (v.locked) secrets.set(id, v.plain ?? '')
+      if (v.folder && !folders.includes(v.folder)) folders.push(v.folder)
+      gone.delete(id)
+      return meta
+    }
+    const m = get(id)
+    if (m.locked && !v.locked)
+      throw new Error("This version is from before the note was locked. Remove the note's lock first, then restore it.")
+    if (!m.locked && v.locked)
+      throw new Error('This version was saved while the note was locked. Lock the note again first, then restore it.')
+    if (bodies.get(id) === v.body) return m
+    keepBefore(id, 'restore')
+    bodies.set(id, v.body)
+    if (v.locked) secrets.set(id, v.plain ?? '')
+    return update(id, fields)
+  },
+  deleted_notes_with_history: (): DeletedNoteWithHistory[] =>
+    [...gone]
+      .filter(([id]) => !notes.has(id) && history.get(id)?.length)
+      .map(([id, deleted]) => {
+        const list = history.get(id)!
+        return { id, title: list[0].title, deleted, updated: list[0].ts, locked: list[0].locked, versions: list.length }
+      })
+      .sort((x, y) => y.deleted - x.deleted),
   check_for_update: () => 'Updates are checked in the installed app.',
   export_zip: () => 0,
   import_folder: () => 0,
