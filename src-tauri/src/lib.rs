@@ -1,5 +1,6 @@
 mod commands;
 mod mobile;
+mod secrets;
 mod settings;
 mod state;
 
