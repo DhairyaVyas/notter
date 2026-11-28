@@ -346,6 +346,146 @@ async fn overlapping_edits_keep_both_versions() {
 }
 
 // ---------------------------------------------------------------------------
+// Locked notes
+// ---------------------------------------------------------------------------
+
+mod locked {
+    use super::*;
+    use notter_core::lock::{self, KdfParams, KeyRing, LockKey, Secret};
+
+    const FAST: KdfParams = KdfParams {
+        m_cost: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+
+    /// Two sessions with the same password (each device has its own salt).
+    fn rings() -> (KeyRing, KeyRing) {
+        let ring =
+            || KeyRing::unlocked(Secret::from("pw"), LockKey::generate(b"pw", FAST).unwrap());
+        (ring(), ring())
+    }
+
+    /// Every locked file on the device opens and none contains `words`.
+    fn check_files(d: &Dev, ring: &mut KeyRing, words: &[&str]) {
+        for (path, text) in d.files() {
+            for w in words {
+                assert!(!text.contains(w), "{path} contains {w:?}");
+            }
+        }
+        let ids: Vec<String> = d
+            .l()
+            .metas()
+            .filter(|m| m.locked)
+            .map(|m| m.id.clone())
+            .collect();
+        for id in ids {
+            d.l()
+                .read_locked(&id, ring)
+                .unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn locked_note_edited_on_both_devices_keeps_both_versions() {
+        let store = Arc::new(InMemory::new());
+        let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+        let (mut ka, mut kb) = rings();
+        let id = a.create("", PLAN);
+        a.l().lock_note(&id, &mut ka).unwrap();
+        a.sync().await;
+        assert_eq!(b.sync().await.downloaded, 1);
+        assert!(b.meta(&id).locked);
+        assert_eq!(b.l().read_locked(&id, &mut kb).unwrap().body, PLAN);
+
+        // Edits that would merge cleanly in a normal note.
+        let laptop = "# Plan\n\nline ONE\n\nline two\n\nline three\n";
+        let phone = "# Plan\n\nline one\n\nline two\n\nline THREE\n";
+        a.l().save_locked(&id, laptop, &mut ka).unwrap();
+        b.l().save_locked(&id, phone, &mut kb).unwrap();
+        a.sync().await;
+        let r = b.sync().await;
+        assert_eq!(r.merged, 0);
+        assert_eq!(r.conflicts, vec!["Plan".to_string()]);
+        converge(&[&a, &b]).await;
+
+        let copy_title = format!("Plan (conflict – Phone – {})", today());
+        for (d, ring) in [(&a, &mut ka), (&b, &mut kb)] {
+            assert_eq!(d.l().len(), 2);
+            assert_eq!(d.l().read_locked(&id, ring).unwrap().body, laptop);
+            let copy = d.by_title(&copy_title);
+            assert!(copy.locked);
+            assert_eq!(copy.path, format!("{copy_title}.md"));
+            // The copy opens (its payload still names the original note) and
+            // shows the renamed title.
+            assert_eq!(
+                d.l().read_locked(&copy.id, ring).unwrap().body,
+                phone.replacen("# Plan", &format!("# {copy_title}"), 1)
+            );
+            check_files(d, ring, &["ONE", "THREE", "line"]);
+        }
+        // Saving the copy works and syncs like any edit.
+        let copy = a.by_title(&copy_title);
+        a.l()
+            .save_locked(&copy.id, &format!("# {copy_title}\n\nkept\n"), &mut ka)
+            .unwrap();
+        converge(&[&a, &b]).await;
+        assert_eq!(
+            b.l().read_locked(&copy.id, &mut kb).unwrap().body,
+            format!("# {copy_title}\n\nkept\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn locked_on_one_device_edited_on_the_other() {
+        let store = Arc::new(InMemory::new());
+        let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+        let (mut ka, mut kb) = rings();
+        let id = a.create("", PLAN);
+        converge(&[&a, &b]).await;
+
+        a.l().lock_note(&id, &mut ka).unwrap();
+        b.edit(
+            &id,
+            "# Plan\n\nline one\n\nline two\n\nline three\n\nfrom the phone\n",
+        );
+        a.sync().await;
+        let r = b.sync().await;
+        assert_eq!(r.conflicts.len(), 1);
+        converge(&[&a, &b]).await;
+        for (d, ring) in [(&a, &mut ka), (&b, &mut kb)] {
+            assert_eq!(d.l().len(), 2);
+            // The locked version won (it reached the storage first) and the
+            // phone's plain edit was kept as a copy: nothing was mixed.
+            assert!(d.meta(&id).locked);
+            assert_eq!(d.l().read_locked(&id, ring).unwrap().body, PLAN);
+            let copy = d.by_title(&format!("Plan (conflict – Phone – {})", today()));
+            assert!(!copy.locked);
+            assert!(d.body(&copy.id).ends_with("from the phone\n"));
+            check_files(d, ring, &[]);
+        }
+
+        // Only a pin change on the other side: the lock is kept, no conflict.
+        b.l().set_pinned(&id, true).unwrap();
+        a.l()
+            .save_locked(&id, "# Plan\n\nchanged while locked\n", &mut ka)
+            .unwrap();
+        b.sync().await;
+        let r = a.sync().await;
+        assert!(r.conflicts.is_empty());
+        converge(&[&a, &b]).await;
+        assert!(b.meta(&id).locked && b.meta(&id).pinned);
+        assert_eq!(
+            b.l().read_locked(&id, &mut kb).unwrap().body,
+            "# Plan\n\nchanged while locked\n"
+        );
+        let text = b.l().read_raw(&id).unwrap();
+        assert!(!text.contains("changed while locked"));
+        assert!(lock::parse_body(&note::parse(&text).body).is_ok());
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Edit vs delete
 // ---------------------------------------------------------------------------
 

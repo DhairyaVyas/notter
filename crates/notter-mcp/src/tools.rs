@@ -138,7 +138,12 @@ pub fn definitions(allow_edits: bool) -> Vec<Value> {
 
 /// Runs a tool. `Ok` is the result text; `Err` is a message for the model
 /// (sent back as a result with `isError: true`).
-pub fn call(name: &str, args: &Map<String, Value>, current: &Current, notes: &Mutex<Notes>) -> Result<String, String> {
+pub fn call(
+    name: &str,
+    args: &Map<String, Value>,
+    current: &Current,
+    notes: &Mutex<Notes>,
+) -> Result<String, String> {
     if WRITE_TOOLS.contains(&name) && !current.allow_edits {
         return Err(EDITS_OFF.into());
     }
@@ -173,7 +178,12 @@ fn req_str<'a>(args: &'a Map<String, Value>, name: &str) -> Result<&'a str, Stri
     opt_str(args, name)?.ok_or_else(|| format!("Missing required argument `{name}`."))
 }
 
-fn opt_limit(args: &Map<String, Value>, name: &str, default: usize, max: usize) -> Result<usize, String> {
+fn opt_limit(
+    args: &Map<String, Value>,
+    name: &str,
+    default: usize,
+    max: usize,
+) -> Result<usize, String> {
     let n = match args.get(name) {
         None | Some(Value::Null) => return Ok(default),
         Some(Value::Number(n)) => n.as_f64(),
@@ -198,7 +208,9 @@ fn opt_bool(args: &Map<String, Value>, name: &str) -> Result<bool, String> {
 
 /// Text from the model, with Windows line endings normalized like note bodies.
 fn text_arg(args: &Map<String, Value>, name: &str) -> Result<String, String> {
-    Ok(req_str(args, name)?.replace("\r\n", "\n").replace('\r', "\n"))
+    Ok(req_str(args, name)?
+        .replace("\r\n", "\n")
+        .replace('\r', "\n"))
 }
 
 // ---------------------------------------------------------------------------
@@ -214,11 +226,19 @@ fn fmt_time(ms: i64) -> String {
 }
 
 fn title_of(m: &NoteMeta) -> &str {
-    if m.title.is_empty() { "(untitled)" } else { &m.title }
+    if m.title.is_empty() {
+        "(untitled)"
+    } else {
+        &m.title
+    }
 }
 
 fn folder_of(folder: &str) -> &str {
-    if folder.is_empty() { "top level" } else { folder }
+    if folder.is_empty() {
+        "top level"
+    } else {
+        folder
+    }
 }
 
 /// "Title (locked)" + a line with id, folder, date and flags.
@@ -227,7 +247,12 @@ fn note_entry(m: &NoteMeta, locked: bool) -> String {
     if locked {
         s.push_str(" (locked)");
     }
-    s.push_str(&format!("\n   id: {} · folder: {} · edited: {}", m.id, folder_of(&m.folder), fmt_time(m.updated)));
+    s.push_str(&format!(
+        "\n   id: {} · folder: {} · edited: {}",
+        m.id,
+        folder_of(&m.folder),
+        fmt_time(m.updated)
+    ));
     if m.pinned {
         s.push_str(" · pinned");
     }
@@ -309,11 +334,15 @@ fn search_notes(lib: &Library, args: &Map<String, Value>) -> Result<String, Stri
     if query.is_empty() {
         return Err("`query` is empty: give one or more words to search for.".into());
     }
-    let hits = lib.search(query).map_err(|e| format!("Search failed: {e}"))?;
+    let hits = lib
+        .search(query)
+        .map_err(|e| format!("Search failed: {e}"))?;
     let mut shown = Vec::new();
     let mut total = 0;
     for hit in hits {
-        let Some(m) = lib.get(&hit.id).filter(|m| m.deleted.is_none()) else { continue };
+        let Some(m) = lib.get(&hit.id).filter(|m| m.deleted.is_none()) else {
+            continue;
+        };
         if shown.len() < limit {
             let locked = is_locked(lib, m);
             // A locked note's text is encrypted: only its title can really match.
@@ -328,7 +357,11 @@ fn search_notes(lib: &Library, args: &Map<String, Value>) -> Result<String, Stri
         return Ok(format!("No notes match {}.", quoted(query)));
     }
     let mut out = if total > shown.len() {
-        format!("{total} notes match {} (showing the first {}):\n", quoted(query), shown.len())
+        format!(
+            "{total} notes match {} (showing the first {}):\n",
+            quoted(query),
+            shown.len()
+        )
     } else if total == 1 {
         format!("1 note matches {}:\n", quoted(query))
     } else {
@@ -348,9 +381,14 @@ fn list_notes(lib: &Library, args: &Map<String, Value>) -> Result<String, String
     let limit = opt_limit(args, "limit", 50, 500)?;
     let include_deleted = opt_bool(args, "include_deleted")?;
     let folder = match opt_str(args, "folder")? {
-        Some(f) if !clean_folder(f).is_empty() => Some(existing_folder(lib, &clean_folder(f)).ok_or_else(|| {
-            format!("There is no folder named {}. Use list_folders to see the folders.", quoted(f.trim()))
-        })?),
+        Some(f) if !clean_folder(f).is_empty() => {
+            Some(existing_folder(lib, &clean_folder(f)).ok_or_else(|| {
+                format!(
+                    "There is no folder named {}. Use list_folders to see the folders.",
+                    quoted(f.trim())
+                )
+            })?)
+        }
         _ => None,
     };
     let in_folder = |m: &&NoteMeta| match &folder {
@@ -375,7 +413,10 @@ fn list_notes(lib: &Library, args: &Map<String, Value>) -> Result<String, String
     let mut out = if total > limit {
         format!("{total} notes{place}, most recently edited first (showing {limit}):\n")
     } else {
-        format!("{total} note{}{place}, most recently edited first:\n", if total == 1 { "" } else { "s" })
+        format!(
+            "{total} note{}{place}, most recently edited first:\n",
+            if total == 1 { "" } else { "s" }
+        )
     };
     for (i, m) in notes.into_iter().take(limit).enumerate() {
         let locked = is_locked(lib, m);
@@ -410,7 +451,13 @@ fn list_folders(lib: &Library) -> String {
             *counts.entry(m.folder.clone()).or_default() += 1;
         }
     }
-    let plural = |n: usize| if n == 1 { "1 note".to_string() } else { format!("{n} notes") };
+    let plural = |n: usize| {
+        if n == 1 {
+            "1 note".to_string()
+        } else {
+            format!("{n} notes")
+        }
+    };
     let mut out = format!(
         "{} folder{} (notes directly inside each; subfolders are paths):\n- (top level): {}",
         counts.len(),
@@ -435,7 +482,9 @@ fn read_note(lib: &Library, args: &Map<String, Value>) -> Result<String, String>
             m.id
         ));
     }
-    let doc = lib.read(&m.id).map_err(|e| format!("Couldn't read the note: {e}"))?;
+    let doc = lib
+        .read(&m.id)
+        .map_err(|e| format!("Couldn't read the note: {e}"))?;
     let mut out = format!(
         "Title: {}\nFolder: {}\nPath: {}\nCreated: {}\nUpdated: {}\nPinned: {}\nId: {}\n",
         title_of(&m),
@@ -447,7 +496,11 @@ fn read_note(lib: &Library, args: &Map<String, Value>) -> Result<String, String>
         m.id
     );
     if let Some(d) = m.deleted {
-        out.push_str(&format!("In Recently Deleted since {} (from folder: {})\n", fmt_time(d), folder_of(&m.folder)));
+        out.push_str(&format!(
+            "In Recently Deleted since {} (from folder: {})\n",
+            fmt_time(d),
+            folder_of(&m.folder)
+        ));
     }
     out.push('\n');
     if doc.body.trim().is_empty() {
@@ -470,11 +523,16 @@ fn create_note(lib: &mut Library, args: &Map<String, Value>) -> Result<String, S
     let wanted = opt_str(args, "folder")?.unwrap_or("").trim();
     let folder = clean_folder(wanted);
     if folder.is_empty() && !wanted.trim_matches(['/', '\\']).is_empty() {
-        return Err(format!("{} can't be used as a folder name.", quoted(wanted)));
+        return Err(format!(
+            "{} can't be used as a folder name.",
+            quoted(wanted)
+        ));
     }
     // Reuse an existing folder's spelling ("work" -> "Work").
     let folder = existing_folder(lib, &folder).unwrap_or(folder);
-    let m = lib.create(&folder, &text).map_err(|e| format!("Couldn't create the note: {e}"))?;
+    let m = lib
+        .create(&folder, &text)
+        .map_err(|e| format!("Couldn't create the note: {e}"))?;
     Ok(format!(
         "Created note {} (id: {}) in folder: {}.",
         quoted(title_of(&m)),
@@ -490,15 +548,24 @@ fn append_to_note(lib: &mut Library, args: &Map<String, Value>) -> Result<String
     if addition.trim().is_empty() {
         return Err("`text` is empty: nothing to append.".into());
     }
-    let body = lib.read(&m.id).map_err(|e| format!("Couldn't read the note: {e}"))?.body;
+    let body = lib
+        .read(&m.id)
+        .map_err(|e| format!("Couldn't read the note: {e}"))?
+        .body;
     let mut new_body = body.trim_end_matches('\n').to_string();
     if !new_body.is_empty() {
         new_body.push_str("\n\n");
     }
     new_body.push_str(addition);
     new_body.push('\n');
-    let saved = lib.save_body(&m.id, &new_body).map_err(|e| format!("Couldn't save the note: {e}"))?;
-    Ok(format!("Appended to {} (id: {}).", quoted(title_of(&saved)), saved.id))
+    let saved = lib
+        .save_body(&m.id, &new_body)
+        .map_err(|e| format!("Couldn't save the note: {e}"))?;
+    Ok(format!(
+        "Appended to {} (id: {}).",
+        quoted(title_of(&saved)),
+        saved.id
+    ))
 }
 
 /// How often `needle` occurs in `hay`, counting overlaps, stopping at 2.
@@ -523,7 +590,10 @@ fn edit_note(lib: &mut Library, args: &Map<String, Value>) -> Result<String, Str
     if find.is_empty() {
         return Err("`find` is empty: copy the exact text to change from read_note.".into());
     }
-    let body = lib.read(&m.id).map_err(|e| format!("Couldn't read the note: {e}"))?.body;
+    let body = lib
+        .read(&m.id)
+        .map_err(|e| format!("Couldn't read the note: {e}"))?
+        .body;
     match occurrences(&body, &find) {
         0 => {
             return Err(format!(
@@ -542,13 +612,19 @@ fn edit_note(lib: &mut Library, args: &Map<String, Value>) -> Result<String, Str
         }
     }
     let new_body = body.replacen(&find, &replace, 1);
-    let saved = lib.save_body(&m.id, &new_body).map_err(|e| format!("Couldn't save the note: {e}"))?;
+    let saved = lib
+        .save_body(&m.id, &new_body)
+        .map_err(|e| format!("Couldn't save the note: {e}"))?;
     let renamed = if saved.title != m.title {
         format!(" Its title is now {}.", quoted(title_of(&saved)))
     } else {
         String::new()
     };
-    Ok(format!("Edited {} (id: {}).{renamed}", quoted(title_of(&m)), saved.id))
+    Ok(format!(
+        "Edited {} (id: {}).{renamed}",
+        quoted(title_of(&m)),
+        saved.id
+    ))
 }
 
 #[cfg(test)]
@@ -574,7 +650,11 @@ mod tests {
         assert!(opt_limit(args, "s", 20, 100).is_err());
         assert_eq!(req_str(args, "s"), Ok("x"));
         assert!(req_str(args, "n").unwrap_err().contains("must be a string"));
-        assert!(req_str(args, "missing").unwrap_err().contains("Missing required"));
+        assert!(
+            req_str(args, "missing")
+                .unwrap_err()
+                .contains("Missing required")
+        );
         assert_eq!(opt_bool(args, "b"), Ok(true));
         assert_eq!(opt_bool(args, "missing"), Ok(false));
         assert!(opt_bool(args, "n").is_err());
@@ -583,7 +663,10 @@ mod tests {
     #[test]
     fn edit_tools_only_when_allowed() {
         let names = |allow| -> Vec<String> {
-            definitions(allow).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+            definitions(allow)
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect()
         };
         assert_eq!(names(false), READ_TOOLS);
         assert_eq!(names(true), [READ_TOOLS, WRITE_TOOLS].concat());

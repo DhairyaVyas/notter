@@ -189,10 +189,17 @@ mod tests {
         assert_eq!(s2.sync.provider, "s3");
         assert_eq!(s2.sync.s3_region, "auto");
         assert_eq!(s2.theme, "system");
-        let s3 = s2.merged(serde_json::json!({ "folderColors": { "Work": "#ff0000", "Home": "#00ff00" } })).unwrap();
-        let s4 = s3.merged(serde_json::json!({ "folderColors": { "Work": null }, "notesFolder": null })).unwrap();
+        let s3 = s2
+            .merged(serde_json::json!({ "folderColors": { "Work": "#ff0000", "Home": "#00ff00" } }))
+            .unwrap();
+        let s4 = s3
+            .merged(serde_json::json!({ "folderColors": { "Work": null }, "notesFolder": null }))
+            .unwrap();
         assert_eq!(s4.folder_colors.len(), 1);
-        assert_eq!(s4.folder_colors.get("Home").map(String::as_str), Some("#00ff00"));
+        assert_eq!(
+            s4.folder_colors.get("Home").map(String::as_str),
+            Some("#00ff00")
+        );
         assert_eq!(s4.notes_folder, None);
     }
 }

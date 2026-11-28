@@ -92,7 +92,11 @@ fn error(id: Value, code: i64, message: impl Into<String>) -> Value {
 }
 
 fn all_versions() -> Vec<&'static str> {
-    MODERN_VERSIONS.iter().chain(LEGACY_VERSIONS).copied().collect()
+    MODERN_VERSIONS
+        .iter()
+        .chain(LEGACY_VERSIONS)
+        .copied()
+        .collect()
 }
 
 impl Server {
@@ -151,10 +155,16 @@ impl Server {
                     continue;
                 }
                 allowed = now;
-                eprintln!("notter-mcp: editing notes is now {}", if now { "allowed" } else { "off" });
+                eprintln!(
+                    "notter-mcp: editing notes is now {}",
+                    if now { "allowed" } else { "off" }
+                );
                 let session = lock(&session);
                 if session.legacy_version.is_some() && session.initialized {
-                    send(&out, &json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }));
+                    send(
+                        &out,
+                        &json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }),
+                    );
                 }
                 for id in &session.tool_subscriptions {
                     send(
@@ -205,7 +215,10 @@ impl Server {
         match msg {
             // JSON-RPC batches (only the 2025-03-26 revision used them).
             Value::Array(items) if !items.is_empty() => {
-                let replies: Vec<Value> = items.into_iter().filter_map(|m| self.handle_message(m)).collect();
+                let replies: Vec<Value> = items
+                    .into_iter()
+                    .filter_map(|m| self.handle_message(m))
+                    .collect();
                 (!replies.is_empty()).then_some(Value::Array(replies))
             }
             other => self.handle_message(other),
@@ -214,7 +227,11 @@ impl Server {
 
     fn handle_message(&self, msg: Value) -> Option<Value> {
         let Value::Object(mut msg) = msg else {
-            return Some(error(Value::Null, INVALID_REQUEST, "Invalid request: expected a JSON object"));
+            return Some(error(
+                Value::Null,
+                INVALID_REQUEST,
+                "Invalid request: expected a JSON object",
+            ));
         };
         let id = msg.remove("id");
         let method = msg.get("method").and_then(Value::as_str).map(str::to_owned);
@@ -225,13 +242,23 @@ impl Server {
                 return None;
             }
             return Some(error(
-                if valid_id { id.unwrap_or_default() } else { Value::Null },
+                if valid_id {
+                    id.unwrap_or_default()
+                } else {
+                    Value::Null
+                },
                 INVALID_REQUEST,
                 "Invalid request: no method",
             ));
         };
         if msg.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-            return id.map(|id| error(if valid_id { id } else { Value::Null }, INVALID_REQUEST, "Invalid request: jsonrpc must be \"2.0\""));
+            return id.map(|id| {
+                error(
+                    if valid_id { id } else { Value::Null },
+                    INVALID_REQUEST,
+                    "Invalid request: jsonrpc must be \"2.0\"",
+                )
+            });
         }
         let params = msg.get("params").filter(|p| !p.is_null());
         match id {
@@ -240,7 +267,11 @@ impl Server {
                 None
             }
             Some(id) if valid_id => self.handle_request(id, &method, params),
-            Some(_) => Some(error(Value::Null, INVALID_REQUEST, "Invalid request: id must be a string or a number")),
+            Some(_) => Some(error(
+                Value::Null,
+                INVALID_REQUEST,
+                "Invalid request: id must be a string or a number",
+            )),
         }
     }
 
@@ -251,7 +282,9 @@ impl Server {
                 // Requests are answered one at a time, so only a subscription
                 // can still be open when a cancellation arrives.
                 if let Some(request_id) = params.and_then(|p| p.get("requestId")) {
-                    lock(&self.session).tool_subscriptions.retain(|id| id != request_id);
+                    lock(&self.session)
+                        .tool_subscriptions
+                        .retain(|id| id != request_id);
                 }
             }
             _ => {}
@@ -263,13 +296,21 @@ impl Server {
             return Some(self.initialize(id, params));
         }
         if params.is_some_and(|p| !p.is_object()) {
-            return Some(error(id, INVALID_PARAMS, "Invalid params: params must be an object"));
+            return Some(error(
+                id,
+                INVALID_PARAMS,
+                "Invalid params: params must be an object",
+            ));
         }
         let meta = params.and_then(|p| p.get("_meta"));
         let era = match meta.and_then(|m| m.get(META_VERSION)) {
             Some(version) => {
                 let Some(version) = version.as_str() else {
-                    return Some(error(id, INVALID_PARAMS, format!("Invalid params: _meta {META_VERSION} must be a string")));
+                    return Some(error(
+                        id,
+                        INVALID_PARAMS,
+                        format!("Invalid params: _meta {META_VERSION} must be a string"),
+                    ));
                 };
                 if !all_versions().contains(&version) {
                     return Some(json!({
@@ -282,10 +323,21 @@ impl Server {
                         }
                     }));
                 }
-                if !meta.and_then(|m| m.get(META_CLIENT_CAPS)).is_some_and(Value::is_object) {
-                    return Some(error(id, INVALID_PARAMS, format!("Invalid params: _meta must include {META_CLIENT_CAPS}")));
+                if !meta
+                    .and_then(|m| m.get(META_CLIENT_CAPS))
+                    .is_some_and(Value::is_object)
+                {
+                    return Some(error(
+                        id,
+                        INVALID_PARAMS,
+                        format!("Invalid params: _meta must include {META_CLIENT_CAPS}"),
+                    ));
                 }
-                if MODERN_VERSIONS.contains(&version) { Era::Modern } else { Era::Legacy }
+                if MODERN_VERSIONS.contains(&version) {
+                    Era::Modern
+                } else {
+                    Era::Legacy
+                }
             }
             None if lock(&self.session).legacy_version.is_some() => Era::Legacy,
             // Legacy clients may ping before initializing.
@@ -326,15 +378,29 @@ impl Server {
     }
 
     fn initialize(&self, id: Value, params: Option<&Value>) -> Value {
-        let Some(requested) = params.and_then(|p| p.get("protocolVersion")).and_then(Value::as_str) else {
-            return error(id, INVALID_PARAMS, "Invalid params: initialize needs protocolVersion");
+        let Some(requested) = params
+            .and_then(|p| p.get("protocolVersion"))
+            .and_then(Value::as_str)
+        else {
+            return error(
+                id,
+                INVALID_PARAMS,
+                "Invalid params: initialize needs protocolVersion",
+            );
         };
         // Echo the client's version if we speak it, otherwise offer our newest.
-        let version = if LEGACY_VERSIONS.contains(&requested) { requested } else { LEGACY_VERSIONS[0] };
+        let version = if LEGACY_VERSIONS.contains(&requested) {
+            requested
+        } else {
+            LEGACY_VERSIONS[0]
+        };
         if let Some(client) = params.and_then(|p| p.get("clientInfo")) {
             eprintln!(
                 "notter-mcp: {} {} connected (protocol {version})",
-                client.get("name").and_then(Value::as_str).unwrap_or("client"),
+                client
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("client"),
                 client.get("version").and_then(Value::as_str).unwrap_or("")
             );
         }
@@ -365,36 +431,54 @@ impl Server {
         if era == Era::Modern {
             // The editing tools follow Notter's settings, so don't let clients
             // hold on to the list for long in that case.
-            result["ttlMs"] = json!(if self.config.edits_follow_settings() { 0 } else { 3_600_000 });
+            result["ttlMs"] = json!(if self.config.edits_follow_settings() {
+                0
+            } else {
+                3_600_000
+            });
             result["cacheScope"] = json!("private");
         }
         result
     }
 
     fn tools_call(&self, params: Option<&Value>) -> Result<Value, (i64, String)> {
-        let params = params.ok_or((INVALID_PARAMS, "Invalid params: tools/call needs params".to_string()))?;
-        let name = params
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or((INVALID_PARAMS, "Invalid params: tools/call needs a tool name".to_string()))?;
+        let params = params.ok_or((
+            INVALID_PARAMS,
+            "Invalid params: tools/call needs params".to_string(),
+        ))?;
+        let name = params.get("name").and_then(Value::as_str).ok_or((
+            INVALID_PARAMS,
+            "Invalid params: tools/call needs a tool name".to_string(),
+        ))?;
         let empty = Map::new();
         let args = match params.get("arguments") {
             None | Some(Value::Null) => &empty,
             Some(Value::Object(args)) => args,
-            Some(_) => return Err((INVALID_PARAMS, "Invalid params: arguments must be an object".into())),
+            Some(_) => {
+                return Err((
+                    INVALID_PARAMS,
+                    "Invalid params: arguments must be an object".into(),
+                ));
+            }
         };
         if !tools::is_known(name) {
             return Err((INVALID_PARAMS, format!("Unknown tool: {name}")));
         }
         let current = self.config.current();
         let started = Instant::now();
-        let outcome = catch_unwind(AssertUnwindSafe(|| tools::call(name, args, &current, &self.notes)));
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            tools::call(name, args, &current, &self.notes)
+        }));
         let (text, is_error) = match outcome {
             Ok(Ok(text)) => (text, false),
             Ok(Err(text)) => (text, true),
             Err(_) => {
                 lock(&self.notes).reset();
-                ("Internal error in notter-mcp while running this tool. Please try again.".to_string(), true)
+                (
+                    "Internal error in notter-mcp while running this tool. Please try again."
+                        .to_string(),
+                    true,
+                )
             }
         };
         eprintln!(
@@ -415,7 +499,11 @@ impl Server {
             .unwrap_or(false);
         let honoured = wants_tools && self.config.edits_follow_settings();
         let mut session = lock(&self.session);
-        let notifications = if honoured { json!({ "toolsListChanged": true }) } else { json!({}) };
+        let notifications = if honoured {
+            json!({ "toolsListChanged": true })
+        } else {
+            json!({})
+        };
         send(
             &self.out,
             &json!({

@@ -700,7 +700,7 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
                 ));
                 let after = remote_after(r, always_write.then_some(vv), Some(rtext));
                 plan.after.push((plan.id.clone(), after));
-                let title = note::derive_title(&lp.body);
+                let title = crate::lock::title_of(&lp.fm, &lp.body);
                 plan.kind = Kind::Conflict(if title.is_empty() {
                     "Untitled".into()
                 } else {
@@ -1276,7 +1276,7 @@ impl SyncEngine {
         cipher: Option<&Cipher>,
     ) -> Result<(Entry, bool)> {
         let p = note::parse(&u.text);
-        let title = note::derive_title(&p.body);
+        let title = crate::lock::title_of(&p.fm, &p.body);
         let hash = content_hash(&u.text);
         let prev_path = u
             .prev

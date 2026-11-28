@@ -1,5 +1,6 @@
 mod addons;
 mod commands;
+mod lock;
 mod mobile;
 mod secrets;
 mod settings;
@@ -70,6 +71,7 @@ pub fn run() {
 
             commands::spawn_update_check(app.handle().clone());
             sync::start(app.handle().clone());
+            lock::start(app.handle().clone());
 
             // The window starts hidden and is shown once the UI has drawn.
             // Its title always comes from `productName`, so the app name lives
@@ -131,6 +133,15 @@ pub fn run() {
             commands::sync_secrets_saved,
             commands::sync_test,
             commands::sync_configure,
+            lock::lock_status,
+            lock::set_lock_password,
+            lock::unlock_session,
+            lock::lock_session,
+            lock::lock_note,
+            lock::read_locked_note,
+            lock::save_locked_note,
+            lock::remove_note_lock,
+            lock::change_lock_password,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");

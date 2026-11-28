@@ -12,6 +12,7 @@ pub mod archive;
 pub mod fold;
 pub mod index;
 pub mod library;
+pub mod lock;
 #[cfg(feature = "math")]
 pub mod math;
 pub mod names;

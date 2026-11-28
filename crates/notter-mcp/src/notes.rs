@@ -26,7 +26,10 @@ pub struct Notes {
 
 impl Notes {
     pub fn new(index_dir: Option<PathBuf>) -> Self {
-        Self { index_dir, open: None }
+        Self {
+            index_dir,
+            open: None,
+        }
     }
 
     /// Forgets the open library (it is reopened on the next call).
@@ -71,7 +74,8 @@ impl Notes {
                 ),
             }
         }
-        Library::open_in_memory(dir).map_err(|e| format!("Couldn't open the notes folder {}: {e}", dir.display()))
+        Library::open_in_memory(dir)
+            .map_err(|e| format!("Couldn't open the notes folder {}: {e}", dir.display()))
     }
 }
 
@@ -85,7 +89,8 @@ impl Notes {
 /// The one place that decides it: once notter-core has a `NoteMeta.locked`
 /// field, return that here instead of reading the file.
 pub fn is_locked(lib: &Library, meta: &NoteMeta) -> bool {
-    lib.read_raw(&meta.id).is_ok_and(|text| front_matter_says_locked(&text))
+    // The index knows; the file check also covers a file changed since the last scan.
+    meta.locked || lib.read_raw(&meta.id).is_ok_and(|text| front_matter_says_locked(&text))
 }
 
 /// Looks for a top-level `locked: true` line in the file's front matter.
@@ -190,7 +195,11 @@ pub fn find_note<'a>(metas: &[&'a NoteMeta], query: &str) -> Found<'a> {
         .copied()
         .filter(|m| !m.title.is_empty() && wanted.contains(&m.title.to_lowercase()))
         .collect();
-    let live: Vec<&NoteMeta> = by_title.iter().copied().filter(|m| m.deleted.is_none()).collect();
+    let live: Vec<&NoteMeta> = by_title
+        .iter()
+        .copied()
+        .filter(|m| m.deleted.is_none())
+        .collect();
     if let Some(found) = one_or_many(if live.is_empty() { by_title } else { live }) {
         return found;
     }
@@ -203,7 +212,9 @@ pub fn find_note<'a>(metas: &[&'a NoteMeta], query: &str) -> Found<'a> {
     let mut similar: Vec<&NoteMeta> = metas
         .iter()
         .copied()
-        .filter(|m| m.deleted.is_none() && !needle.is_empty() && m.title.to_lowercase().contains(needle))
+        .filter(|m| {
+            m.deleted.is_none() && !needle.is_empty() && m.title.to_lowercase().contains(needle)
+        })
         .collect();
     newest_first(&mut similar);
     similar.truncate(5);
@@ -218,7 +229,10 @@ mod tests {
         NoteMeta {
             id: id.into(),
             path: path.into(),
-            folder: path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default(),
+            folder: path
+                .rsplit_once('/')
+                .map(|(d, _)| d.to_string())
+                .unwrap_or_default(),
             title: title.into(),
             preview: String::new(),
             created: 0,
@@ -226,6 +240,7 @@ mod tests {
             pinned: false,
             deleted: None,
             math: None,
+            locked: false,
             mtime: 0,
             size: 0,
             hash: String::new(),
@@ -283,11 +298,19 @@ mod tests {
 
     #[test]
     fn locked_front_matter() {
-        assert!(front_matter_says_locked("---\nid: X\nlocked: true\npinned: false\n---\nU2FsdGVk"));
-        assert!(front_matter_says_locked("\u{feff}---\r\nlocked: \"yes\"\r\n---\r\nx"));
-        assert!(!front_matter_says_locked("---\nid: X\nlocked: false\n---\nbody"));
+        assert!(front_matter_says_locked(
+            "---\nid: X\nlocked: true\npinned: false\n---\nU2FsdGVk"
+        ));
+        assert!(front_matter_says_locked(
+            "\u{feff}---\r\nlocked: \"yes\"\r\n---\r\nx"
+        ));
+        assert!(!front_matter_says_locked(
+            "---\nid: X\nlocked: false\n---\nbody"
+        ));
         assert!(!front_matter_says_locked("---\nid: X\n---\nlocked: true\n"));
-        assert!(!front_matter_says_locked("---\nnotes:\n  locked: true\n---\n"));
+        assert!(!front_matter_says_locked(
+            "---\nnotes:\n  locked: true\n---\n"
+        ));
         assert!(!front_matter_says_locked("locked: true\n"));
         // Never closed: that's a horizontal rule, not front matter.
         assert!(!front_matter_says_locked("---\nlocked: true\n"));
@@ -299,7 +322,13 @@ mod tests {
         let name = f.file_name().unwrap().to_string_lossy().into_owned();
         assert_eq!(name.len(), 16 + ".sqlite".len());
         assert!(name[..16].chars().all(|c| c.is_ascii_hexdigit()));
-        assert_eq!(f, index_file(Path::new("/idx"), Path::new("/home/me/Notes")));
-        assert_ne!(f, index_file(Path::new("/idx"), Path::new("/home/me/Other")));
+        assert_eq!(
+            f,
+            index_file(Path::new("/idx"), Path::new("/home/me/Notes"))
+        );
+        assert_ne!(
+            f,
+            index_file(Path::new("/idx"), Path::new("/home/me/Other"))
+        );
     }
 }

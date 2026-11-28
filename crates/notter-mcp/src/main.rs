@@ -48,7 +48,11 @@ fn main() -> ExitCode {
     let current = config.current();
     eprintln!(
         "notter-mcp: editing notes is {}",
-        if current.allow_edits { "allowed" } else { "off" }
+        if current.allow_edits {
+            "allowed"
+        } else {
+            "off"
+        }
     );
     if std::io::stdin().is_terminal() {
         eprintln!("notter-mcp: waiting for an MCP client on stdin (see --help)");

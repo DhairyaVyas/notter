@@ -105,7 +105,10 @@ pub fn parse_settings(text: &str) -> Result<Settings, String> {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(String::from),
-        ai_allow_edits: v.get("aiAllowEdits").and_then(Value::as_bool).unwrap_or(false),
+        ai_allow_edits: v
+            .get("aiAllowEdits")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 
@@ -119,10 +122,19 @@ fn read_settings(path: &Path) -> Result<Settings, String> {
                 path.display()
             ));
         }
-        Err(e) => return Err(format!("Couldn't read Notter's settings file {}: {e}", path.display())),
+        Err(e) => {
+            return Err(format!(
+                "Couldn't read Notter's settings file {}: {e}",
+                path.display()
+            ));
+        }
     };
-    parse_settings(&text)
-        .map_err(|e| format!("Couldn't read Notter's settings file {}: {e}", path.display()))
+    parse_settings(&text).map_err(|e| {
+        format!(
+            "Couldn't read Notter's settings file {}: {e}",
+            path.display()
+        )
+    })
 }
 
 fn absolute(p: PathBuf) -> PathBuf {
@@ -161,7 +173,10 @@ impl Config {
             notes: args.notes.map(absolute),
             settings,
             allow_edits: args.allow_edits,
-            index_dir: args.index_dir.map(absolute).or_else(|| exe_dir.map(|d| d.join("index"))),
+            index_dir: args
+                .index_dir
+                .map(absolute)
+                .or_else(|| exe_dir.map(|d| d.join("index"))),
         }
     }
 
@@ -177,15 +192,17 @@ impl Config {
 
     pub fn current(&self) -> Current {
         let settings = self.settings.as_deref().map(read_settings);
-        let allow_edits =
-            self.allow_edits || matches!(&settings, Some(Ok(s)) if s.ai_allow_edits);
+        let allow_edits = self.allow_edits || matches!(&settings, Some(Ok(s)) if s.ai_allow_edits);
         let notes_dir = match (&self.notes, settings) {
             (Some(dir), _) => Ok(dir.clone()),
-            (None, Some(Ok(s))) => s.notes_folder.map(|f| absolute(PathBuf::from(f))).ok_or_else(|| {
-                "No notes folder is set up in Notter yet. Open Notter and choose where to keep \
+            (None, Some(Ok(s))) => s
+                .notes_folder
+                .map(|f| absolute(PathBuf::from(f)))
+                .ok_or_else(|| {
+                    "No notes folder is set up in Notter yet. Open Notter and choose where to keep \
                  your notes (or start notter-mcp with --notes <folder>)."
-                    .to_string()
-            }),
+                        .to_string()
+                }),
             (None, Some(Err(e))) => Err(e),
             (None, None) => Err(
                 "No notes folder is configured. Start notter-mcp with --notes <folder> \
@@ -193,7 +210,10 @@ impl Config {
                     .to_string(),
             ),
         };
-        Current { notes_dir, allow_edits }
+        Current {
+            notes_dir,
+            allow_edits,
+        }
     }
 }
 
@@ -209,7 +229,15 @@ mod tests {
     fn parses_flags() {
         assert_eq!(parse(&[]).unwrap(), Command::Run(Args::default()));
         assert_eq!(
-            parse(&["--notes", "/n", "--allow-edits", "--index-dir=/i", "--settings", "s.json"]).unwrap(),
+            parse(&[
+                "--notes",
+                "/n",
+                "--allow-edits",
+                "--index-dir=/i",
+                "--settings",
+                "s.json"
+            ])
+            .unwrap(),
             Command::Run(Args {
                 notes: Some("/n".into()),
                 settings: Some("s.json".into()),
@@ -217,14 +245,24 @@ mod tests {
                 index_dir: Some("/i".into()),
             })
         );
-        assert_eq!(parse(&["--notes=/a b"]).unwrap(), Command::Run(Args { notes: Some("/a b".into()), ..Default::default() }));
+        assert_eq!(
+            parse(&["--notes=/a b"]).unwrap(),
+            Command::Run(Args {
+                notes: Some("/a b".into()),
+                ..Default::default()
+            })
+        );
         assert_eq!(parse(&["--help"]).unwrap(), Command::Help);
         assert_eq!(parse(&["-V"]).unwrap(), Command::Version);
     }
 
     #[test]
     fn rejects_bad_flags() {
-        assert!(parse(&["--notes"]).unwrap_err().contains("--notes needs a value"));
+        assert!(
+            parse(&["--notes"])
+                .unwrap_err()
+                .contains("--notes needs a value")
+        );
         assert!(parse(&["--notes", "--allow-edits"]).is_err());
         assert!(parse(&["--notes="]).is_err());
         assert!(parse(&["--allow-edits=yes"]).is_err());
@@ -239,7 +277,12 @@ mod tests {
         assert!(s.ai_allow_edits);
         let s = parse_settings(r#"{"notesFolder":null,"aiAllowEdits":"yes"}"#).unwrap();
         assert_eq!(s, Settings::default());
-        assert_eq!(parse_settings(r#"{"notesFolder":"  "}"#).unwrap().notes_folder, None);
+        assert_eq!(
+            parse_settings(r#"{"notesFolder":"  "}"#)
+                .unwrap()
+                .notes_folder,
+            None
+        );
         assert!(parse_settings("not json").is_err());
         assert!(parse_settings("[]").is_err());
     }
@@ -247,20 +290,48 @@ mod tests {
     #[test]
     fn default_paths_next_to_the_program() {
         let exe = Path::new("/data/notter/addons/notter-mcp");
-        assert_eq!(default_settings_path(exe.parent().unwrap()), Path::new("/data/notter/settings.json"));
+        assert_eq!(
+            default_settings_path(exe.parent().unwrap()),
+            Path::new("/data/notter/settings.json")
+        );
         let c = Config::new(Args::default(), Some(exe));
-        assert_eq!(c.settings_file(), Some(Path::new("/data/notter/settings.json")));
-        assert_eq!(c.index_dir.as_deref(), Some(Path::new("/data/notter/addons/index")));
+        assert_eq!(
+            c.settings_file(),
+            Some(Path::new("/data/notter/settings.json"))
+        );
+        assert_eq!(
+            c.index_dir.as_deref(),
+            Some(Path::new("/data/notter/addons/index"))
+        );
         assert!(c.edits_follow_settings());
 
         // --notes alone: the app's settings aren't consulted.
-        let c = Config::new(Args { notes: Some("/n".into()), ..Default::default() }, Some(exe));
+        let c = Config::new(
+            Args {
+                notes: Some("/n".into()),
+                ..Default::default()
+            },
+            Some(exe),
+        );
         assert_eq!(c.settings_file(), None);
         assert!(!c.edits_follow_settings());
-        assert_eq!(c.current(), Current { notes_dir: Ok("/n".into()), allow_edits: false });
+        assert_eq!(
+            c.current(),
+            Current {
+                notes_dir: Ok("/n".into()),
+                allow_edits: false
+            }
+        );
 
         // --allow-edits forces editing on.
-        let c = Config::new(Args { notes: Some("/n".into()), allow_edits: true, ..Default::default() }, None);
+        let c = Config::new(
+            Args {
+                notes: Some("/n".into()),
+                allow_edits: true,
+                ..Default::default()
+            },
+            None,
+        );
         assert!(c.current().allow_edits);
         assert_eq!(c.index_dir, None);
 
@@ -273,14 +344,34 @@ mod tests {
     fn reads_settings_each_time() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("settings.json");
-        let c = Config::new(Args { settings: Some(file.clone()), ..Default::default() }, None);
+        let c = Config::new(
+            Args {
+                settings: Some(file.clone()),
+                ..Default::default()
+            },
+            None,
+        );
         assert!(c.current().notes_dir.unwrap_err().contains("wasn't found"));
         std::fs::write(&file, r#"{"theme":"dark"}"#).unwrap();
         let cur = c.current();
-        assert!(cur.notes_dir.unwrap_err().contains("No notes folder is set up"));
+        assert!(
+            cur.notes_dir
+                .unwrap_err()
+                .contains("No notes folder is set up")
+        );
         assert!(!cur.allow_edits);
         let notes = tmp.path().join("Notes");
-        std::fs::write(&file, serde_json::json!({"notesFolder": notes, "aiAllowEdits": true}).to_string()).unwrap();
-        assert_eq!(c.current(), Current { notes_dir: Ok(notes), allow_edits: true });
+        std::fs::write(
+            &file,
+            serde_json::json!({"notesFolder": notes, "aiAllowEdits": true}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            c.current(),
+            Current {
+                notes_dir: Ok(notes),
+                allow_edits: true
+            }
+        );
     }
 }

@@ -469,7 +469,12 @@ pub async fn export_zip_share(app: AppHandle, state: State<'_, AppState>) -> Cmd
 /// asks where to save it. Android: opens the share sheet instead.
 /// Returns false if the user cancelled.
 #[tauri::command]
-pub async fn export_note(app: AppHandle, name: String, ext: String, contents: String) -> CmdResult<bool> {
+pub async fn export_note(
+    app: AppHandle,
+    name: String,
+    ext: String,
+    contents: String,
+) -> CmdResult<bool> {
     let ext = match ext.as_str() {
         "md" | "txt" | "html" => ext,
         _ => return Err("Unsupported format".into()),
@@ -484,7 +489,11 @@ pub async fn export_note(app: AppHandle, name: String, ext: String, contents: St
             "txt" => "Text",
             _ => "Web page",
         };
-        let dialog = app.dialog().file().set_file_name(&file_name).add_filter(label, &[ext.as_str()]);
+        let dialog = app
+            .dialog()
+            .file()
+            .set_file_name(&file_name)
+            .add_filter(label, &[ext.as_str()]);
         let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file())
             .await
             .map_err(err)?;
@@ -505,12 +514,18 @@ pub async fn export_note(app: AppHandle, name: String, ext: String, contents: St
             "txt" => "text/plain",
             _ => "text/html",
         };
-        let handle = app.state::<crate::mobile::NotterMobile<tauri::Wry>>().0.clone();
-        let args = serde_json::json!({ "path": path.to_string_lossy(), "mime": mime, "title": base });
-        tauri::async_runtime::spawn_blocking(move || handle.run_mobile_plugin::<()>("shareFile", args))
-            .await
-            .map_err(err)?
-            .map_err(err)?;
+        let handle = app
+            .state::<crate::mobile::NotterMobile<tauri::Wry>>()
+            .0
+            .clone();
+        let args =
+            serde_json::json!({ "path": path.to_string_lossy(), "mime": mime, "title": base });
+        tauri::async_runtime::spawn_blocking(move || {
+            handle.run_mobile_plugin::<()>("shareFile", args)
+        })
+        .await
+        .map_err(err)?
+        .map_err(err)?;
         Ok(true)
     }
     #[cfg(not(any(desktop, target_os = "android")))]
@@ -558,7 +573,10 @@ pub async fn ai_remove(app: AppHandle) -> CmdResult<crate::addons::AiStatus> {
 }
 
 #[tauri::command]
-pub async fn ai_connect_claude_desktop(app: AppHandle, connect: bool) -> CmdResult<crate::addons::AiStatus> {
+pub async fn ai_connect_claude_desktop(
+    app: AppHandle,
+    connect: bool,
+) -> CmdResult<crate::addons::AiStatus> {
     if connect {
         crate::addons::connect_claude_desktop(&app)?;
     } else {

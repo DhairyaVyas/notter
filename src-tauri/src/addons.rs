@@ -18,7 +18,11 @@ const RELEASES: &str = "https://github.com/DhairyaVyas/notter/releases/download"
 const SERVER_NAME: &str = "notter";
 
 fn file_name() -> &'static str {
-    if cfg!(windows) { "notter-mcp.exe" } else { "notter-mcp" }
+    if cfg!(windows) {
+        "notter-mcp.exe"
+    } else {
+        "notter-mcp"
+    }
 }
 
 /// Name of the download for this computer, if there is one.
@@ -73,7 +77,9 @@ pub fn status(app: &AppHandle) -> AiStatus {
     AiStatus {
         supported: asset_name().is_some(),
         installed,
-        version: std::fs::read_to_string(version_path(data_dir)).ok().map(|v| v.trim().to_string()),
+        version: std::fs::read_to_string(version_path(data_dir))
+            .ok()
+            .map(|v| v.trim().to_string()),
         app_version: app.package_info().version.to_string(),
         path: path.to_string_lossy().into_owned(),
         claude_desktop_found: !configs.is_empty() || claude_desktop_dir_guess().is_some(),
@@ -87,7 +93,11 @@ pub fn status(app: &AppHandle) -> AiStatus {
 }
 
 fn quote(p: &str) -> String {
-    if p.contains(' ') { format!("\"{p}\"") } else { p.to_string() }
+    if p.contains(' ') {
+        format!("\"{p}\"")
+    } else {
+        p.to_string()
+    }
 }
 
 /// C:\Users\me\x -> /mnt/c/Users/me/x
@@ -130,7 +140,8 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
     }
     // On Windows a running copy (Claude has it open) can't be replaced.
     std::fs::rename(&tmp, &dest).map_err(|e| {
@@ -155,15 +166,18 @@ fn verify(app: &AppHandle, data: &[u8], sig_file: &[u8]) -> Result<(), String> {
         .ok_or("No signing key configured")?;
     let pubkey_text = String::from_utf8(b64.decode(pubkey_b64.trim()).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    let key = minisign_verify::PublicKey::decode(&pubkey_text).map_err(|e| format!("bad signing key: {e}"))?;
+    let key = minisign_verify::PublicKey::decode(&pubkey_text)
+        .map_err(|e| format!("bad signing key: {e}"))?;
     let sig_text = String::from_utf8_lossy(sig_file);
     let sig_text = match b64.decode(sig_text.trim()) {
         Ok(decoded) => String::from_utf8(decoded).map_err(|e| e.to_string())?,
         Err(_) => sig_text.into_owned(),
     };
-    let sig = minisign_verify::Signature::decode(&sig_text).map_err(|e| format!("bad signature file: {e}"))?;
-    key.verify(data, &sig, true)
-        .map_err(|_| "The download didn't pass the security check, so it wasn't installed.".to_string())
+    let sig = minisign_verify::Signature::decode(&sig_text)
+        .map_err(|e| format!("bad signature file: {e}"))?;
+    key.verify(data, &sig, true).map_err(|_| {
+        "The download didn't pass the security check, so it wasn't installed.".to_string()
+    })
 }
 
 pub fn remove(app: &AppHandle) -> Result<(), String> {
@@ -175,7 +189,9 @@ pub fn remove(app: &AppHandle) -> Result<(), String> {
     match std::fs::remove_file(mcp_path(&data_dir)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("Couldn't remove the add-on (quit Claude first): {e}")),
+        Err(e) => Err(format!(
+            "Couldn't remove the add-on (quit Claude first): {e}"
+        )),
     }
 }
 
@@ -197,14 +213,19 @@ fn claude_desktop_configs() -> Vec<PathBuf> {
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
             let local = PathBuf::from(local);
             for parent in [local.join("Claude-Data"), local.join("Packages")] {
-                let Ok(entries) = std::fs::read_dir(&parent) else { continue };
+                let Ok(entries) = std::fs::read_dir(&parent) else {
+                    continue;
+                };
                 for e in entries.flatten() {
                     let name = e.file_name().to_string_lossy().to_lowercase();
                     if !name.starts_with("claude") {
                         continue;
                     }
                     push(e.path().join("claude_desktop_config.json"));
-                    push(e.path().join("LocalCache/Roaming/Claude/claude_desktop_config.json"));
+                    push(
+                        e.path()
+                            .join("LocalCache/Roaming/Claude/claude_desktop_config.json"),
+                    );
                 }
             }
         }
@@ -215,9 +236,13 @@ fn claude_desktop_configs() -> Vec<PathBuf> {
 /// %APPDATA%\Claude (Windows) or ~/Library/Application Support/Claude (Mac).
 fn standard_claude_dir() -> Option<PathBuf> {
     if cfg!(windows) {
-        std::env::var("APPDATA").ok().map(|a| PathBuf::from(a).join("Claude"))
+        std::env::var("APPDATA")
+            .ok()
+            .map(|a| PathBuf::from(a).join("Claude"))
     } else if cfg!(target_os = "macos") {
-        std::env::var("HOME").ok().map(|h| PathBuf::from(h).join("Library/Application Support/Claude"))
+        std::env::var("HOME")
+            .ok()
+            .map(|h| PathBuf::from(h).join("Library/Application Support/Claude"))
     } else {
         None
     }
@@ -235,7 +260,12 @@ fn claude_desktop_dir_guess() -> Option<PathBuf> {
             || std::fs::read_dir(local.join("Packages"))
                 .ok()?
                 .flatten()
-                .any(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("claude_"));
+                .any(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .to_lowercase()
+                        .starts_with("claude_")
+                });
         if installed {
             return Some(dir);
         }
@@ -247,7 +277,11 @@ fn config_has_server(path: &Path) -> bool {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .is_some_and(|v| v.get("mcpServers").and_then(|m| m.get(SERVER_NAME)).is_some())
+        .is_some_and(|v| {
+            v.get("mcpServers")
+                .and_then(|m| m.get(SERVER_NAME))
+                .is_some()
+        })
 }
 
 /// Adds (Some) or removes (None) Notter in a Claude config file, keeping everything else.
@@ -265,14 +299,25 @@ fn set_server(path: &Path, command: Option<&str>) -> Result<(), String> {
     let mut v: serde_json::Value = if text.trim().is_empty() {
         serde_json::json!({})
     } else {
-        serde_json::from_str(&text).map_err(|e| format!("Claude's settings file couldn't be read ({e}), so it wasn't changed."))?
+        serde_json::from_str(&text).map_err(|e| {
+            format!("Claude's settings file couldn't be read ({e}), so it wasn't changed.")
+        })?
     };
-    let obj = v.as_object_mut().ok_or("Claude's settings file has an unexpected format.")?;
+    let obj = v
+        .as_object_mut()
+        .ok_or("Claude's settings file has an unexpected format.")?;
     match command {
         Some(cmd) => {
-            let servers = obj.entry("mcpServers").or_insert_with(|| serde_json::json!({}));
-            let servers = servers.as_object_mut().ok_or("Claude's settings file has an unexpected format.")?;
-            servers.insert(SERVER_NAME.into(), serde_json::json!({ "command": cmd, "args": [] }));
+            let servers = obj
+                .entry("mcpServers")
+                .or_insert_with(|| serde_json::json!({}));
+            let servers = servers
+                .as_object_mut()
+                .ok_or("Claude's settings file has an unexpected format.")?;
+            servers.insert(
+                SERVER_NAME.into(),
+                serde_json::json!({ "command": cmd, "args": [] }),
+            );
         }
         None => {
             let Some(servers) = obj.get_mut("mcpServers").and_then(|s| s.as_object_mut()) else {
@@ -304,7 +349,8 @@ pub fn connect_claude_desktop(app: &AppHandle) -> Result<usize, String> {
     }
     let mut targets = claude_desktop_configs();
     if targets.is_empty() {
-        let dir = claude_desktop_dir_guess().ok_or("The Claude desktop app wasn't found on this computer.")?;
+        let dir = claude_desktop_dir_guess()
+            .ok_or("The Claude desktop app wasn't found on this computer.")?;
         targets.push(dir.join("claude_desktop_config.json"));
     }
     for t in &targets {
@@ -314,7 +360,10 @@ pub fn connect_claude_desktop(app: &AppHandle) -> Result<usize, String> {
 }
 
 pub fn connect_claude_desktop_if_connected(app: &AppHandle) -> Result<(), String> {
-    if claude_desktop_configs().iter().any(|p| config_has_server(p)) {
+    if claude_desktop_configs()
+        .iter()
+        .any(|p| config_has_server(p))
+    {
         connect_claude_desktop(app)?;
     }
     Ok(())
@@ -344,9 +393,14 @@ mod tests {
     fn config_edit_keeps_other_settings() {
         let dir = tempfile_dir();
         let p = dir.join("claude_desktop_config.json");
-        std::fs::write(&p, r#"{"preferences":{"a":true},"mcpServers":{"other":{"command":"x"}}}"#).unwrap();
+        std::fs::write(
+            &p,
+            r#"{"preferences":{"a":true},"mcpServers":{"other":{"command":"x"}}}"#,
+        )
+        .unwrap();
         set_server(&p, Some("C:/n/notter-mcp.exe")).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(v["preferences"]["a"], true);
         assert_eq!(v["mcpServers"]["other"]["command"], "x");
         assert_eq!(v["mcpServers"]["notter"]["command"], "C:/n/notter-mcp.exe");
@@ -354,7 +408,8 @@ mod tests {
         assert!(p.with_extension("json.before-notter").exists());
         set_server(&p, None).unwrap();
         assert!(!config_has_server(&p));
-        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(v["mcpServers"]["other"]["command"], "x");
         // A broken file is left alone.
         std::fs::write(&p, "{ not json").unwrap();

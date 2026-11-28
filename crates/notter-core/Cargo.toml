@@ -18,23 +18,18 @@ sync = [
     "dep:rustls",
     "dep:tokio",
     "dep:futures-util",
-    "dep:base64",
     "dep:diffy",
-    "dep:argon2",
-    "dep:chacha20poly1305",
-    "dep:getrandom",
     "dep:webpki-root-certs",
-    "dep:serde_json",
 ]
 # Inline math results (fend).
-math = ["dep:fend-core", "dep:serde_json"]
+math = ["dep:fend-core"]
 
 [dependencies]
 blake3 = { version = "1.8", features = ["pure"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", optional = true } # math + sync
+serde_json = "1"
 ulid = "3"
 unicode-normalization = "0.1"
 walkdir = "2"
@@ -53,11 +48,11 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 tokio = { version = "1", features = ["rt", "sync", "time"], optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
-base64 = { version = "0.23", optional = true }
+base64 = { version = "0.23" } # sync + locked notes
 diffy = { version = "0.5", optional = true }
-argon2 = { version = "0.6", default-features = false, features = ["alloc"], optional = true }
-chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"], optional = true }
-getrandom = { version = "0.4", optional = true }
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] } # sync + locked notes
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] } # sync + locked notes
+getrandom = { version = "0.4" } # sync + locked notes
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The app doesn't set up rustls-platform-verifier on Android, so use Mozilla's roots there.
