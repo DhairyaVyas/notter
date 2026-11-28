@@ -603,3 +603,84 @@ mod tests {
         assert_eq!(t, "Title\none\ntwo\nthree\nquote\ncat\n");
     }
 }
+
+/// [`flags`]: has a checklist.
+pub const HAS_CHECKLIST: u8 = 1;
+/// [`flags`]: has an unticked checklist item.
+pub const HAS_TODO: u8 = 2;
+/// [`flags`]: has an image.
+pub const HAS_IMAGE: u8 = 4;
+/// [`flags`]: has a web link.
+pub const HAS_LINK: u8 = 8;
+/// [`flags`]: has an attached file (other than an image).
+pub const HAS_ATTACHMENT: u8 = 16;
+
+/// Cheap content markers of a Markdown body (for `has:` search filters).
+/// Code blocks are skipped.
+pub fn flags(body: &str) -> u8 {
+    let mut f = 0;
+    let mut fence = false;
+    for line in body.lines() {
+        let t = line.trim_start();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        let item = t
+            .strip_prefix("- ")
+            .or_else(|| t.strip_prefix("* "))
+            .or_else(|| t.strip_prefix("+ "));
+        if let Some(rest) = item {
+            if rest.starts_with("[ ]") {
+                f |= HAS_CHECKLIST | HAS_TODO;
+            } else if rest.starts_with("[x]") || rest.starts_with("[X]") {
+                f |= HAS_CHECKLIST;
+            }
+        }
+        if t.contains("<img") {
+            f |= HAS_IMAGE;
+        }
+        if t.contains("http://") || t.contains("https://") || t.contains("www.") {
+            f |= HAS_LINK;
+        }
+        // Markdown links and images: [text](target) / ![alt](target).
+        let mut rest = t;
+        while let Some(close) = rest.find("](") {
+            let image = rest[..close]
+                .rfind('[')
+                .is_some_and(|o| o > 0 && rest.as_bytes()[o - 1] == b'!');
+            let after = &rest[close + 2..];
+            let end = after.find(')').unwrap_or(after.len());
+            let target = &after[..end];
+            if image {
+                f |= HAS_IMAGE;
+            } else if target.contains(crate::ATTACHMENTS_DIR) {
+                f |= HAS_ATTACHMENT;
+            }
+            rest = &after[end..];
+        }
+    }
+    f
+}
+
+#[cfg(test)]
+mod flag_tests {
+    use super::*;
+
+    #[test]
+    fn content_flags() {
+        assert_eq!(
+            flags("# A\n\n- [ ] milk\n- [x] eggs"),
+            HAS_CHECKLIST | HAS_TODO
+        );
+        assert_eq!(flags("- [x] done"), HAS_CHECKLIST);
+        assert_eq!(flags("![pic](_attachments/a.png)"), HAS_IMAGE);
+        assert_eq!(flags("[report.pdf](_attachments/b.pdf)"), HAS_ATTACHMENT);
+        assert_eq!(flags("see https://example.com"), HAS_LINK);
+        assert_eq!(flags("```\n- [ ] not a todo\n```"), 0);
+        assert_eq!(flags("plain"), 0);
+    }
+}

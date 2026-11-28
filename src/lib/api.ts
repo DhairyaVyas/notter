@@ -85,6 +85,8 @@ export interface NoteMeta {
    *  Open it with `api.readLockedNote`, save with `api.saveLockedNote`
    *  (`api.saveNote` refuses locked notes). */
   locked: boolean
+  /** Content markers for has: filters (1 checklist, 2 unticked item, 4 image, 8 web link, 16 attachment). */
+  flags: number
 }
 
 export interface NoteDoc extends NoteMeta {

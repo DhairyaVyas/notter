@@ -16,7 +16,7 @@ use crate::library::NoteMeta;
 use crate::links::{self, Backlink, NoteLinks, OutgoingLink, TagCount};
 
 // 3: note links and tags (note_tags, note_links).
-const SCHEMA_VERSION: &str = "3";
+const SCHEMA_VERSION: &str = "4";
 
 pub struct Index {
     conn: Connection,
@@ -93,6 +93,7 @@ impl Index {
                 deleted INTEGER,
                 math INTEGER,
                 locked INTEGER NOT NULL DEFAULT 0,
+                flags INTEGER NOT NULL DEFAULT 0,
                 mtime INTEGER NOT NULL,
                 size INTEGER NOT NULL,
                 hash TEXT NOT NULL,
@@ -158,7 +159,7 @@ impl Index {
     /// Loads all note metadata and folders (used at startup).
     pub fn load(&self) -> Result<(Vec<NoteMeta>, Vec<String>)> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, path, folder, title, preview, created, updated, pinned, deleted, math, mtime, size, hash, locked FROM notes",
+            "SELECT id, path, folder, title, preview, created, updated, pinned, deleted, math, mtime, size, hash, locked, flags FROM notes",
         )?;
         let notes = stmt
             .query_map([], |r| {
@@ -177,6 +178,7 @@ impl Index {
                     size: r.get::<_, i64>(11)? as u64,
                     hash: r.get(12)?,
                     locked: r.get::<_, i64>(13)? != 0,
+                    flags: r.get::<_, i64>(14)? as u8,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -192,14 +194,14 @@ impl Index {
     /// Inserts or updates one note. `plain` is the body as plain text.
     pub fn upsert(&self, m: &NoteMeta, plain: &str) -> Result<()> {
         let mut stmt = self.conn.prepare_cached(
-            "INSERT INTO notes(id, path, folder, title, preview, created, updated, pinned, deleted, math, mtime, size, hash, body, title_f, body_f, locked)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+            "INSERT INTO notes(id, path, folder, title, preview, created, updated, pinned, deleted, math, mtime, size, hash, body, title_f, body_f, locked, flags)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
              ON CONFLICT(id) DO UPDATE SET
                 path=excluded.path, folder=excluded.folder, title=excluded.title, preview=excluded.preview,
                 created=excluded.created, updated=excluded.updated, pinned=excluded.pinned,
                 deleted=excluded.deleted, math=excluded.math, mtime=excluded.mtime, size=excluded.size,
                 hash=excluded.hash, body=excluded.body, title_f=excluded.title_f, body_f=excluded.body_f,
-                locked=excluded.locked",
+                locked=excluded.locked, flags=excluded.flags",
         )?;
         stmt.execute(params![
             m.id,
@@ -219,6 +221,7 @@ impl Index {
             fold(&m.title),
             fold(plain),
             m.locked as i64,
+            m.flags as i64,
         ])?;
         Ok(())
     }
@@ -580,6 +583,7 @@ mod tests {
             deleted: None,
             math: None,
             locked: false,
+            flags: 0,
             mtime: 0,
             size: 0,
             hash: String::new(),

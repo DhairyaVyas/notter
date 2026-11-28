@@ -95,11 +95,22 @@ function strip(line: string): string {
     .trim()
 }
 
-function derive(body: string): { title: string; preview: string } {
+function derive(body: string): { title: string; preview: string; flags: number } {
   const lines = body.split('\n').map(strip).filter(Boolean)
   // Previews show [[links]] as their text, like the Rust side.
   const shown = showLinks(body).split('\n').map(strip).filter(Boolean)
-  return { title: lines[0] ?? '', preview: shown.slice(1).join(' ').slice(0, 160) }
+  return { title: lines[0] ?? '', preview: shown.slice(1).join(' ').slice(0, 160), flags: contentFlags(body) }
+}
+
+/** Same markers as note::flags in Rust (has:checklist/todo/image/link/attachment). */
+function contentFlags(body: string): number {
+  let f = 0
+  if (/^\s*[-*+] \[[ xX]\]/m.test(body)) f |= 1
+  if (/^\s*[-*+] \[ \]/m.test(body)) f |= 2
+  if (/!\[[^\]]*\]\(/.test(body)) f |= 4
+  if (/https?:\/\/|www\./.test(body)) f |= 8
+  if (/(?<!!)\[[^\]]*\]\([^)]*_attachments\//.test(body)) f |= 16
+  return f
 }
 
 /** `[[Title|shown]]` -> `shown`, `[[Title]]` -> `Title`. */
@@ -588,7 +599,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
   restore_version: (a): NoteMeta => {
     const id = a.id as string
     const v = findVersion(id, a.ts as number)
-    const fields = { title: v.title, preview: v.locked ? '' : derive(v.body).preview, locked: v.locked, updated: Date.now() }
+    const fields = { title: v.title, preview: v.locked ? '' : derive(v.body).preview, flags: v.locked ? 0 : derive(v.body).flags, locked: v.locked, updated: Date.now() }
     if (!notes.has(id)) {
       // Deleted permanently: bring it back, same id, in its folder.
       const meta: NoteMeta = {

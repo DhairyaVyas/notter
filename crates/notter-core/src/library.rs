@@ -41,6 +41,8 @@ pub struct NoteMeta {
     /// Password-locked: the body is encrypted, `preview` is empty and only
     /// the title is searchable. Open it with [`Library::read_locked`].
     pub locked: bool,
+    /// What the note contains, for search filters like `has:todo`: see [`note::flags`].
+    pub flags: u8,
     #[serde(skip)]
     pub mtime: i64,
     #[serde(skip)]
@@ -898,6 +900,7 @@ impl Library {
             deleted: if in_trash { fm.deleted } else { None },
             math: fm.math,
             locked: fm.locked,
+            flags: if fm.locked { 0 } else { note::flags(body) },
             mtime,
             size,
             hash: content_hash(text),

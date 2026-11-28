@@ -633,9 +633,20 @@ class Store {
     if (seq === this.searchSeq) this.hits = hits
   }
 
-  /** Data the filters need beyond the note list (filled in by tags/content features). */
-  protected async filterContext(_tags: string[]): Promise<FilterContext> {
-    return {}
+  /** Data the filters need beyond the note list: notes having each #tag, and content markers. */
+  protected async filterContext(tags: string[]): Promise<FilterContext> {
+    const tagged = new Map<string, Set<string>>()
+    await Promise.all(
+      tags.map(async (t) => tagged.set(t, new Set((await api.notesWithTag(t).catch(() => [])) as string[]))),
+    )
+    const bits: Record<string, number> = { checklist: 1, todo: 2, image: 4, link: 8, attachment: 16 }
+    return {
+      tagged: (t) => tagged.get(t),
+      has: (id, what) => {
+        const m = this.notes.get(id)
+        return m ? (m.flags & (bits[what] ?? 0)) !== 0 : undefined
+      },
+    }
   }
 
   /** Remembers a search that led somewhere (shown under the search box). */

@@ -8,7 +8,7 @@ const DAY = 86_400_000
 function note(p: Partial<NoteMeta>): NoteMeta {
   return {
     id: 'a', path: 'a.md', folder: '', title: 'A', preview: '', created: NOW, updated: NOW,
-    pinned: false, deleted: null, math: null, locked: false, ...p,
+    pinned: false, deleted: null, math: null, locked: false, flags: 0, ...p,
   }
 }
 

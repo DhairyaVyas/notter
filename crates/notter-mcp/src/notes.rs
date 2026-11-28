@@ -269,6 +269,7 @@ mod tests {
             deleted: None,
             math: None,
             locked: false,
+            flags: 0,
             mtime: 0,
             size: 0,
             hash: String::new(),
