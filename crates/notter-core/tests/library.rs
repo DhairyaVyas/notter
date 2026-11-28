@@ -585,4 +585,166 @@ mod locked {
         assert!(l.has_locked_notes());
         assert_eq!(l.locked_key_info(&c).unwrap(), other.sealing().unwrap().info());
     }
+
+    // -- the session (what the app's commands do) ---------------------------------
+
+    use notter_core::lock::Session;
+
+    fn session(path: &Path) -> Session {
+        Session::new(path, lock::Verifier::load(path).unwrap()).with_params(FAST)
+    }
+
+    fn pw(s: &str) -> Secret {
+        Secret::from(s)
+    }
+
+    /// Keys made one after the other must have distinct creation times.
+    fn tick() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    #[test]
+    fn session_on_one_device() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut l = lib(tmp.path());
+        let path = tmp.path().join("data/lock.json");
+        let mut s = session(&path);
+        let id = l.create("", "# Vault\n\nsecret\n").unwrap().id;
+
+        // Nothing set up yet.
+        assert!(!s.has_verifier() && !s.is_unlocked());
+        assert!(s.unlock(&pw("x"), &l.locked_key_infos(), None).unwrap_err().to_string().contains("No password"));
+        assert!(s.ensure_unlocked(Some(&pw("x")), || l.locked_key_infos()).is_err());
+        assert!(matches!(s.ensure_unlocked(None, Vec::new), Err(Error::Auth(_))));
+
+        // Setup unlocks the session; the check is on disk, without the password.
+        assert!(matches!(s.set_password(pw("  "), "", false), Err(Error::Invalid(_))));
+        s.set_password(pw("pw"), " the usual ", false).unwrap();
+        assert!(s.is_unlocked() && s.has_verifier());
+        assert_eq!(s.hint(), Some("the usual"));
+        assert!(path.exists());
+        assert!(s.set_password(pw("other"), "", false).unwrap_err().to_string().contains("already set"));
+        assert!(!s.ensure_unlocked(None, || unreachable!()).unwrap());
+        l.lock_note(&id, s.ring()).unwrap();
+        let info = l.locked_key_info(&id).unwrap();
+
+        // Lock now: the password is needed again, and a typo changes nothing.
+        s.lock();
+        assert!(!s.is_unlocked());
+        assert!(matches!(s.ensure_key(&info, None, || unreachable!()), Err(Error::Auth(_))));
+        let e = s.ensure_key(&info, Some(&pw("typo")), || l.locked_key_infos()).unwrap_err();
+        assert_eq!(e.to_string(), "Wrong password.");
+        assert!(s.ensure_unlocked(Some(&pw("typo")), || l.locked_key_infos()).is_err());
+        assert!(!s.is_unlocked());
+        assert!(s.ensure_key(&info, Some(&pw("pw")), || l.locked_key_infos()).unwrap(), "unlocked by this call");
+        assert_eq!(l.read_locked(&id, s.ring()).unwrap().body, "# Vault\n\nsecret\n");
+        assert!(!s.ensure_key(&info, None, || unreachable!()).unwrap(), "already there");
+
+        // Idle timeout.
+        assert!(!s.expire_if_idle(std::time::Duration::from_secs(60)));
+        assert!(s.expire_if_idle(std::time::Duration::ZERO));
+        assert!(!s.is_unlocked());
+
+        // After a restart: the check is read back from disk.
+        let mut s = session(&path);
+        assert!(s.has_verifier() && !s.is_unlocked());
+        assert_eq!(s.hint(), Some("the usual"));
+        assert!(!s.unlock(&pw("nope"), &l.locked_key_infos(), None).unwrap());
+        assert!(s.unlock(&pw("pw"), &l.locked_key_infos(), None).unwrap());
+    }
+
+    #[test]
+    fn sessions_across_devices_and_password_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        // One notes folder stands in for synced files; each device has its own lock.json.
+        let mut l = lib(tmp.path());
+        let (path_a, path_b) = (tmp.path().join("a/lock.json"), tmp.path().join("b/lock.json"));
+        let notes = |l: &Library| l.locked_key_infos();
+
+        // A note locked long ago with a password nobody uses any more.
+        let mut ancient = ring("zero");
+        let old_note = l.create("", "# Old\n\nold secret\n").unwrap().id;
+        l.lock_note(&old_note, &mut ancient).unwrap();
+        tick();
+
+        // Device A sets up "one" and locks two notes.
+        let mut a = session(&path_a);
+        a.set_password(pw("one"), "hint A", false).unwrap();
+        let n1 = l.create("", "# One\n\nfirst\n").unwrap().id;
+        let n2 = l.create("", "# Two\n\nsecond\n").unwrap().id;
+        l.lock_note(&n1, a.ring()).unwrap();
+        l.lock_note(&n2, a.ring()).unwrap();
+        let info1 = l.locked_key_info(&n1).unwrap();
+
+        // Device B has no check yet: the first password that opens a note becomes its password.
+        let mut b = session(&path_b);
+        assert!(!b.unlock(&pw("wrong"), &notes(&l), None).unwrap());
+        assert!(!path_b.exists());
+        assert!(b.ensure_key(&info1, Some(&pw("one")), || notes(&l)).unwrap());
+        assert!(b.has_verifier() && b.is_unlocked() && path_b.exists());
+        assert_eq!(b.hint(), None);
+        assert_eq!(l.read_locked(&n1, b.ring()).unwrap().body, "# One\n\nfirst\n");
+        let n3 = l.create("", "# Three\n\nthird\n").unwrap().id;
+        l.lock_note(&n3, b.ring()).unwrap();
+        tick();
+
+        // A changes the password: everything "one" opens moves to "two".
+        a.lock();
+        let r = a
+            .change_password(pw("one"), pw("two"), "hint 2", &notes(&l), |src, key| l.reencrypt_locked(src, key))
+            .unwrap();
+        assert_eq!(r.reencrypted, 3);
+        assert_eq!(r.skipped, vec![old_note.clone()]);
+        assert!(a.is_unlocked());
+        assert_eq!(a.hint(), Some("hint 2"));
+        assert_eq!(l.read_locked(&n3, a.ring()).unwrap().body, "# Three\n\nthird\n");
+        assert!(matches!(
+            a.change_password(pw("one"), pw("x"), "", &notes(&l), |_, _| Ok(())),
+            Err(Error::Auth(_))
+        ));
+
+        // B still has "one" on file. The newer "two" replaces it…
+        b.lock();
+        assert!(b.unlock(&pw("two"), &notes(&l), None).unwrap());
+        assert_eq!(l.read_locked(&n2, b.ring()).unwrap().body, "# Two\n\nsecond\n");
+        // …and the older "one" can't come back.
+        b.lock();
+        assert!(!b.unlock(&pw("one"), &notes(&l), None).unwrap());
+
+        // The skipped note: its own password opens it without unlocking the session…
+        a.lock();
+        let info_old = l.locked_key_info(&old_note).unwrap();
+        assert!(!a.ensure_key(&info_old, Some(&pw("zero")), || notes(&l)).unwrap());
+        assert!(!a.is_unlocked());
+        assert_eq!(l.read_locked(&old_note, a.ring()).unwrap().body, "# Old\n\nold secret\n");
+        l.save_locked(&old_note, "# Old\n\nedited\n", a.ring()).unwrap();
+        assert!(matches!(l.read_locked(&n1, a.ring()), Err(Error::Auth(_))), "other notes stay locked");
+        // …and while unlocked, it asks for its own password.
+        a.lock();
+        assert!(a.unlock(&pw("two"), &notes(&l), None).unwrap());
+        let e = a.ensure_key(&info_old, None, || unreachable!()).unwrap_err();
+        assert!(e.to_string().contains("different password"));
+        let e = a.ensure_key(&info_old, Some(&pw("two")), || unreachable!()).unwrap_err();
+        assert!(e.to_string().contains("different password"));
+        assert!(!a.ensure_key(&info_old, Some(&pw("zero")), || unreachable!()).unwrap());
+        assert_eq!(l.read_locked(&old_note, a.ring()).unwrap().body, "# Old\n\nedited\n");
+        tick();
+
+        // A note that already uses the new password (another device changed first)
+        // is re-encrypted, not skipped.
+        let mut elsewhere = ring("three");
+        let n4 = l.create("", "# Four\n").unwrap().id;
+        l.lock_note(&n4, &mut elsewhere).unwrap();
+        tick();
+        let r = a
+            .change_password(pw("two"), pw("three"), "", &notes(&l), |src, key| l.reencrypt_locked(src, key))
+            .unwrap();
+        assert_eq!(r.reencrypted, 4);
+        assert_eq!(r.skipped, vec![old_note.clone()]);
+        let mut c = session(&path_a);
+        assert!(c.unlock(&pw("three"), &notes(&l), None).unwrap());
+        for id in [&n1, &n2, &n3, &n4] {
+            l.read_locked(id, c.ring()).unwrap();
+        }
+    }
 }

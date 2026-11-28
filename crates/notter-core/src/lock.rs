@@ -53,7 +53,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine;
@@ -820,7 +820,9 @@ pub struct KeyRing {
     password: Option<Secret>,
     sealing: Option<Arc<LockKey>>,
     keys: HashMap<KeySpec, Arc<LockKey>>,
-    last_used: Option<Instant>,
+    /// Last activity, on the monotonic clock and the wall clock (the
+    /// monotonic one stops while a phone sleeps).
+    last_used: Option<(Instant, SystemTime)>,
 }
 
 impl std::fmt::Debug for KeyRing {
@@ -842,6 +844,15 @@ impl KeyRing {
     pub fn unlocked(password: Secret, key: LockKey) -> Self {
         let mut ring = Self::new();
         ring.unlock(password, key);
+        ring
+    }
+
+    /// A ring that derives keys from `password` on demand but can't make new
+    /// locks (no sealing key). Used to re-encrypt notes on a password change.
+    pub fn for_reading(password: Secret) -> Self {
+        let mut ring = Self::new();
+        ring.password = Some(password);
+        ring.touch();
         ring
     }
 
@@ -875,20 +886,27 @@ impl KeyRing {
 
     /// Records locked-note activity (restarts the idle timer).
     pub fn touch(&mut self) {
-        self.touch_at(Instant::now());
+        self.touch_at(Instant::now(), SystemTime::now());
     }
 
-    pub fn touch_at(&mut self, now: Instant) {
+    pub fn touch_at(&mut self, now: Instant, wall: SystemTime) {
         if self.is_active() {
-            self.last_used = Some(now);
+            self.last_used = Some((now, wall));
         }
     }
 
     /// Locks if nothing happened for `timeout`. Returns true if it just locked.
-    pub fn expire_if_idle(&mut self, now: Instant, timeout: Duration) -> bool {
-        let idle = self
-            .last_used
-            .is_none_or(|t| now.saturating_duration_since(t) >= timeout);
+    pub fn expire_if_idle(&mut self, timeout: Duration) -> bool {
+        self.expire_if_idle_at(Instant::now(), SystemTime::now(), timeout)
+    }
+
+    /// [`KeyRing::expire_if_idle`] with given clocks: idle if either clock
+    /// says `timeout` has passed.
+    pub fn expire_if_idle_at(&mut self, now: Instant, wall: SystemTime, timeout: Duration) -> bool {
+        let idle = self.last_used.is_none_or(|(t, w)| {
+            now.saturating_duration_since(t) >= timeout
+                || wall.duration_since(w).unwrap_or_default() >= timeout
+        });
         if self.is_active() && idle {
             self.lock();
             true
@@ -949,6 +967,301 @@ impl KeySource for KeyRing {
 
     fn sealing_key(&mut self) -> Result<Arc<LockKey>> {
         self.sealing.clone().ok_or_else(session_locked)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Session: the key ring plus this device's password check
+// ---------------------------------------------------------------------------
+
+pub const NO_PASSWORD: &str = "No password has been set up for locked notes yet.";
+
+fn no_password() -> Error {
+    Error::Invalid(NO_PASSWORD.into())
+}
+
+fn is_blank(s: &Secret) -> bool {
+    s.as_bytes().iter().all(u8::is_ascii_whitespace)
+}
+
+/// Key source for a password change: the old password, then the new one for
+/// notes that already use it (locked on another device that changed first).
+struct OldOrNew<'a> {
+    old: &'a mut KeyRing,
+    new: &'a mut KeyRing,
+}
+
+impl KeySource for OldOrNew<'_> {
+    fn key_for(&mut self, info: &KeyInfo) -> Result<Arc<LockKey>> {
+        match self.old.key_for(info) {
+            Err(Error::Auth(_)) => self.new.key_for(info),
+            r => r,
+        }
+    }
+
+    fn sealing_key(&mut self) -> Result<Arc<LockKey>> {
+        self.old.sealing_key()
+    }
+}
+
+/// Everything one device keeps about locked notes: the key ring (memory
+/// only) and the password check (`lock.json` in the app's data folder).
+///
+/// * One password for all locked notes. Entering it unlocks them all until
+///   [`Session::lock`], the app quits, or [`IDLE_TIMEOUT`] without activity.
+/// * The check makes sure a typo can't create a second password. Without a
+///   check yet (locked notes synced from another device), the first password
+///   that opens a locked note becomes this device's password; a password set
+///   or changed more recently on another device replaces it the same way.
+/// * A note locked with some other (e.g. older) password can still be opened
+///   with that password; its key is kept until the session locks.
+pub struct Session {
+    path: std::path::PathBuf,
+    verifier: Option<Verifier>,
+    ring: KeyRing,
+    params: KdfParams,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("path", &self.path)
+            .field("has_verifier", &self.verifier.is_some())
+            .field("ring", &self.ring)
+            .finish()
+    }
+}
+
+impl Session {
+    /// `verifier` is what [`Verifier::load`] read from `path`.
+    pub fn new(path: impl Into<std::path::PathBuf>, verifier: Option<Verifier>) -> Self {
+        Session {
+            path: path.into(),
+            verifier,
+            ring: KeyRing::new(),
+            params: KdfParams::DEFAULT,
+        }
+    }
+
+    /// Argon2 settings for new passwords (tests use cheap ones).
+    pub fn with_params(mut self, params: KdfParams) -> Self {
+        self.params = params;
+        self
+    }
+
+    /// The keys, for [`crate::Library`]'s locked-note methods.
+    pub fn ring(&mut self) -> &mut KeyRing {
+        &mut self.ring
+    }
+
+    pub fn is_unlocked(&self) -> bool {
+        self.ring.is_unlocked()
+    }
+
+    /// This device has a password check.
+    pub fn has_verifier(&self) -> bool {
+        self.verifier.is_some()
+    }
+
+    pub fn hint(&self) -> Option<&str> {
+        self.verifier
+            .as_ref()
+            .map(|v| v.hint.as_str())
+            .filter(|h| !h.is_empty())
+    }
+
+    /// "Lock now".
+    pub fn lock(&mut self) {
+        self.ring.lock();
+    }
+
+    /// Records locked-note activity.
+    pub fn touch(&mut self) {
+        self.ring.touch();
+    }
+
+    /// Locks after `timeout` without activity. True if it just locked.
+    pub fn expire_if_idle(&mut self, timeout: Duration) -> bool {
+        self.ring.expire_if_idle(timeout)
+    }
+
+    fn verifier_info(&self) -> Result<Option<KeyInfo>> {
+        self.verifier.as_ref().map(Verifier::key_info).transpose()
+    }
+
+    fn adopt(&mut self, key: &LockKey, hint: &str) -> Result<()> {
+        let v = Verifier::new(key, hint);
+        v.save(&self.path)?;
+        self.verifier = Some(v);
+        Ok(())
+    }
+
+    /// First-time setup. `has_locked_notes`: the library already has locked
+    /// notes (from another device), so a password already exists.
+    /// Leaves the session unlocked.
+    pub fn set_password(
+        &mut self,
+        password: Secret,
+        hint: &str,
+        has_locked_notes: bool,
+    ) -> Result<()> {
+        if is_blank(&password) {
+            return Err(Error::Invalid("Please enter a password.".into()));
+        }
+        if self.verifier.is_some() || has_locked_notes {
+            return Err(Error::Invalid(
+                "A password for locked notes is already set.".into(),
+            ));
+        }
+        let key = LockKey::generate(password.as_bytes(), self.params)?;
+        self.adopt(&key, hint)?;
+        self.ring.unlock(password, key);
+        Ok(())
+    }
+
+    /// Checks a typed password (`notes`: the keys of all locked notes) and
+    /// unlocks the session with it. `Ok(false)`: wrong password.
+    pub fn unlock(
+        &mut self,
+        password: &Secret,
+        notes: &[KeyInfo],
+        prefer: Option<&KeyInfo>,
+    ) -> Result<bool> {
+        let verifier = self.verifier_info()?;
+        if verifier.is_none() && notes.is_empty() {
+            return Err(no_password());
+        }
+        let Some(r) = resolve_password(password.as_bytes(), verifier.as_ref(), notes, prefer)?
+        else {
+            return Ok(false);
+        };
+        if r.adopted {
+            // No hint: one on file belonged to the replaced password.
+            self.adopt(&r.key, "")?;
+        }
+        self.ring.unlock(password.clone(), r.key);
+        Ok(true)
+    }
+
+    /// For locking a note: unlocks with `password` unless already unlocked.
+    /// `notes` is only called when needed. True if this unlocked the session.
+    pub fn ensure_unlocked(
+        &mut self,
+        password: Option<&Secret>,
+        notes: impl FnOnce() -> Vec<KeyInfo>,
+    ) -> Result<bool> {
+        if self.ring.is_unlocked() {
+            return Ok(false);
+        }
+        let Some(pw) = password else {
+            return Err(session_locked());
+        };
+        if self.unlock(pw, &notes(), None)? {
+            Ok(true)
+        } else {
+            Err(wrong_password())
+        }
+    }
+
+    /// Makes sure the ring holds the key a note needs (`info`), using
+    /// `password` while the session is locked, or when the note was locked
+    /// with another password. `notes` is only called when needed. True if
+    /// this unlocked the session.
+    pub fn ensure_key(
+        &mut self,
+        info: &KeyInfo,
+        password: Option<&Secret>,
+        notes: impl FnOnce() -> Vec<KeyInfo>,
+    ) -> Result<bool> {
+        if self.ring.cached(info).is_some() {
+            return Ok(false);
+        }
+        let mut unlocked_now = false;
+        if !self.ring.is_unlocked() {
+            let Some(pw) = password else {
+                return Err(session_locked());
+            };
+            if self.unlock(pw, &notes(), Some(info))? {
+                unlocked_now = true;
+            } else if self.try_own(info, pw)? {
+                // Not this device's password, but the one this note uses.
+                return Ok(false);
+            } else {
+                return Err(wrong_password());
+            }
+        }
+        match self.ring.key_for(info) {
+            Ok(_) => Ok(unlocked_now),
+            Err(Error::Auth(msg)) => {
+                // The session's password doesn't open this note: try the one typed.
+                let same = password
+                    .zip(self.ring.password.as_ref())
+                    .is_some_and(|(a, b)| a.as_bytes() == b.as_bytes());
+                match password {
+                    Some(pw) if !same && self.try_own(info, pw)? => Ok(unlocked_now),
+                    _ => Err(Error::Auth(msg)),
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Does `password` open notes made with `info`? Then keep its key.
+    fn try_own(&mut self, info: &KeyInfo, password: &Secret) -> Result<bool> {
+        let key = LockKey::derive(password.as_bytes(), info.spec)?;
+        if key.opens(info) {
+            self.ring.remember(key);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Changes the password. `old` must be the current one (checked like
+    /// [`Session::unlock`]); `notes` are the keys of all locked notes.
+    /// `reencrypt` (normally [`crate::Library::reencrypt_locked`]) gets a key
+    /// source that opens what the old password, or already the new one,
+    /// opens, and the new key. Every key is derived before `reencrypt` runs,
+    /// so it can hold the library lock without waiting for Argon2.
+    /// Leaves the session unlocked with the new password.
+    pub fn change_password<T>(
+        &mut self,
+        old: Secret,
+        new: Secret,
+        hint: &str,
+        notes: &[KeyInfo],
+        reencrypt: impl FnOnce(&mut dyn KeySource, &LockKey) -> Result<T>,
+    ) -> Result<T> {
+        if is_blank(&new) {
+            return Err(Error::Invalid("Please enter a new password.".into()));
+        }
+        let verifier = self.verifier_info()?;
+        if verifier.is_none() && notes.is_empty() {
+            return Err(no_password());
+        }
+        let Some(r) = resolve_password(old.as_bytes(), verifier.as_ref(), notes, None)? else {
+            return Err(Error::Auth("The current password is wrong.".into()));
+        };
+        let new_key = LockKey::generate(new.as_bytes(), self.params)?;
+        let mut old_ring = KeyRing::unlocked(old, r.key);
+        let mut new_ring = KeyRing::for_reading(new.clone());
+        for info in notes {
+            if old_ring.key_for(info).is_err() {
+                let _ = new_ring.key_for(info);
+            }
+        }
+        // The new check goes first: if the app stops half-way, notes not yet
+        // re-encrypted still open with the old password (as "a different password").
+        self.adopt(&new_key, hint)?;
+        let out = reencrypt(
+            &mut OldOrNew {
+                old: &mut old_ring,
+                new: &mut new_ring,
+            },
+            &new_key,
+        );
+        self.ring.unlock(new, new_key);
+        out
     }
 }
 
@@ -1308,16 +1621,46 @@ mod tests {
         assert!(ring.key_for(&foreign.info()).is_ok());
 
         // Idle timeout.
-        let t0 = Instant::now();
-        ring.touch_at(t0);
-        assert!(!ring.expire_if_idle(t0 + IDLE_TIMEOUT - Duration::from_secs(1), IDLE_TIMEOUT));
+        let (t0, w0) = (Instant::now(), SystemTime::now());
+        let almost = IDLE_TIMEOUT - Duration::from_secs(1);
+        ring.touch_at(t0, w0);
+        assert!(!ring.expire_if_idle_at(t0 + almost, w0 + almost, IDLE_TIMEOUT));
         assert!(ring.is_unlocked());
-        assert!(ring.expire_if_idle(t0 + IDLE_TIMEOUT, IDLE_TIMEOUT));
+        // Activity restarts the timer.
+        ring.touch_at(t0 + almost, w0 + almost);
+        assert!(!ring.expire_if_idle_at(t0 + IDLE_TIMEOUT, w0 + IDLE_TIMEOUT, IDLE_TIMEOUT));
+        assert!(ring.expire_if_idle_at(
+            t0 + almost + IDLE_TIMEOUT,
+            w0 + almost + IDLE_TIMEOUT,
+            IDLE_TIMEOUT
+        ));
         assert!(!ring.is_unlocked() && !ring.is_active());
         assert!(ring.key_for(&info).is_err());
         assert!(
-            !ring.expire_if_idle(t0 + IDLE_TIMEOUT * 2, IDLE_TIMEOUT),
+            !ring.expire_if_idle_at(t0 + IDLE_TIMEOUT * 3, w0 + IDLE_TIMEOUT * 3, IDLE_TIMEOUT),
             "already locked"
         );
+        // A phone that slept: the monotonic clock barely moved, the wall clock did.
+        let mut ring = KeyRing::unlocked(Secret::from("pw"), key("pw"));
+        ring.touch_at(t0, w0);
+        assert!(ring.expire_if_idle_at(
+            t0 + Duration::from_secs(5),
+            w0 + IDLE_TIMEOUT,
+            IDLE_TIMEOUT
+        ));
+        // A ring with keys for single notes only also expires.
+        let mut ring = KeyRing::new();
+        ring.remember(key("pw"));
+        assert!(ring.is_active() && !ring.is_unlocked());
+        assert!(ring.expire_if_idle_at(
+            Instant::now() + IDLE_TIMEOUT,
+            SystemTime::now() + IDLE_TIMEOUT,
+            IDLE_TIMEOUT
+        ));
+        assert!(!ring.is_active());
+        // Read-only rings derive keys but can't lock new notes.
+        let mut reader = KeyRing::for_reading(Secret::from("pw"));
+        assert!(reader.key_for(&other.info()).is_ok());
+        assert!(reader.sealing_key().is_err());
     }
 }
