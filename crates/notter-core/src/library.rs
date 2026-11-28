@@ -140,7 +140,7 @@ pub type StatSnapshot = HashMap<String, (i64, u64)>;
 
 pub struct Library {
     root: PathBuf,
-    index: Index,
+    pub(crate) index: Index,
     notes: HashMap<String, NoteMeta>,
     folders: BTreeSet<String>,
 }
@@ -835,6 +835,8 @@ impl Library {
             return Ok(None);
         }
         self.index.upsert(&meta, &index_text(&fm, &parsed.body))?;
+        self.index
+            .set_links(&meta, &crate::links::of_note(&fm, &parsed.body))?;
         self.notes.insert(id.clone(), meta);
         Ok(Some(id))
     }
@@ -905,6 +907,8 @@ impl Library {
         let md = fs::metadata(&abs)?;
         let meta = self.build_meta(id, path, fm, body, text, mtime_ms(&md), md.len());
         self.index.upsert(&meta, &index_text(fm, body))?;
+        self.index
+            .set_links(&meta, &crate::links::of_note(fm, body))?;
         self.notes.insert(id.to_string(), meta.clone());
         Ok(meta)
     }

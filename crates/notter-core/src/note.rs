@@ -458,7 +458,9 @@ pub fn derive_title(body: &str) -> String {
 
 /// One line of preview text: the first text after the title line.
 pub fn derive_preview(body: &str) -> String {
-    let mut lines = text_lines(body).skip(1);
+    // [[Note links]] read as their text ("see [[Plan|the plan]]" -> "see the plan").
+    let body = crate::links::shown_text(body);
+    let mut lines = text_lines(&body).skip(1);
     let mut out = String::new();
     for l in lines.by_ref() {
         if !out.is_empty() {

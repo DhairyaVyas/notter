@@ -32,6 +32,18 @@ deliberately common: half of all notes match most queries, the worst case for ra
 | Search (5,000 hits) | 11–18 ms avg, 22 ms worst |
 | Save a note | 2.9 ms |
 
+Links and tags (0.3; about half the generated notes have `#tags` from 13 nested
+names and a third have `[[links]]` to earlier notes):
+
+| What | Result |
+|---|---|
+| All tags with counts (`tags()`, 15 tags) | 0.9 ms avg, 1.3 ms worst |
+| Notes with a tag (2,428 notes for `#work` and its nested tags) | 1.2 ms |
+| Backlinks of a note | 0.04 ms |
+| Resolve a `[[link]]`, links of a note | 0.01–0.02 ms |
+| Finding links and tags in all 10,000 notes (part of the first index build) | 44 ms |
+| First index build | 2.7 s (2.4–2.5 s before links and tags; disk-bound and noisy) |
+
 ## Notes
 
 - The app opens the cached index before showing the window, so start-up does not
