@@ -273,7 +273,9 @@
 
     <section>
       <h3>About</h3>
-      <p class="muted">{store.info?.name} {store.info?.version}</p>
+      <p class="muted">
+        {store.info?.name} {store.info?.version}{#if store.startupMs} · started in {store.startupMs} ms{/if}
+      </p>
       {#if store.info?.canChooseFolder}
         <div class="row">
           <button class="secondary small" onclick={checkUpdates}>Check for Updates</button>

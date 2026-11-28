@@ -116,7 +116,7 @@ export async function fileUrl(path: string): Promise<string> {
 
 export const api = {
   bootstrap: () => call<Bootstrap>('bootstrap'),
-  frontendReady: () => call<void>('frontend_ready'),
+  frontendReady: () => call<number>('frontend_ready'),
   setNotesFolder: (path: string) => call<Snapshot>('set_notes_folder', { path }),
   updateSettings: (patch: Partial<Settings> | Record<string, unknown>) =>
     call<Settings>('update_settings', { patch }),

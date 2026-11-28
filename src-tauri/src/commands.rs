@@ -86,8 +86,11 @@ pub async fn bootstrap(app: AppHandle, state: State<'_, AppState>) -> CmdResult<
 }
 
 /// Shows the window once the UI has drawn (avoids a blank flash at startup).
+/// Returns how long start-up took, in milliseconds.
 #[tauri::command]
-pub async fn frontend_ready(app: AppHandle) -> CmdResult<()> {
+pub async fn frontend_ready(app: AppHandle) -> CmdResult<u64> {
+    let elapsed = crate::STARTED.get().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
+    log::info!("ready {elapsed} ms after start");
     #[cfg(desktop)]
     if let Some(w) = app.get_webview_window("main") {
         if !w.is_visible().unwrap_or(true) {
@@ -96,7 +99,7 @@ pub async fn frontend_ready(app: AppHandle) -> CmdResult<()> {
         }
     }
     let _ = app;
-    Ok(())
+    Ok(elapsed)
 }
 
 #[tauri::command]

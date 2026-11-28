@@ -26,7 +26,12 @@
       .catch((e) => (failed = String(e)))
       .finally(async () => {
         await tick()
-        requestAnimationFrame(() => void api.frontendReady().catch(() => {}))
+        requestAnimationFrame(() =>
+          void api
+            .frontendReady()
+            .then((ms) => (store.startupMs = ms))
+            .catch(() => {}),
+        )
       })
 
     // Save pending edits whenever the app goes to the background or closes.

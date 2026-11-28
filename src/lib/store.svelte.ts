@@ -96,6 +96,8 @@ class Store {
   dialog = $state<DialogRequest | null>(null)
   moveTarget = $state<string | null>(null)
   settingsOpen = $state(false)
+  /** Milliseconds from launch until the first screen was ready. */
+  startupMs = $state<number | null>(null)
   findOpen = $state(false)
   /** Set by the search box so shortcuts can focus it. */
   focusSearch: (() => void) | null = null

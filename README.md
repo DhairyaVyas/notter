@@ -1,75 +1,211 @@
 # Notter
 
 A calm, fast notes app for Windows, macOS, Linux and Android.
-Your notes are plain Markdown (`.md`) files in a normal folder, so you can open,
-back up, or move them with any other program.
 
-> **Status:** in development, Milestone 1 of 8 (app skeleton).
-> The full plan is in [docs/SPEC.md](docs/SPEC.md).
+- **Your notes are plain files.** Every note is a Markdown (`.md`) file in a normal
+  folder. Folders in the app are real folders on disk. You can open, back up or move
+  them with any other program, and later point an AI tool at the same folder.
+- **Fast.** Opens instantly, searches 10,000 notes in about 15 ms, and never makes
+  typing lag (see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
+- **Math notes.** End a line with `=` and the answer appears in light grey. Press Tab to keep it.
+- **Free sync** between your devices through your own storage (Cloudflare R2 or WebDAV), with
+  optional end-to-end encryption.
+
+The full product spec is in [docs/SPEC.md](docs/SPEC.md).
 
 ---
 
-## Using it
+## Installing
 
-### Try the current development version on Windows
+Notter isn't signed with a paid developer certificate, so each system shows a warning
+the first time. That's expected; here's how to get past it safely.
 
-The development version is called **Notter Dev**. It has its own name and its own
-data folder, so it can never touch the real app's notes.
+Download the file for your system from the **Releases** page of this repository.
 
-1. Open File Explorer.
-2. Go to your user folder (`C:\Users\<your name>`) and open the **NotterDev** folder.
-3. Double-click **Notter Dev.exe**.
+### Windows
+1. Download `Notter_x.y.z_x64-setup.exe` (or the `.msi`).
+2. Double-click it. If Windows shows **"Windows protected your PC"**, click **More info** → **Run anyway**.
+3. Notter installs for your user account and appears in the Start menu.
 
-### Installing the real app
+### macOS (Apple Silicon and Intel)
+1. Download `Notter_x.y.z_universal.dmg`, open it, and drag **Notter** into **Applications**.
+2. The first time, **right-click** Notter in Applications → **Open** → **Open**.
+   (Or open **System Settings → Privacy & Security** and click **Open Anyway**.)
+3. If macOS says the app **"is damaged and can't be opened"**, open the **Terminal** app,
+   paste this line and press Enter, then open Notter again:
+   ```
+   xattr -cr /Applications/Notter.app
+   ```
 
-Installers for every platform (Windows, macOS, Linux, Android) arrive in
-Milestone 7, together with plain-English steps for each one.
+### Linux
+- **AppImage** (any distribution): download `Notter_x.y.z_amd64.AppImage`, right-click → Properties →
+  allow executing as a program (or run `chmod +x Notter_*.AppImage`), then double-click it.
+  On Ubuntu 24.04+ you may first need `sudo apt install libfuse2t64`.
+- **Debian/Ubuntu package**: `sudo apt install ./Notter_x.y.z_amd64.deb`
+
+### Android
+1. On your phone, open the Releases page and download `Notter_x.y.z_android.apk`.
+2. Tap the downloaded file. Android asks to allow installing apps from your browser (or Files app):
+   tap **Settings**, turn on **Allow from this source**, go back and tap **Install**.
+3. If Google Play Protect warns about an unknown app, tap **More details → Install anyway**.
+
+### Updates
+- **Windows, macOS, Linux AppImage**: Notter checks for updates on its own and tells you when one
+  is ready. You can also use **Settings → Check for Updates**.
+- **Android and the Linux .deb**: download the new file from Releases and install it over the old one.
+  Your notes stay.
+
+---
+
+## Using Notter
+
+| Action | Windows / Linux | Mac |
+|---|---|---|
+| New note | Ctrl+N | ⌘N |
+| Find in this note | Ctrl+F | ⌘F |
+| Search all notes | Ctrl+Shift+F | ⌘⇧F |
+| Checklist | Ctrl+Shift+L | ⌘⇧L |
+| Bold / Italic / Underline | Ctrl+B / I / U | ⌘B / I / U |
+| Undo / Redo | Ctrl+Z / Ctrl+Shift+Z | ⌘Z / ⌘⇧Z |
+| Settings | Ctrl+, | ⌘, |
+| Delete selected note (from the list) | Delete | ⌘⌫ |
+
+- **The first line is the title.** It's shown large and bold, and the note's file is named after it.
+- **Folders:** click the folder icon next to "Folders". Right-click a folder to rename, nest or delete it.
+  Drag notes onto folders to move them, or drag a folder onto another folder to nest it.
+- **Pin** a note from its ••• menu or by right-clicking it; pinned notes stay on top.
+- **Recently Deleted** keeps deleted notes for 30 days. Open one to restore it.
+- **On a phone:** swipe a note right to pin it, left to delete it. The back gesture goes back.
+- **Math:** `rent = 1450`, `food = 600`, then `rent + food =` shows `2050`. Also units
+  (`5 km to miles =`), percentages (`15% of 80 =`, `80 + 15% =`), functions (`sqrt(2) =`),
+  and currencies (`100 USD to EUR =`, using daily rates that keep working offline). Press **Tab**
+  to write a result into the note. Turn math off in Settings, or for one note in its ••• menu.
+
+### Where your notes are
+- **Desktop:** the folder you chose on first start (default: `Documents/Notter`).
+  Use **Settings → Show Notes Folder** to open it. You can change it anytime.
+- **Android:** inside the app's private storage. Use **Settings → Export Everything as .zip**
+  to save or share a copy.
+
+Each note looks like this on disk. Only the few lines at the top are added by the app:
+
+```markdown
+---
+id: 01JDX3Z5V6K8M9N0P1Q2R3S4T5
+created: 2026-11-28T09:30:12Z
+updated: 2026-11-28T09:31:00Z
+pinned: false
+---
+# Shopping
+
+- [ ] Milk
+- [x] Coffee
+```
+
+- Images go in `_attachments` and are linked with normal relative Markdown links.
+- Deleted notes are moved to the hidden `.trash` folder.
+- If another program (a text editor, an AI tool) changes or adds files, Notter notices within a second.
+- The search index and settings are kept separately in the app's own data folder and are rebuilt automatically.
+
+---
+
+## Setting up sync (free)
+
+Sync keeps notes identical on all your devices. It uses storage **you** own; there's no
+Notter server. In the storage, your notes are plain `.md` files you can download any time
+(unless you turn on encryption).
+
+### Option 1: Cloudflare R2 (recommended, free up to 10 GB)
+1. Go to **dash.cloudflare.com** and create a free account.
+2. In the left menu open **R2 Object Storage**. The first time, Cloudflare asks you to activate R2
+   and add a payment method. The free plan covers far more than notes need, so you won't be charged.
+3. Click **Create bucket**, name it (e.g. `my-notes`), keep the defaults, and click **Create bucket**.
+4. Back on **R2 Object Storage**, click **Manage API tokens** → **Create API token**.
+   Choose **Object Read & Write**, limit it to your notes bucket, then click **Create**.
+5. Copy the **Access Key ID**, the **Secret Access Key** (shown only once) and the
+   **endpoint** (`https://<account-id>.r2.cloudflarestorage.com`).
+6. In Notter: **Settings → Sync → Cloudflare R2 / S3**. Paste the endpoint, bucket name, and both keys,
+   click **Test Connection**, then **Save & Sync**.
+7. Repeat step 6 on every device with the same details.
+
+### Option 2: WebDAV
+Any WebDAV server works (Nextcloud, ownCloud, Synology, many NAS boxes). Enter the folder URL,
+username and password in **Settings → Sync → WebDAV**.
+
+### How sync behaves
+- Syncs when the app opens, a few seconds after you stop typing, every minute while open, and when
+  the app goes to the background or closes. The small status at the bottom of the sidebar shows
+  *Synced*, *Syncing…*, *Offline* or *Sync error* (click it for details).
+- Works fully offline: changes wait and sync later.
+- If the same note was edited on two devices, the changes are merged. If they can't be merged,
+  you get both: the original and a copy named "Title (conflict – Device – date)". Text is never silently lost.
+- Deleting a note on one device moves it to Recently Deleted everywhere.
+- Passwords and keys are stored in your system's secure keychain (Android Keystore on phones).
+
+### End-to-end encryption (optional, off by default)
+With encryption on, everything in your bucket is scrambled with your passphrase before it leaves the
+device. Nobody, including you, can read the notes straight from the bucket any more: only Notter with
+the same passphrase can. **If you forget the passphrase, the synced copy can't be recovered** (your
+notes on each device are unaffected).
+
+---
+
+## Keys you must back up
+
+Two secret keys were created for publishing Notter. They live in `~/.notter-keys/` inside Ubuntu (WSL)
+and are also saved as GitHub secrets. **Copy that folder somewhere safe** (a password manager or a USB stick):
+
+| File | What it's for | If you lose it |
+|---|---|---|
+| `notter-android-release.jks` + `android-keystore-password.txt` | Signs the Android app | Phones can't install updates over the old app; you'd have to uninstall it first (export your notes first!) |
+| `notter-updater.key` + `updater-key-password.txt` | Signs desktop auto-updates | Existing installs stop auto-updating; you'd install the next version by hand |
 
 ---
 
 ## For developers
 
-### How it's built
-
 | Part | Technology | Where |
 |---|---|---|
 | App shell (windows, installers, Android) | [Tauri 2](https://v2.tauri.app) | `src-tauri/` |
-| Screens and editor | Svelte 5 + TypeScript + Vite | `src/` |
-| Notes storage, search, sync, math | Rust library `notter-core` (no UI code) | `crates/notter-core/` |
-| App icon source | SVG | `assets/icon.svg` |
-| Requirements | | `docs/SPEC.md` |
+| Screens and editor | Svelte 5 + TypeScript + Vite, TipTap editor | `src/` |
+| Storage, search, sync, math | Rust library `notter-core` (no UI code) | `crates/notter-core/` |
+| Android extras (share sheet, folder import) | Kotlin | `src-tauri/gen/android/app/src/main/java/` |
+| Release builds | GitHub Actions + tauri-action | `.github/workflows/release.yml` |
 
 ### One-time setup (Ubuntu, including WSL on Windows)
 
 ```sh
-# System libraries for building the Linux app, plus tools to build the Windows app
 sudo apt update
 sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
   libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config nsis lld llvm clang
-
-# Rust, plus the Windows target and cross-compile helper
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-rustup target add x86_64-pc-windows-msvc
+rustup target add x86_64-pc-windows-msvc aarch64-linux-android armv7-linux-androideabi
 cargo install --locked cargo-xwin
-
-# Node.js 22+ must be installed. Then, in this folder:
-npm install
+npm install        # Node.js 22+
 ```
+
+For Android builds, put a JDK 21 in `~/android/jdk` and the Android SDK (platform-tools, a platform,
+NDK) in `~/android/sdk`; `scripts/android-build.sh` picks them up.
 
 ### Everyday commands
 
 | Command | What it does |
 |---|---|
-| `npm run app:dev` | Runs **Notter Dev** with live reload (Linux window; under WSL it appears on the Windows desktop) |
-| `npm run app:windows -- --run` | Builds the Windows `.exe` from Linux/WSL, copies it to `C:\Users\<you>\NotterDev\`, and starts it |
-| `npm run test:core` | Runs the Rust core tests |
+| `npm run app:dev` | Runs **Notter Dev** with live reload (Linux; under WSL the window appears on the Windows desktop) |
+| `npm run app:windows -- --run` | Builds the Windows `.exe` from Linux/WSL, copies it to `C:\Users\<you>\NotterDev\`, starts it |
+| `npm run app:android` | Builds the Android `.apk` and copies it to `C:\Users\<you>\NotterDev\Notter.apk` |
+| `npm test` | Editor round-trip tests and UI helper tests |
+| `npm run test:core` | Rust core tests (storage, search, sync, math) |
 | `npm run check` | Type-checks the frontend |
-| `npm run icons` | Regenerates every icon size from `assets/icon.svg` |
+| `cargo run --release -p notter-core --example bench -- <empty dir>` | The 10,000-note speed test |
+| `npm run release -- 0.2.0` | Publishes version 0.2.0: GitHub builds every installer and makes a Release |
+
+**Notter Dev** (all local builds) uses its own name, app id and data folder, so testing never touches
+the real app's notes. Its default notes folder is `Documents/Notter Dev`.
 
 ### Renaming the app
 
-The name lives in one place: `productName` in `src-tauri/tauri.conf.json`
-(the development name is in `src-tauri/tauri.dev.conf.json`). The window title and
-the name shown in the app come from it automatically.
-Never change `identifier` after the first real release: it decides where the
-app keeps its data and lets updates install over the old version.
+The name lives in one place: `productName` in `src-tauri/tauri.conf.json` (the development name is in
+`src-tauri/tauri.dev.conf.json`). The window title and in-app name follow it automatically.
+Never change `identifier` after the first real release: it decides where the app keeps its data and
+lets updates install over the old version.
