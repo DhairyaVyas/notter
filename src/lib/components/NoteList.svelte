@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../api'
+  import { FILTER_HELP } from '../searchFilters'
   import { shareMenu } from '../share'
   import { store, viewTitle, folderName, type ListItem, type MenuItem } from '../store.svelte'
   import { searchTerms } from '../text'
@@ -10,7 +11,8 @@
   let list: ReturnType<typeof VirtualList> | undefined = $state()
   let searchInput: HTMLInputElement | undefined = $state()
 
-  const terms = $derived(searchTerms(store.query))
+  const terms = $derived(searchTerms(store.searchText))
+  let searchFocused = $state(false)
   const labels = $derived(store.settings?.listFolderLabels ?? 'auto')
   // Folder names on rows: in search results and All Notes ("auto"), always, or never.
   const showFolders = $derived(
@@ -195,12 +197,40 @@
       value={store.query}
       oninput={(e) => store.setQuery(e.currentTarget.value)}
       onkeydown={searchKey}
+      onfocus={() => (searchFocused = true)}
+      onblur={() => setTimeout(() => (searchFocused = false), 150)}
       aria-label="Search notes"
       spellcheck="false"
       autocomplete="off"
     />
     {#if store.query}
       <button class="clear" onclick={() => store.setQuery('')} aria-label="Clear search"><Icon name="x" size={14} /></button>
+    {/if}
+    {#if searchFocused && !store.query}
+      <div class="search-help" role="listbox" aria-label="Recent searches and filters">
+        {#if store.recentSearches.length}
+          <div class="help-head">
+            <span>Recent</span>
+            <button class="link-btn" onmousedown={(e) => e.preventDefault()} onclick={() => store.clearRecentSearches()}>Clear</button>
+          </div>
+          {#each store.recentSearches as r (r)}
+            <button class="help-row" onmousedown={(e) => e.preventDefault()} onclick={() => store.setQuery(r)}><Icon name="search" size={13} /> {r}</button>
+          {/each}
+        {/if}
+        <div class="help-head"><span>Filters</span></div>
+        {#each FILTER_HELP as f (f.example)}
+          <button
+            class="help-row"
+            onmousedown={(e) => e.preventDefault()}
+            onclick={() => {
+              store.setQuery(f.example + ' ')
+              searchInput?.focus()
+            }}
+          >
+            <code>{f.example}</code> <span>{f.meaning}</span>
+          </button>
+        {/each}
+      </div>
     {/if}
   </div>
 
@@ -377,6 +407,74 @@
   .list {
     flex: 1;
     min-height: 0;
+  }
+
+  .search {
+    position: relative;
+  }
+
+  .search-help {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    padding: 6px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-lg);
+    max-height: 50vh;
+    overflow-y: auto;
+    animation: fade-in 120ms ease-out;
+  }
+
+  .help-head {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 8px 2px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .help-head .link-btn {
+    font-size: 0.75rem;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  .help-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.84rem;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .help-row:hover {
+    background: var(--hover);
+  }
+
+  .help-row code {
+    flex-shrink: 0;
+    font: 0.8rem ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    color: var(--accent);
+  }
+
+  .help-row span {
+    color: var(--text-muted);
+    font-size: 0.78rem;
   }
 
   .loading {

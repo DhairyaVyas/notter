@@ -14,6 +14,7 @@ import {
   type Snapshot,
 } from './api'
 import { groupLabel } from './dates'
+import { matchesFilters, parseQuery, type FilterContext } from './searchFilters'
 import type { NotterEditor } from './editor'
 
 export type View = { kind: 'all' } | { kind: 'folder'; path: string } | { kind: 'trash' }
@@ -122,6 +123,17 @@ function buildTree(paths: string[]): FolderNode[] {
     else roots.push(node)
   }
   return roots
+}
+
+const RECENT_KEY = 'notter.recentSearches'
+
+function loadRecent(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 8) : []
+  } catch {
+    return []
+  }
 }
 
 class Store {
@@ -535,6 +547,7 @@ class Store {
 
   async selectNote(id: string | null): Promise<void> {
     this.clearMulti()
+    if (id && this.query.trim()) this.rememberSearch(this.query)
     if (id === this.selectedId) {
       if (this.narrow && id) this.pane = 'editor'
       return
@@ -571,14 +584,61 @@ class Store {
     void this.runSearch(q)
   }
 
+  /** The words of the search (without filters like in:Work), for highlighting. */
+  searchText = $derived(parseQuery(this.query).text)
+  recentSearches = $state<string[]>(loadRecent())
+
   private async runSearch(q: string): Promise<void> {
     const seq = ++this.searchSeq
     if (!q.trim()) {
       this.hits = null
       return
     }
-    const hits = await this.guard(api.search(q))
-    if (seq === this.searchSeq && hits) this.hits = hits
+    const { text, filters } = parseQuery(q)
+    let hits: SearchHit[] | undefined
+    if (text.trim()) {
+      hits = await this.guard(api.search(text))
+    } else {
+      // Only filters: every note, newest first, then filtered.
+      hits = [...this.notes.values()]
+        .sort((a, b) => b.updated - a.updated)
+        .map((m) => ({ id: m.id, titleMatch: false, snippet: null }))
+    }
+    if (!hits) return
+    if (filters.length) {
+      const ctx = await this.filterContext(filters.filter((f) => f.kind === 'tag').map((f) => f.tag))
+      hits = hits.filter((h) => {
+        const m = this.notes.get(h.id)
+        return !!m && matchesFilters(m, filters, ctx)
+      })
+    }
+    if (seq === this.searchSeq) this.hits = hits
+  }
+
+  /** Data the filters need beyond the note list (filled in by tags/content features). */
+  protected async filterContext(_tags: string[]): Promise<FilterContext> {
+    return {}
+  }
+
+  /** Remembers a search that led somewhere (shown under the search box). */
+  rememberSearch(q: string): void {
+    const t = q.trim()
+    if (!t) return
+    this.recentSearches = [t, ...this.recentSearches.filter((x) => x !== t)].slice(0, 8)
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(this.recentSearches))
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  clearRecentSearches(): void {
+    this.recentSearches = []
+    try {
+      localStorage.removeItem(RECENT_KEY)
+    } catch {
+      /* storage unavailable */
+    }
   }
 
   // -- notes -------------------------------------------------------------------------

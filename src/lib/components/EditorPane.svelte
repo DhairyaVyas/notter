@@ -329,12 +329,12 @@
   function applyHighlight() {
     if (!editor) return
     if (store.findOpen && findQuery) findCount = editor.setHighlight(findQuery).count
-    else if (!store.findOpen && store.query.trim()) editor.setHighlight(store.query)
+    else if (!store.findOpen && store.searchText.trim()) editor.setHighlight(store.searchText)
     else editor.clearHighlight()
   }
 
   $effect(() => {
-    void store.query
+    void store.searchText
     void store.findOpen
     void findQuery
     applyHighlight()
