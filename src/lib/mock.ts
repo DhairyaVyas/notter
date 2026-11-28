@@ -2,6 +2,8 @@
 // normal browser (development and UI tests). Never shipped in the real app.
 
 import type { Bootstrap, Changes, LockStatus, NoteDoc, NoteMeta, Reencrypted, SearchHit, Settings, Snapshot } from './api'
+import type { Backlink, OutgoingLink, TagCount } from './api'
+import { BREAK, isLinkableTitle, scanText, tagKey, titleKey as noteLinkKey, type TextLink } from './editor/linkscan'
 
 const DAY = 86_400_000
 const now = Date.now()
@@ -71,7 +73,14 @@ function strip(line: string): string {
 
 function derive(body: string): { title: string; preview: string } {
   const lines = body.split('\n').map(strip).filter(Boolean)
-  return { title: lines[0] ?? '', preview: lines.slice(1).join(' ').slice(0, 160) }
+  // Previews show [[links]] as their text, like the Rust side.
+  const shown = showLinks(body).split('\n').map(strip).filter(Boolean)
+  return { title: lines[0] ?? '', preview: shown.slice(1).join(' ').slice(0, 160) }
+}
+
+/** `[[Title|shown]]` -> `shown`, `[[Title]]` -> `Title`. */
+function showLinks(md: string): string {
+  return md.replace(/\[\[([^[\]\n|]+)(?:\|([^[\]\n]*))?\]\]/g, (_m, t: string, a?: string) => (a?.trim() || t).trim().replace(/\s+/g, ' '))
 }
 
 function add(folder: string, body: string, ageDays: number, pinned = false): NoteMeta {
@@ -393,6 +402,166 @@ const handlers: Record<string, (a: Args) => unknown> = {
   export_zip: () => 0,
   import_folder: () => 0,
 }
+
+// ---- [[note links]] and #tags -------------------------------------------------
+// Same answers as the Rust index (crates/notter-core/src/links.rs), computed
+// from the bodies on every call (the mock has few notes).
+
+/** The body with code, Markdown links and HTML tags blanked out (same length, so positions stay). */
+function linkText(md: string): string {
+  const blank = (s: string) => BREAK.repeat(s.length)
+  let fence: string | null = null
+  return md
+    .split('\n')
+    .map((line) => {
+      const t = line.trimStart().replace(/^(>\s*)+/, '')
+      if (fence) {
+        if (t.startsWith(fence) && !t.slice(fence.length).replace(new RegExp(`^\\${fence[0]}*`), '').trim()) fence = null
+        return blank(line)
+      }
+      const open = /^(`{3,}|~{3,})/.exec(t)
+      if (open && !(open[1][0] === '`' && t.slice(open[1].length).includes('`'))) {
+        fence = open[1]
+        return blank(line)
+      }
+      return line
+        .replace(/\\[!-/:-@[-`{-~]/g, blank)
+        .replace(/(`+)[\s\S]*?\1/g, blank)
+        .replace(/!?\[(?!\[)[^\]\n]*\]\([^)\n]*\)/g, blank)
+        .replace(/<[A-Za-z/!?][^>\n]*>/g, blank)
+    })
+    .join('\n')
+}
+
+const liveNotes = () => [...notes.values()].filter((m) => m.deleted == null)
+
+/** Links and tags of a note (none for locked notes), with positions in its body. */
+function scanNote(m: NoteMeta) {
+  return m.locked ? [] : scanText(linkText(bodies.get(m.id) ?? ''))
+}
+
+function resolveTitle(title: string): string | null {
+  const key = noteLinkKey(title)
+  if (!key) return null
+  let best: NoteMeta | null = null
+  for (const m of liveNotes()) {
+    if (noteLinkKey(m.title) !== key) continue
+    if (!best || m.updated > best.updated || (m.updated === best.updated && m.id > best.id)) best = m
+  }
+  return best?.id ?? null
+}
+
+/** Tag keys of a note with their first spelling, parents of nested tags included. */
+function noteTags(m: NoteMeta): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const f of scanNote(m)) {
+    if (f.kind !== 'tag') continue
+    const names = f.tag.split('/')
+    names.forEach((_, i) => {
+      const name = names.slice(0, i + 1).join('/')
+      const key = tagKey(name)
+      if (!out.has(key)) out.set(key, name)
+    })
+  }
+  return out
+}
+
+/** The plain-text line around a link, with links shown as their text. */
+function linkSnippet(body: string, at: number): string {
+  const start = body.lastIndexOf('\n', at - 1) + 1
+  const end = body.indexOf('\n', at)
+  const line = body.slice(start, end === -1 ? undefined : end)
+  return strip(showLinks(line))
+}
+
+const linkHandlers: Record<string, (a: Args) => unknown> = {
+  list_tags: (): TagCount[] => {
+    const byKey = new Map<string, Map<string, number>>()
+    for (const m of liveNotes()) {
+      for (const [key, name] of noteTags(m)) {
+        const names = byKey.get(key) ?? new Map<string, number>()
+        names.set(name, (names.get(name) ?? 0) + 1)
+        byKey.set(key, names)
+      }
+    }
+    const out = [...byKey].map(([key, names]) => {
+      let best = ''
+      let bestCount = 0
+      let count = 0
+      for (const [name, n] of names) {
+        count += n
+        if (n > bestCount || (n === bestCount && name < best)) [best, bestCount] = [name, n]
+      }
+      return { key, tag: best, count }
+    })
+    const parts = (k: string) => k.split('/')
+    out.sort((x, y) => {
+      const a = parts(x.key)
+      const b = parts(y.key)
+      for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1
+      return a.length - b.length
+    })
+    return out.map(({ tag, count }) => ({ tag, count }))
+  },
+  notes_with_tag: (a): string[] => {
+    const key = tagKey(a.tag as string)
+    if (!key) return []
+    return liveNotes()
+      .filter((m) => noteTags(m).has(key))
+      .sort((x, y) => y.updated - x.updated || (x.id < y.id ? -1 : 1))
+      .map((m) => m.id)
+  },
+  resolve_link: (a): string | null => resolveTitle(a.title as string),
+  backlinks: (a): Backlink[] => {
+    const target = notes.get(a.id as string)
+    if (!target || target.deleted != null || resolveTitle(target.title) !== target.id) return []
+    const key = noteLinkKey(target.title)
+    const out: (Backlink & { u: number })[] = []
+    for (const m of liveNotes()) {
+      if (m.id === target.id) continue
+      const link = scanNote(m).find((f) => f.kind === 'link' && noteLinkKey(f.target) === key)
+      if (link) out.push({ id: m.id, title: m.title, folder: m.folder, snippet: linkSnippet(bodies.get(m.id) ?? '', link.from), u: m.updated })
+    }
+    out.sort((x, y) => y.u - x.u || (x.id < y.id ? -1 : 1))
+    return out.map(({ u: _u, ...b }) => b)
+  },
+  outgoing_links: (a): OutgoingLink[] => {
+    const m = notes.get(a.id as string)
+    if (!m || m.deleted != null) return []
+    const seen = new Set<string>()
+    const out: OutgoingLink[] = []
+    for (const f of scanNote(m)) {
+      if (f.kind !== 'link' || seen.has(noteLinkKey(f.target))) continue
+      seen.add(noteLinkKey(f.target))
+      out.push({ target: f.target, id: resolveTitle(f.target) })
+    }
+    return out
+  },
+  rename_links: (a): NoteMeta[] => {
+    const oldKey = noteLinkKey(a.oldTitle as string)
+    const newTitle = (a.newTitle as string).trim().replace(/\s+/g, ' ')
+    if (!oldKey || oldKey === noteLinkKey(newTitle) || !isLinkableTitle(newTitle) || resolveTitle(a.oldTitle as string)) return []
+    const changed: NoteMeta[] = []
+    for (const m of liveNotes()) {
+      if (m.locked) continue
+      const ranges = scanNote(m).filter((f): f is TextLink => f.kind === 'link' && noteLinkKey(f.target) === oldKey)
+      if (!ranges.length) continue
+      let body = bodies.get(m.id) ?? ''
+      for (const r of ranges.reverse()) body = body.slice(0, r.targetFrom) + newTitle + body.slice(r.targetTo)
+      bodies.set(m.id, body)
+      changed.push(update(m.id, { ...derive(body), updated: Date.now() }))
+    }
+    return changed
+  },
+}
+Object.assign(handlers, linkHandlers)
+
+add('Work/Meetings', '# Standup notes\n\nFollow-up from [[Weekly sync]]; see [[Project ideas|the ideas list]].\n\n#work/meetings #todo\n', 3)
+add(
+  '',
+  '# Links and tags\n\nLink notes with [[Groceries]] or [[Trip to Lisbon|other text]]. A link to a note that doesn’t exist yet: [[Someday list]].\n\nTag notes like this: #ideas #work/meetings #travel\n',
+  4,
+)
 
 function mockMath(lines: string[]): { line: number; result: string }[] {
   const vars = new Map<string, number>()
