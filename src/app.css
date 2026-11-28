@@ -1,0 +1,49 @@
+/* Global look: system fonts, light/dark following the OS, one warm accent. */
+:root {
+  --accent: #d9772b;
+  --bg: #fbfaf8;
+  --surface: #ffffff;
+  --text: #1f1d1a;
+  --text-muted: #6f6a63;
+  --border: #e7e3dd;
+
+  color-scheme: light dark;
+  font-family:
+    system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent: #eb9550;
+    --bg: #1c1b1a;
+    --surface: #242322;
+    --text: #ecebe8;
+    --text-muted: #9c9790;
+    --border: #353331;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}

@@ -1,0 +1,17 @@
+# Rust workspace: the Tauri app (src-tauri) + the core library (crates/notter-core).
+[workspace]
+resolver = "3"
+members = ["src-tauri", "crates/notter-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+
+# Small, fast release builds (keeps the installer small).
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
