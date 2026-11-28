@@ -8,6 +8,7 @@ pub mod archive;
 pub mod fold;
 pub mod index;
 pub mod library;
+pub mod math;
 pub mod names;
 pub mod note;
 

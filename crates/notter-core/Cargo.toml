@@ -10,8 +10,10 @@ publish = false
 [dependencies]
 blake3 = { version = "1.8", features = ["pure"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+fend-core = "1.5.9"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 ulid = "3"
 unicode-normalization = "0.1"
 walkdir = "2"
