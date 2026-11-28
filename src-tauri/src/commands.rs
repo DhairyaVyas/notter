@@ -348,3 +348,70 @@ pub async fn math_eval(app: AppHandle, lines: Vec<String>) -> CmdResult<Vec<nott
     .await
     .map_err(err)?
 }
+
+/// Android: exports a .zip into the app's cache and opens the share sheet.
+#[tauri::command]
+pub async fn export_zip_share(app: AppHandle, state: State<'_, AppState>) -> CmdResult<usize> {
+    let root = state.library()?.lock().map_err(err)?.root().to_path_buf();
+    let dir = app.path().app_cache_dir().map_err(err)?;
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let date = chrono_date();
+    let path = dir.join(format!("{} {date}.zip", app.package_info().name));
+    let _ = std::fs::remove_file(&path);
+    let n = notter_core::archive::export_zip(&root, &path).map_err(err)?;
+    #[cfg(target_os = "android")]
+    {
+        let handle = app.state::<crate::mobile::NotterMobile<tauri::Wry>>().0.clone();
+        let args = serde_json::json!({ "path": path.to_string_lossy(), "mime": "application/zip", "title": "Export notes" });
+        tauri::async_runtime::spawn_blocking(move || handle.run_mobile_plugin::<()>("shareFile", args))
+            .await
+            .map_err(err)?
+            .map_err(err)?;
+    }
+    Ok(n)
+}
+
+/// Android: lets the user pick a folder (system picker) and imports its .md files.
+#[tauri::command]
+pub async fn import_folder_android(app: AppHandle, state: State<'_, AppState>) -> CmdResult<usize> {
+    #[cfg(target_os = "android")]
+    {
+        #[derive(serde::Deserialize)]
+        struct Picked {
+            count: usize,
+        }
+        let staging = app
+            .path()
+            .app_cache_dir()
+            .map_err(err)?
+            .join(format!("import-{}", chrono_date()));
+        let _ = std::fs::remove_dir_all(&staging);
+        std::fs::create_dir_all(&staging).map_err(err)?;
+        let handle = app.state::<crate::mobile::NotterMobile<tauri::Wry>>().0.clone();
+        let args = serde_json::json!({ "dest": staging.to_string_lossy() });
+        let picked: Result<Picked, _> =
+            tauri::async_runtime::spawn_blocking(move || handle.run_mobile_plugin::<Picked>("importFolder", args))
+                .await
+                .map_err(err)?;
+        let result = match picked {
+            Ok(_) => with_lib(&state, |l| notter_core::archive::import_folder(l, &staging)),
+            Err(e) if e.to_string().contains("cancelled") => Ok(0),
+            Err(e) => Err(e.to_string()),
+        };
+        let _ = std::fs::remove_dir_all(&staging);
+        result
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, state);
+        Err("Only available on Android".into())
+    }
+}
+
+fn chrono_date() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    notter_core::note::format_time(secs * 1000)[..10].to_string()
+}

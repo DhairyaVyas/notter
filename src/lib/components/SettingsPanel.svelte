@@ -103,9 +103,14 @@
 
   async function importFolder() {
     try {
-      const path = await pickFolder()
-      if (!path) return
-      const n = await call<number>('import_folder', { path })
+      let n: number
+      if (store.info?.platform === 'android') {
+        n = await call<number>('import_folder_android')
+      } else {
+        const path = await pickFolder()
+        if (!path) return
+        n = await call<number>('import_folder', { path })
+      }
       store.applySnapshot(await api.listNotes())
       store.notify(`Imported ${n} note${n === 1 ? '' : 's'}`)
     } catch (e) {
@@ -262,9 +267,7 @@
       <h3>Import &amp; export</h3>
       <div class="row">
         <button class="secondary small" onclick={exportZip}><Icon name="download" size={15} /> Export Everything as .zip</button>
-        {#if store.info?.canChooseFolder}
-          <button class="secondary small" onclick={importFolder}><Icon name="upload" size={15} /> Import a Folder of .md Files</button>
-        {/if}
+        <button class="secondary small" onclick={importFolder}><Icon name="upload" size={15} /> Import a Folder of .md Files</button>
       </div>
     </section>
 

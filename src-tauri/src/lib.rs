@@ -1,4 +1,5 @@
 mod commands;
+mod mobile;
 mod settings;
 mod state;
 
@@ -13,7 +14,8 @@ use crate::state::AppState;
 pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(mobile::init());
 
     #[cfg(desktop)]
     {
@@ -103,6 +105,8 @@ pub fn run() {
             commands::import_folder,
             commands::check_for_update,
             commands::math_eval,
+            commands::export_zip_share,
+            commands::import_folder_android,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");
