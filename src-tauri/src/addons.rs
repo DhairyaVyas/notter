@@ -155,7 +155,6 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
 
 /// Checks a download against the updater's public key (minisign, like app updates).
 fn verify(app: &AppHandle, data: &[u8], sig_file: &[u8]) -> Result<(), String> {
-    let b64 = base64::engine::general_purpose::STANDARD;
     let pubkey_b64 = app
         .config()
         .plugins
@@ -164,6 +163,11 @@ fn verify(app: &AppHandle, data: &[u8], sig_file: &[u8]) -> Result<(), String> {
         .and_then(|u| u.get("pubkey"))
         .and_then(|k| k.as_str())
         .ok_or("No signing key configured")?;
+    verify_with_key(pubkey_b64, data, sig_file)
+}
+
+fn verify_with_key(pubkey_b64: &str, data: &[u8], sig_file: &[u8]) -> Result<(), String> {
+    let b64 = base64::engine::general_purpose::STANDARD;
     let pubkey_text = String::from_utf8(b64.decode(pubkey_b64.trim()).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     let key = minisign_verify::PublicKey::decode(&pubkey_text)
@@ -416,6 +420,22 @@ mod tests {
         assert!(set_server(&p, Some("x")).is_err());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ not json");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Checks a real published add-on: NOTTER_ADDON=<file> (with <file>.sig next to it).
+    #[test]
+    #[ignore]
+    fn published_addon_signature() {
+        let file = std::env::var("NOTTER_ADDON").expect("set NOTTER_ADDON");
+        let conf: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json")).unwrap()).unwrap();
+        let key = conf["plugins"]["updater"]["pubkey"].as_str().unwrap();
+        let data = std::fs::read(&file).unwrap();
+        let sig = std::fs::read(format!("{file}.sig")).unwrap();
+        verify_with_key(key, &data, &sig).unwrap();
+        let mut tampered = data.clone();
+        tampered[100] ^= 1;
+        assert!(verify_with_key(key, &tampered, &sig).is_err());
     }
 
     fn tempfile_dir() -> PathBuf {
