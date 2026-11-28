@@ -1,5 +1,5 @@
-/* Note editor. Themed by the app's variables: --accent, --bg, --surface,
-   --text, --text-muted, --border (light/dark switch with them). */
+/* Note editor. Themed by the app's variables: --accent, --accent-soft, --bg,
+   --surface, --text, --text-muted, --border (light/dark switch with them). */
 
 .notter-editor {
   --editor-tint: rgba(127, 127, 127, 0.1);
@@ -307,8 +307,232 @@
   pointer-events: none;
 }
 
+/* The "/query" being typed while the slash menu is open. */
+.notter-editor .slash-query {
+  border-radius: 4px;
+  background: rgba(217, 119, 43, 0.12);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: 0 0 0 1px rgba(217, 119, 43, 0.12);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .notter-editor * {
     transition: none !important;
+  }
+}
+
+/* ------------------------------------------- slash menu and date picker */
+
+/* Appended to <body>, positioned next to the caret by the editor. */
+.notter-popup {
+  position: fixed;
+  z-index: 1000;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.12),
+    0 1px 4px rgba(0, 0, 0, 0.08);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.3;
+  text-align: left;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  animation: notter-popup-in 0.12s ease-out;
+}
+.notter-popup.is-above {
+  animation-name: notter-popup-in-above;
+}
+@keyframes notter-popup-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+@keyframes notter-popup-in-above {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+.notter-slash-menu {
+  width: 264px;
+  max-width: calc(100vw - 16px);
+  max-height: 320px;
+}
+
+.notter-slash-group {
+  padding: 8px 8px 4px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.notter-slash-group:first-child {
+  padding-top: 4px;
+}
+
+.notter-slash-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: default;
+}
+.notter-slash-item.is-active {
+  background: rgba(217, 119, 43, 0.16);
+  background: var(--accent-soft, color-mix(in srgb, var(--accent) 16%, transparent));
+}
+
+.notter-slash-icon {
+  flex: none;
+  display: flex;
+  color: var(--text-muted);
+}
+.notter-slash-item.is-active .notter-slash-icon {
+  color: var(--accent);
+}
+
+.notter-slash-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.notter-slash-hint {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* Bigger targets for fingers. */
+@media (pointer: coarse) {
+  .notter-slash-item {
+    min-height: 42px;
+  }
+}
+
+/* Date picker */
+.notter-date-picker {
+  width: 260px;
+  max-width: calc(100vw - 16px);
+  padding: 10px;
+  overflow: visible;
+}
+
+.notter-date-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.notter-date-title {
+  font-weight: 600;
+}
+
+/* Zero-specificity reset, so the classes below win. */
+:where(.notter-popup) button {
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.notter-date-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--text-muted);
+}
+
+.notter-date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.notter-date-wd {
+  padding: 2px 0 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.notter-date-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.notter-date-day.is-outside {
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+.notter-date-day.is-today {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.notter-date-day.is-active {
+  background: var(--accent);
+  color: #fff;
+  opacity: 1;
+}
+
+.notter-date-foot {
+  display: flex;
+  justify-content: center;
+  margin-top: 6px;
+}
+.notter-date-today {
+  padding: 5px 14px;
+  border-radius: 7px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .notter-date-nav:hover,
+  .notter-date-day:not(.is-active):hover,
+  .notter-date-today:hover {
+    background: var(--hover, rgba(127, 127, 127, 0.12));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notter-popup {
+    animation: none;
   }
 }
