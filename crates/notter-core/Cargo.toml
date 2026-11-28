@@ -7,37 +7,61 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Everything on by default (the app uses all of it). Small tools such as the
+# notter-mcp add-on turn the defaults off to skip the network/crypto stack.
+default = ["sync", "math"]
+# Sync over S3-compatible storage / WebDAV, with optional end-to-end encryption.
+sync = [
+    "dep:object_store",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:tokio",
+    "dep:futures-util",
+    "dep:base64",
+    "dep:diffy",
+    "dep:argon2",
+    "dep:chacha20poly1305",
+    "dep:getrandom",
+    "dep:webpki-root-certs",
+    "dep:serde_json",
+]
+# Inline math results (fend).
+math = ["dep:fend-core", "dep:serde_json"]
+
 [dependencies]
 blake3 = { version = "1.8", features = ["pure"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-fend-core = "1.5.9"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", optional = true } # math + sync
 ulid = "3"
 unicode-normalization = "0.1"
 walkdir = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
-# --- sync ---
+# --- math (feature "math") ---
+fend-core = { version = "1.5.9", optional = true }
+
+# --- sync (feature "sync") ---
 # Remote storage: S3-compatible (Cloudflare R2, …) and WebDAV (HTTP store), plus
 # in-memory / local-folder stores for tests. The `*-base` features avoid
 # object_store's default aws-lc-rs TLS stack: TLS comes from reqwest + rustls
 # with the `ring` provider, which cross-compiles to Windows MSVC and Android.
-object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "http-base", "fs", "reqwest", "ring"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-tokio = { version = "1", features = ["rt", "sync", "time"] }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
-base64 = "0.23"
-diffy = "0.5"
-argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
-chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
-getrandom = "0.4"
+object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "http-base", "fs", "reqwest", "ring"], optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+tokio = { version = "1", features = ["rt", "sync", "time"], optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
+base64 = { version = "0.23", optional = true }
+diffy = { version = "0.5", optional = true }
+argon2 = { version = "0.6", default-features = false, features = ["alloc"], optional = true }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"], optional = true }
+getrandom = { version = "0.4", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The app doesn't set up rustls-platform-verifier on Android, so use Mozilla's roots there.
-webpki-root-certs = "1"
+webpki-root-certs = { version = "1", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
@@ -46,3 +70,11 @@ async-trait = "0.1"
 dav-server = { version = "0.12", default-features = false, features = ["memfs"] }
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+
+[[test]]
+name = "sync"
+required-features = ["sync"]
+
+[[example]]
+name = "synccli"
+required-features = ["sync"]
