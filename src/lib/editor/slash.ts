@@ -1,0 +1,731 @@
+// Slash commands: typing "/" at the start of a line or after a space opens a
+// menu of commands (block types, lists, inserts, dates, user snippets);
+// typing more letters filters it.
+//
+// Built on @tiptap/suggestion, which tracks the "/query" text in plugin state
+// only: opening, filtering and closing the menu never change the document
+// (no onChange, no undo step). Running a command deletes the "/query" and
+// inserts the result.
+
+import { Extension, type Editor, type Range } from '@tiptap/core'
+import { Suggestion, exitSuggestion, type SuggestionProps } from '@tiptap/suggestion'
+import { isHistoryTransaction } from '@tiptap/pm/history'
+import { Fragment, Slice, type Node as PMNode, type Schema } from '@tiptap/pm/model'
+import { Plugin, PluginKey, TextSelection, type EditorState, type Selection, type Transaction } from '@tiptap/pm/state'
+import { canSplit } from '@tiptap/pm/transform'
+import type { EditorView } from '@tiptap/pm/view'
+import { findList, listTypeOf, setBlock, toggleList, type BlockType, type ListType } from './commands'
+import { DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, formatDate, formatDateTime } from './dateformat'
+import { parseMarkdown } from './markdown'
+import { DatePicker, SlashMenu, placePopup, type IconName } from './slash-ui'
+
+export interface Snippet {
+  /** The command name, typed after the slash (no slash, no spaces). */
+  trigger: string
+  /** Markdown. Placeholders: {date}, {time}, {datetime}, {cursor}. */
+  text: string
+  description?: string
+}
+
+export interface SlashOptions {
+  dateFormat: string
+  timeFormat: string
+  snippets: Snippet[]
+  /** 0 = Sunday, 1 = Monday (date picker). */
+  weekStartsOn: 0 | 1
+}
+
+export const DEFAULT_SLASH_OPTIONS: SlashOptions = {
+  dateFormat: DEFAULT_DATE_FORMAT,
+  timeFormat: DEFAULT_TIME_FORMAT,
+  snippets: [],
+  weekStartsOn: 1,
+}
+
+export type SlashGroup = 'Text' | 'Lists' | 'Insert' | 'Date & time' | 'Snippets'
+
+export interface SlashCommandInfo {
+  name: string
+  label: string
+  hint: string
+  group: SlashGroup
+}
+
+interface RunContext {
+  editor: Editor
+  options: SlashOptions
+  host: SlashHost
+  openDatePicker: () => void
+}
+
+interface SlashCommand extends SlashCommandInfo {
+  aliases: string[]
+  icon: IconName
+  /** Usable inside a table cell (inserts inline content only). */
+  inline: boolean
+  /** Markdown of a user snippet. */
+  snippet?: string
+  needs?: 'link' | 'image'
+  run: (ctx: RunContext, range: Range) => void
+}
+
+export interface SlashHost {
+  options(): SlashOptions
+  onLinkRequest?: () => void
+  onImageRequest?: () => void
+}
+
+// --------------------------------------------------------------- commands
+
+/**
+ * For commands that act on the whole line: the "/query" plus the space that
+ * separated it from the text before, so "Plan /heading" leaves no trailing
+ * space behind (it would be saved as "&#32;").
+ */
+function lineRange(doc: PMNode, range: Range): Range {
+  const $from = doc.resolve(range.from)
+  const $to = doc.resolve(range.to)
+  if ($from.parentOffset === 0) return range
+  const before = $from.parent.textBetween($from.parentOffset - 1, $from.parentOffset, '\n', '\n')
+  const after = $to.parent.textBetween($to.parentOffset, Math.min($to.parentOffset + 1, $to.parent.content.size), '\n', '\n')
+  return before === ' ' && /^\s?$/.test(after) ? { from: range.from - 1, to: range.to } : range
+}
+
+/** A focused chain that starts by deleting the typed "/query" (`line`: see lineRange). */
+const removeQuery = (editor: Editor, range: Range, line = true) =>
+  editor
+    .chain()
+    .focus()
+    .deleteRange(line ? lineRange(editor.state.doc, range) : range)
+
+const blockCommand = (type: BlockType) => (ctx: RunContext, range: Range) => {
+  removeQuery(ctx.editor, range).run()
+  setBlock(ctx.editor, type)
+}
+
+const listCommand = (type: ListType) => (ctx: RunContext, range: Range) => {
+  removeQuery(ctx.editor, range).run()
+  // Unlike the toolbar button, never toggles an existing list of this type off.
+  const list = findList(ctx.editor.state.selection.$from)
+  if (!list || listTypeOf(list.node) !== type) toggleList(ctx.editor, type)
+}
+
+const textCommand = (text: (o: SlashOptions) => string) => (ctx: RunContext, range: Range) => {
+  const value = text(ctx.options)
+  ctx.editor
+    .chain()
+    .focus()
+    .command(({ tr }) => {
+      tr.insertText(value, range.from, range.to)
+      return true
+    })
+    .run()
+}
+
+const dayOffset = (days: number) => {
+  const d = new Date()
+  d.setDate(d.getDate() + days)
+  return d
+}
+
+type Spec = Omit<SlashCommand, 'hint' | 'aliases' | 'inline'> & { aliases?: string[]; inline?: boolean }
+
+const cmd = (spec: Spec): SlashCommand => ({
+  aliases: [],
+  inline: false,
+  hint: `/${spec.name}`,
+  ...spec,
+})
+
+const BUILT_INS: SlashCommand[] = [
+  // Text
+  cmd({ name: 'title', label: 'Title', group: 'Text', icon: 'title', aliases: ['h1'], run: blockCommand('title') }),
+  cmd({ name: 'heading', label: 'Heading', group: 'Text', icon: 'heading', aliases: ['h2'], run: blockCommand('heading') }),
+  cmd({
+    name: 'subheading',
+    label: 'Subheading',
+    group: 'Text',
+    icon: 'subheading',
+    aliases: ['h3'],
+    run: blockCommand('subheading'),
+  }),
+  cmd({ name: 'body', label: 'Body', group: 'Text', icon: 'body', aliases: ['text', 'paragraph'], run: blockCommand('body') }),
+  cmd({ name: 'monospaced', label: 'Monospaced', group: 'Text', icon: 'mono', aliases: ['mono'], run: blockCommand('mono') }),
+
+  // Lists
+  cmd({
+    name: 'checklist',
+    label: 'Checklist',
+    group: 'Lists',
+    icon: 'checklist',
+    aliases: ['todo', 'task', 'checkbox'],
+    run: listCommand('checklist'),
+  }),
+  cmd({ name: 'bulleted', label: 'Bulleted list', group: 'Lists', icon: 'bulleted', aliases: ['bullet', 'ul'], run: listCommand('bulleted') }),
+  cmd({ name: 'dashed', label: 'Dashed list', group: 'Lists', icon: 'dashed', aliases: ['dash'], run: listCommand('dashed') }),
+  cmd({ name: 'numbered', label: 'Numbered list', group: 'Lists', icon: 'numbered', aliases: ['number', 'ol'], run: listCommand('numbered') }),
+
+  // Insert
+  cmd({
+    name: 'table',
+    label: 'Table',
+    group: 'Insert',
+    icon: 'table',
+    run: ({ editor }, range) => {
+      removeQuery(editor, range).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+    },
+  }),
+  cmd({
+    name: 'code',
+    label: 'Code block',
+    group: 'Insert',
+    icon: 'code',
+    aliases: ['codeblock', '```'],
+    run: ({ editor }, range) => {
+      // An empty line becomes the code block; after text, a new one starts
+      // (taking any text after the caret with it).
+      const line = lineRange(editor.state.doc, range)
+      const empty = editor.state.doc.resolve(line.from).parent.content.size === line.to - line.from
+      const chain = removeQuery(editor, range)
+      if (!empty) chain.splitBlock()
+      chain.setCodeBlock().run()
+    },
+  }),
+  cmd({
+    name: 'quote',
+    label: 'Quote',
+    group: 'Insert',
+    icon: 'quote',
+    aliases: ['blockquote'],
+    run: ({ editor }, range) => {
+      const inQuote = editor.isActive('blockquote')
+      const chain = removeQuery(editor, range)
+      if (!inQuote) chain.setBlockquote()
+      chain.run()
+    },
+  }),
+  cmd({
+    name: 'divider',
+    label: 'Divider',
+    group: 'Insert',
+    icon: 'divider',
+    aliases: ['hr', 'line', 'rule'],
+    run: ({ editor }, range) => {
+      removeQuery(editor, range).setHorizontalRule().run()
+    },
+  }),
+  cmd({
+    name: 'link',
+    label: 'Link',
+    group: 'Insert',
+    icon: 'link',
+    aliases: ['url'],
+    inline: true,
+    needs: 'link',
+    run: ({ editor, host }, range) => {
+      removeQuery(editor, range, false).run()
+      host.onLinkRequest?.()
+    },
+  }),
+  cmd({
+    name: 'image',
+    label: 'Image',
+    group: 'Insert',
+    icon: 'image',
+    aliases: ['picture', 'photo'],
+    inline: true,
+    needs: 'image',
+    run: ({ editor, host }, range) => {
+      removeQuery(editor, range, false).run()
+      host.onImageRequest?.()
+    },
+  }),
+
+  // Date & time
+  cmd({
+    name: 'today',
+    label: 'Today',
+    group: 'Date & time',
+    icon: 'today',
+    inline: true,
+    run: textCommand((o) => formatDate(new Date(), o.dateFormat)),
+  }),
+  cmd({
+    name: 'date',
+    label: 'Pick a date…',
+    group: 'Date & time',
+    icon: 'date',
+    aliases: ['calendar'],
+    inline: true,
+    run: (ctx, range) => {
+      removeQuery(ctx.editor, range, false).run()
+      ctx.openDatePicker()
+    },
+  }),
+  cmd({
+    name: 'time',
+    label: 'Current time',
+    group: 'Date & time',
+    icon: 'time',
+    aliases: ['clock'],
+    inline: true,
+    run: textCommand((o) => formatDate(new Date(), o.timeFormat)),
+  }),
+  cmd({
+    name: 'datetime',
+    label: 'Date and time',
+    group: 'Date & time',
+    icon: 'datetime',
+    aliases: ['now'],
+    inline: true,
+    run: textCommand((o) => formatDateTime(new Date(), o.dateFormat, o.timeFormat)),
+  }),
+  cmd({
+    name: 'tomorrow',
+    label: 'Tomorrow',
+    group: 'Date & time',
+    icon: 'tomorrow',
+    inline: true,
+    run: textCommand((o) => formatDate(dayOffset(1), o.dateFormat)),
+  }),
+  cmd({
+    name: 'yesterday',
+    label: 'Yesterday',
+    group: 'Date & time',
+    icon: 'yesterday',
+    inline: true,
+    run: textCommand((o) => formatDate(dayOffset(-1), o.dateFormat)),
+  }),
+]
+
+/** A short label for a snippet without a description: its first line, Markdown markers removed. */
+function snippetPreview(text: string): string {
+  const line = text.split('\n').find((l) => l.trim()) ?? ''
+  return line
+    .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\{(?:cursor|date|time|datetime)\}/g, '')
+    .trim()
+}
+
+function snippetCommands(snippets: readonly Snippet[]): SlashCommand[] {
+  const seen = new Set<string>()
+  const result: SlashCommand[] = []
+  for (const snippet of snippets) {
+    const name = String(snippet.trigger ?? '').trim().replace(/^\/+/, '')
+    if (!name || /\s/.test(name) || seen.has(name.toLowerCase())) continue
+    seen.add(name.toLowerCase())
+    const text = String(snippet.text ?? '')
+    result.push(
+      cmd({
+        name,
+        label: snippet.description?.trim() || snippetPreview(text) || name,
+        group: 'Snippets',
+        icon: 'snippet',
+        snippet: text,
+        run: ({ editor, options }, range) => insertSnippet(editor, range, text, options),
+      }),
+    )
+  }
+  return result
+}
+
+/** Built-ins (minus unavailable ones) followed by snippets; a snippet replaces a built-in with its name. */
+function allCommands(snippets: readonly Snippet[], available: { link: boolean; image: boolean }): SlashCommand[] {
+  const user = snippetCommands(snippets)
+  const taken = new Set(user.map((c) => c.name.toLowerCase()))
+  const builtIns = BUILT_INS.filter((c) => !taken.has(c.name) && (!c.needs || available[c.needs])).map((c) =>
+    c.aliases.some((a) => taken.has(a)) ? { ...c, aliases: c.aliases.filter((a) => !taken.has(a)) } : c,
+  )
+  return [...builtIns, ...user]
+}
+
+/** The commands, for the app's shortcuts panel. Link and Image are included unless switched off. */
+export function slashCommandList(
+  options: Partial<Pick<SlashOptions, 'snippets'>> & { link?: boolean; image?: boolean } = {},
+): SlashCommandInfo[] {
+  return allCommands(options.snippets ?? [], { link: options.link ?? true, image: options.image ?? true }).map(
+    ({ name, label, hint, group }) => ({ name, label, hint, group }),
+  )
+}
+
+/**
+ * Filters and orders commands for a query: exact name/alias matches, then
+ * name/alias prefixes, then label words, then substrings; ties keep the menu
+ * order. A query starting with a space matches nothing ("a / b" is text).
+ */
+export function filterCommands<T extends { name: string; label: string; aliases: string[] }>(commands: T[], query: string): T[] {
+  if (!query) return commands
+  if (/^\s/.test(query)) return []
+  const q = query.toLowerCase().replace(/\s+/g, ' ')
+  const ranked: { command: T; rank: number; index: number }[] = []
+  commands.forEach((command, index) => {
+    const keys = [command.name, ...command.aliases].map((k) => k.toLowerCase())
+    const label = command.label.toLowerCase()
+    let rank = -1
+    if (keys.includes(q)) rank = 0
+    else if (keys.some((k) => k.startsWith(q))) rank = 1
+    else if (label.startsWith(q) || label.split(/\s+/).some((w) => w.startsWith(q))) rank = 2
+    else if (keys.some((k) => k.includes(q)) || label.includes(q)) rank = 3
+    if (rank >= 0) ranked.push({ command, rank, index })
+  })
+  return ranked.sort((a, b) => a.rank - b.rank || a.index - b.index).map((r) => r.command)
+}
+
+// --------------------------------------------------------------- snippets
+
+/** Marks where {cursor} was while the snippet is inserted (removed afterwards). */
+const CURSOR = ''
+
+/** Copies a fragment with every text node's text passed through `f`. */
+function mapText(fragment: Fragment, f: (text: string) => string): Fragment {
+  const nodes: PMNode[] = []
+  fragment.forEach((node) => {
+    if (node.isText) {
+      const text = f(node.text ?? '')
+      if (text) nodes.push(node.type.schema.text(text, node.marks))
+    } else {
+      nodes.push(node.copy(mapText(node.content, f)))
+    }
+  })
+  return Fragment.from(nodes)
+}
+
+const isSingleParagraph = (content: Fragment) => content.childCount === 1 && content.firstChild!.type.name === 'paragraph'
+
+const inlineSnippetCache = new Map<string, boolean>()
+
+/** One paragraph of Markdown: inserted into the current line (usable in table cells). */
+function isInlineSnippet(text: string, schema: Schema): boolean {
+  let inline = inlineSnippetCache.get(text)
+  if (inline === undefined) {
+    inline = isSingleParagraph(parseMarkdown(text, schema).content)
+    if (inlineSnippetCache.size > 200) inlineSnippetCache.clear()
+    inlineSnippetCache.set(text, inline)
+  }
+  return inline
+}
+
+/**
+ * Replaces `range` with the snippet's Markdown. One paragraph goes into the
+ * current line; anything else is inserted as blocks (on a line with text
+ * before the caret, starting on a new line). Placeholders are filled in after
+ * parsing, so a date can never turn into Markdown syntax.
+ */
+export function insertSnippet(editor: Editor, range: Range, text: string, options: SlashOptions) {
+  const now = new Date()
+  let cursorPlaced = false
+  const fill = (s: string) =>
+    s
+      .replace(/\{datetime\}/g, () => formatDateTime(now, options.dateFormat, options.timeFormat))
+      .replace(/\{date\}/g, () => formatDate(now, options.dateFormat))
+      .replace(/\{time\}/g, () => formatDate(now, options.timeFormat))
+      .replace(/\{cursor\}/g, () => (cursorPlaced ? '' : ((cursorPlaced = true), CURSOR)))
+  const parsed = parseMarkdown(text.replaceAll(CURSOR, ''), editor.schema)
+  const content = mapText(parsed.content, fill)
+  const inline = isSingleParagraph(content)
+  if (!inline) range = lineRange(editor.state.doc, range)
+
+  editor
+    .chain()
+    .focus()
+    .command(({ tr }) => {
+      tr.delete(range.from, range.to)
+      const $pos = tr.doc.resolve(range.from)
+      const newLine = [{ type: editor.schema.nodes.paragraph }]
+      if (
+        !inline &&
+        content.firstChild?.type.name !== 'paragraph' &&
+        $pos.parentOffset > 0 &&
+        canSplit(tr.doc, range.from, 1, newLine)
+      ) {
+        tr.split(range.from, 1, newLine)
+      }
+      tr.replaceSelection(inline ? new Slice(content.firstChild!.content, 0, 0) : Slice.maxOpen(content))
+      if (cursorPlaced) moveToCursorMark(tr, tr.mapping.map(range.from, -1), tr.selection.to)
+      tr.scrollIntoView()
+      return true
+    })
+    .run()
+}
+
+function moveToCursorMark(tr: Transaction, from: number, to: number) {
+  let found = -1
+  tr.doc.nodesBetween(Math.max(0, from - 1), Math.min(tr.doc.content.size, to + 1), (node, pos) => {
+    if (found !== -1) return false
+    if (node.isText) {
+      const i = node.text!.indexOf(CURSOR)
+      if (i !== -1) found = pos + i
+    }
+    return true
+  })
+  if (found === -1) return
+  tr.delete(found, found + 1)
+  tr.setSelection(TextSelection.create(tr.doc, found))
+}
+
+// -------------------------------------------------------------- the plugin
+
+export const slashKey = new PluginKey('notterSlash')
+const datePickerKey = new PluginKey('notterDatePicker')
+
+const inTableCell = (doc: PMNode, pos: number) => {
+  const $pos = doc.resolve(pos)
+  for (let d = $pos.depth; d > 0; d--) {
+    const role = $pos.node(d).type.spec.tableRole
+    if (role === 'cell' || role === 'header_cell') return true
+  }
+  return false
+}
+
+/** Where a "/" may open the menu: not in code, and after a space or at the start of a line. */
+function slashAllowedAt(state: EditorState, range: Range): boolean {
+  const $pos = state.doc.resolve(range.from)
+  if ($pos.parent.type.spec.code) return false
+  const code = state.schema.marks.code
+  if (code && state.doc.rangeHasMark(range.from, Math.min(range.from + 1, range.to), code)) return false
+  if ($pos.parentOffset === 0) return true
+  const before = $pos.parent.textBetween($pos.parentOffset - 1, $pos.parentOffset, '\n', '\n')
+  return /^\s$/.test(before)
+}
+
+/** The menu opens on typing, not on moving the caret next to an old "/word", pasting or undoing. */
+const isTyping = (tr: Transaction) =>
+  tr.docChanged && !tr.getMeta('paste') && !tr.getMeta('uiEvent') && !isHistoryTransaction(tr)
+
+class SlashController {
+  private menu: SlashMenu | null = null
+  private props: SuggestionProps<SlashCommand, SlashCommand> | null = null
+  private items: SlashCommand[] = []
+  private shownKey = ''
+  private wasActive = false
+  private picker: DatePicker | null = null
+  private pickerAt: { pos: number; doc: PMNode; selection: Selection } | null = null
+
+  constructor(
+    private editor: Editor,
+    private host: SlashHost,
+  ) {}
+
+  plugins(): Plugin[] {
+    return [this.pickerPlugin(), this.suggestionPlugin()]
+  }
+
+  /** Closes the menu and the date picker (e.g. when the editor becomes read-only). */
+  close() {
+    this.closePicker()
+    const view = this.editor.view
+    if (slashKey.getState(view.state)?.active) exitSuggestion(view, slashKey)
+  }
+
+  /** Commands available at `pos` that match `query`. */
+  private available(query: string, doc: PMNode, pos: number): SlashCommand[] {
+    const commands = allCommands(this.host.options().snippets, {
+      link: !!this.host.onLinkRequest,
+      image: !!this.host.onImageRequest,
+    })
+    const usable = inTableCell(doc, pos)
+      ? commands.filter((c) => c.inline || (c.snippet !== undefined && isInlineSnippet(c.snippet, this.editor.schema)))
+      : commands
+    return filterCommands(usable, query)
+  }
+
+  private suggestionPlugin(): Plugin {
+    return Suggestion<SlashCommand, SlashCommand>({
+      editor: this.editor,
+      pluginKey: slashKey,
+      char: '/',
+      allowSpaces: true, // "/bulleted list"; closes when nothing matches
+      allowedPrefixes: null, // checked in allow(), against the whole line
+      decorationClass: 'slash-query',
+      allow: ({ state, range, isActive }) => {
+        this.wasActive = !!isActive // for shouldShow, called next
+        return slashAllowedAt(state, range)
+      },
+      shouldShow: ({ query, range, transaction }) =>
+        (this.wasActive || isTyping(transaction)) && this.available(query, transaction.doc, range.from).length > 0,
+      command: ({ range, props }) => this.run(props, range),
+      render: () => ({
+        onStart: (props) => this.showMenu(props),
+        onUpdate: (props) => this.showMenu(props),
+        onExit: () => this.hideMenu(),
+        onKeyDown: ({ event }) => this.menuKey(event),
+      }),
+    })
+  }
+
+  private showMenu(props: SuggestionProps<SlashCommand, SlashCommand>) {
+    this.props = props
+    const view = this.editor.view
+    this.items = this.available(props.query, view.state.doc, props.range.from)
+    if (!this.menu) {
+      this.menu = new SlashMenu((index) => this.pick(index))
+      document.body.appendChild(this.menu.el)
+      this.listen(true)
+    }
+    // Re-render only when the list changes (onUpdate also fires after the
+    // plugin's async item fetch, with the same query).
+    const key = `${props.query}\n${this.items.map((c) => c.name).join('\n')}`
+    if (key !== this.shownKey) {
+      this.shownKey = key
+      this.menu.render(this.items, props.query === '')
+    }
+    placePopup(this.menu.el, view, props.range.from, true)
+  }
+
+  private hideMenu() {
+    this.menu?.destroy()
+    this.menu = null
+    this.props = null
+    this.items = []
+    this.shownKey = ''
+    if (!this.picker) this.listen(false)
+  }
+
+  private menuKey(event: KeyboardEvent): boolean {
+    if (!this.menu || !this.items.length) return false
+    if (event.key === 'Escape') {
+      event.stopPropagation() // the plugin closes the menu; nothing else should react
+      return true
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return false
+    switch (event.key) {
+      case 'ArrowDown':
+        this.menu.move(1)
+        return true
+      case 'ArrowUp':
+        this.menu.move(-1)
+        return true
+      case 'Enter':
+      case 'Tab':
+        if (event.shiftKey) return false
+        this.pick(this.menu.active)
+        return true
+      default:
+        return false
+    }
+  }
+
+  private pick(index: number) {
+    const item = this.items[index]
+    if (item && this.props) this.props.command(item)
+  }
+
+  private run(item: SlashCommand, range: Range) {
+    const ctx: RunContext = {
+      editor: this.editor,
+      options: this.host.options(),
+      host: this.host,
+      openDatePicker: () => this.openPicker(),
+    }
+    item.run(ctx, range)
+    const view = this.editor.view
+    if (!view.isDestroyed && slashKey.getState(view.state)?.active) exitSuggestion(view, slashKey)
+  }
+
+  // ------------------------------------------------------------ date picker
+
+  private pickerPlugin(): Plugin {
+    return new Plugin({
+      key: datePickerKey,
+      props: {
+        handleKeyDown: (_view, event) => (this.picker ? this.picker.onKeyDown(event) : false),
+        handleDOMEvents: {
+          blur: () => {
+            this.close()
+            return false
+          },
+        },
+      },
+      view: () => ({
+        // Any edit or caret move elsewhere closes the picker.
+        update: (view: EditorView) => {
+          const at = this.pickerAt
+          if (at && (view.state.doc !== at.doc || !view.state.selection.eq(at.selection))) this.closePicker()
+        },
+        destroy: () => {
+          this.closePicker()
+          this.hideMenu()
+        },
+      }),
+    })
+  }
+
+  private openPicker() {
+    this.closePicker()
+    const view = this.editor.view
+    const { weekStartsOn } = this.host.options()
+    this.picker = new DatePicker({
+      weekStartsOn: weekStartsOn === 0 ? 0 : 1,
+      onPick: (date) => this.insertPickedDate(date),
+      onCancel: () => this.closePicker(),
+    })
+    const { selection, doc } = view.state
+    this.pickerAt = { pos: selection.from, doc, selection }
+    document.body.appendChild(this.picker.el)
+    this.listen(true)
+    placePopup(this.picker.el, view, selection.from, false)
+  }
+
+  private closePicker() {
+    if (!this.picker) return
+    this.picker.destroy()
+    this.picker = null
+    this.pickerAt = null
+    if (!this.menu) this.listen(false)
+  }
+
+  private insertPickedDate(date: Date) {
+    const text = formatDate(date, this.host.options().dateFormat)
+    this.closePicker()
+    this.editor
+      .chain()
+      .focus()
+      .command(({ tr }) => {
+        tr.insertText(text)
+        return true
+      })
+      .run()
+  }
+
+  // ---------------------------------------------------------------- layout
+
+  private listening = false
+
+  /** Keeps the popups next to the caret while the page scrolls or resizes. */
+  private listen(on: boolean) {
+    if (on === this.listening) return
+    this.listening = on
+    if (on) {
+      window.addEventListener('scroll', this.reposition, true)
+      window.addEventListener('resize', this.reposition)
+      window.visualViewport?.addEventListener('resize', this.reposition)
+    } else {
+      window.removeEventListener('scroll', this.reposition, true)
+      window.removeEventListener('resize', this.reposition)
+      window.visualViewport?.removeEventListener('resize', this.reposition)
+    }
+  }
+
+  private reposition = () => {
+    const view = this.editor.view
+    if (view.isDestroyed) return
+    if (this.menu && this.props) placePopup(this.menu.el, view, this.props.range.from, true)
+    if (this.picker && this.pickerAt) placePopup(this.picker.el, view, this.pickerAt.pos, false)
+  }
+}
+
+/** The slash-command extension, plus a way to close its popups. */
+export function createSlash(host: SlashHost): { extension: Extension; close: () => void } {
+  let controller: SlashController | null = null
+  const extension = Extension.create({
+    name: 'notterSlash',
+    // Before the other keymaps, so the open menu gets Enter, Tab and arrows.
+    priority: 1100,
+    addProseMirrorPlugins() {
+      controller = new SlashController(this.editor, host)
+      return controller.plugins()
+    },
+  })
+  return { extension, close: () => controller?.close() }
+}

@@ -7,11 +7,14 @@
 //   editor.destroy()
 //
 // Styles come from ./editor.css (imported here), themed by the app's CSS
-// variables --accent, --bg, --surface, --text, --text-muted and --border.
+// variables --accent, --accent-soft, --bg, --surface, --text, --text-muted
+// and --border. The slash menu and date picker are appended to document.body
+// (class .notter-popup), so those variables must be defined on :root.
 
 import './editor.css'
 import { Editor, Extension } from '@tiptap/core'
 import { redoDepth, undoDepth } from '@tiptap/pm/history'
+import { Fragment, Slice } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import {
   blockTypeOf,
@@ -28,9 +31,24 @@ import { createExtensions } from './extensions'
 import { findKey, findPlugin, type FindMeta } from './find'
 import { acceptGhost, mathPlugin, setMathEnabled as dispatchMathEnabled, type EvaluateMath } from './math'
 import { parseMarkdown, serializeMarkdown } from './markdown'
+import { extractOutline, headingDOM, sameOutline, scrollToTop, type OutlineItem } from './outline'
+import { progressiveSelectAll, type SelectAllMode } from './selectall'
+import { createSlash, DEFAULT_SLASH_OPTIONS, type SlashOptions } from './slash'
 
 export { markdownRoundTrip } from './markdown'
 export type { BlockType, ListType } from './commands'
+export {
+  DATE_PRESETS,
+  DEFAULT_DATE_FORMAT,
+  DEFAULT_TIME_FORMAT,
+  TIME_PRESETS,
+  formatDate,
+  formatDateTime,
+} from './dateformat'
+export { DEFAULT_SLASH_OPTIONS, slashCommandList } from './slash'
+export type { SlashCommandInfo, SlashGroup, SlashOptions, Snippet } from './slash'
+export type { OutlineItem } from './outline'
+export type { SelectAllMode } from './selectall'
 
 export interface EditorOptions {
   element: HTMLElement
@@ -47,6 +65,14 @@ export interface EditorOptions {
   evaluateMath?: EvaluateMath
   mathEnabled?: boolean
   placeholder?: string
+  /** Slash command settings (date/time formats, snippets, week start). */
+  slash?: SlashOptions
+  /** Ctrl/Cmd+A: 'progressive' (line, note without title, everything) or 'all'. Default 'progressive'. */
+  selectAll?: SelectAllMode
+  /** The "/link" command: ask for a URL, then call setLink(). Without it the command is hidden. */
+  onLinkRequest?: () => void
+  /** The "/image" command: pick an image, then call insertImage(). Without it the command is hidden. */
+  onImageRequest?: () => void
 }
 
 export interface ActiveState {
@@ -86,21 +112,53 @@ export interface NotterEditor {
   clearHighlight(): void
   /** Read-only mode (e.g. notes in Recently Deleted). */
   setEditable(on: boolean): void
+  setSlashOptions(o: SlashOptions): void
+  setSelectAllMode(m: SelectAllMode): void
+  /** Inserts plain text at the caret (replacing the selection), e.g. today's date. */
+  insertText(text: string): void
+  /** Title, Heading and Subheading lines (h1-h3) in document order; empty ones are skipped. */
+  outline(): OutlineItem[]
+  /** Called when the outline changes (headings added, removed, renamed or moved). Returns unsubscribe. */
+  onOutlineChange(cb: (items: OutlineItem[]) => void): () => void
+  /** Caret to the end of the heading at `pos`, heading smoothly scrolled near the top, editor focused. */
+  goToHeading(pos: number): void
+  /** The heading's DOM element (to work out which heading is on screen), or null. */
+  headingElement(pos: number): HTMLElement | null
   destroy(): void
 }
+
+/** Settings as stored by the app may be partial or empty: fill in the defaults. */
+const normalizeSlashOptions = (o: Partial<SlashOptions> | undefined): SlashOptions => ({
+  dateFormat: o?.dateFormat?.trim() || DEFAULT_SLASH_OPTIONS.dateFormat,
+  timeFormat: o?.timeFormat?.trim() || DEFAULT_SLASH_OPTIONS.timeFormat,
+  snippets: Array.isArray(o?.snippets) ? o.snippets : [],
+  weekStartsOn: o?.weekStartsOn === 0 ? 0 : 1,
+})
 
 export function createEditor(opts: EditorOptions): NotterEditor {
   let mathEnabled = opts.mathEnabled ?? true
   let highlightQuery = ''
+  let slashOptions = normalizeSlashOptions(opts.slash)
+  let selectAllMode: SelectAllMode = opts.selectAll ?? 'progressive'
   const listeners = new Set<() => void>()
   const notify = () => listeners.forEach((cb) => cb())
+
+  const slash = createSlash({
+    options: () => slashOptions,
+    onLinkRequest: opts.onLinkRequest,
+    onImageRequest: opts.onImageRequest,
+  })
 
   const behaviour = Extension.create({
     name: 'notterBehaviour',
     priority: 1000,
     addKeyboardShortcuts() {
-      // Tab accepts a math ghost result; otherwise falls through (list indent, next cell).
-      return { Tab: () => acceptGhost(this.editor.state, this.editor.view.dispatch) }
+      return {
+        // Tab accepts a math ghost result; otherwise falls through (list indent, next cell).
+        Tab: () => acceptGhost(this.editor.state, this.editor.view.dispatch),
+        // 'all' falls through to TipTap's Select All.
+        'Mod-a': () => selectAllMode === 'progressive' && progressiveSelectAll(this.editor.state, this.editor.view.dispatch),
+      }
     },
     addProseMirrorPlugins() {
       return [
@@ -114,14 +172,38 @@ export function createEditor(opts: EditorOptions): NotterEditor {
 
   const editor = new Editor({
     element: opts.element,
-    extensions: [...createExtensions({ resolveImage: opts.resolveImage, placeholder: opts.placeholder }), behaviour],
+    extensions: [
+      ...createExtensions({ resolveImage: opts.resolveImage, placeholder: opts.placeholder }),
+      behaviour,
+      slash.extension,
+    ],
     editorProps: {
       attributes: { class: 'notter-editor', spellcheck: 'true', autocapitalize: 'sentences' },
     },
   })
 
+  // Outline: recomputed only when the document changed and someone listens.
+  const outlineListeners = new Set<(items: OutlineItem[]) => void>()
+  let outlineCache: { doc: EditorState['doc']; items: OutlineItem[] } | null = null
+  let lastOutline: OutlineItem[] = []
+  const currentOutline = () => {
+    const { doc } = editor.state
+    if (outlineCache?.doc !== doc) outlineCache = { doc, items: extractOutline(doc) }
+    return outlineCache.items
+  }
+  const checkOutline = () => {
+    if (!outlineListeners.size) return
+    const items = currentOutline()
+    if (sameOutline(items, lastOutline)) return
+    lastOutline = items
+    outlineListeners.forEach((cb) => cb(items))
+  }
+
   editor.on('update', () => opts.onChange())
-  editor.on('transaction', notify)
+  editor.on('transaction', () => {
+    notify()
+    checkOutline() // cheap unless the document changed (cached per doc)
+  })
 
   const dispatchFind = (meta: FindMeta) => {
     editor.view.dispatch(editor.state.tr.setMeta(findKey, meta).setMeta('addToHistory', false))
@@ -145,6 +227,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     editor.view.updateState(state)
     if (highlightQuery) dispatchFind({ type: 'set', query: highlightQuery })
     notify()
+    checkOutline()
   }
 
   loadMarkdown(opts.markdown)
@@ -233,10 +316,60 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       dispatchFind({ type: 'clear' })
     },
     setEditable: (on: boolean) => {
+      if (!on) slash.close()
       if (editor.isEditable !== on) editor.setEditable(on, false)
     },
+    setSlashOptions: (o) => {
+      slashOptions = normalizeSlashOptions(o)
+    },
+    setSelectAllMode: (m) => {
+      selectAllMode = m === 'all' ? 'all' : 'progressive'
+    },
+    insertText: (text) => {
+      if (!text || !editor.isEditable) return
+      const lines = text.replace(/\r\n?/g, '\n').split('\n')
+      editor
+        .chain()
+        .focus()
+        .command(({ tr, state }) => {
+          const { $from } = state.selection
+          const inCell = $from.depth > 1 && /^table(Cell|Header)$/.test($from.node(-1).type.name)
+          if (lines.length === 1 || $from.parent.type.spec.code) {
+            tr.insertText(lines.join('\n'))
+          } else if (inCell) {
+            tr.insertText(lines.join(' '))
+          } else {
+            // Several lines: one paragraph each, the first and last joining the current line.
+            const { schema } = state
+            const paragraphs = lines.map((l) => schema.nodes.paragraph.create(null, l ? schema.text(l) : null))
+            tr.replaceSelection(new Slice(Fragment.from(paragraphs), 1, 1))
+          }
+          tr.scrollIntoView()
+          return true
+        })
+        .run()
+    },
+    outline: () => currentOutline(),
+    onOutlineChange: (cb) => {
+      if (!outlineListeners.size) lastOutline = currentOutline()
+      outlineListeners.add(cb)
+      return () => outlineListeners.delete(cb)
+    },
+    goToHeading: (pos) => {
+      const { doc } = editor.state
+      if (pos < 0 || pos >= doc.content.size) return
+      const node = doc.nodeAt(pos)
+      if (!node?.isTextblock) return
+      const end = pos + 1 + node.content.size
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(doc, end)))
+      editor.view.focus()
+      const el = editor.view.nodeDOM(pos)
+      if (el instanceof HTMLElement) scrollToTop(el)
+    },
+    headingElement: (pos) => headingDOM(editor.view, pos),
     destroy: () => {
       listeners.clear()
+      outlineListeners.clear()
       editor.destroy()
     },
   }

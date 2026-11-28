@@ -1,0 +1,377 @@
+// Popups for the slash commands: the command menu and the date picker. Plain
+// DOM appended to document.body, positioned next to the caret (below it, or
+// above when there is no room). Styled in editor.css (.notter-popup).
+//
+// The popups never take focus: mousedown is cancelled so the editor keeps the
+// focus (and, on Android, the on-screen keyboard stays up); clicks and taps
+// pick. Keyboard handling is done by the editor plugin, which forwards keys.
+
+import type { EditorView } from '@tiptap/pm/view'
+import { formatDate } from './dateformat'
+
+// ------------------------------------------------------------------ icons
+
+const CALENDAR = '<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5V7M15.5 3.5V7"/>'
+const dot = (cx: number, cy: number, r = 1.15) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="currentColor" stroke="none"/>`
+
+/** 24×24 stroke icons (drawn with currentColor). */
+const ICONS = {
+  title: '<path d="M5 5h14M12 5v14"/>',
+  heading: '<path d="M5.5 5v14M18.5 5v14M5.5 12h13"/>',
+  subheading: '<path d="M7.5 8v10M16.5 8v10M7.5 13h9"/>',
+  body: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  mono: '<path d="M4.5 7l4.5 5-4.5 5M12 17.5h7.5"/>',
+  checklist:
+    '<circle cx="6.5" cy="7" r="3"/><path d="M5.1 7.1l1 1 1.9-2.1"/><circle cx="6.5" cy="17" r="3"/><path d="M12.5 7h8M12.5 17h8"/>',
+  bulleted: `<path d="M9.5 6h11M9.5 12h11M9.5 18h11"/>${dot(4.75, 6, 1.4)}${dot(4.75, 12, 1.4)}${dot(4.75, 18, 1.4)}`,
+  dashed: '<path d="M3 6h5M3 12h5M3 18h5M11 6h9.5M11 12h9.5M11 18h9.5"/>',
+  numbered: '<path d="M11 6.5h9.5M11 17h9.5M4.6 5l1.9-1.2v5.7M4.3 14.9a1.8 1.8 0 1 1 3 1.3L4.3 19.5h3.4"/>',
+  table: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M10 10v9"/>',
+  code: '<path d="M9 7.5 4.5 12 9 16.5M15 7.5l4.5 4.5-4.5 4.5"/>',
+  quote: '<path d="M6 6v12M10.5 8h8M10.5 12h8M10.5 16h5"/>',
+  divider: '<path d="M4 12h16"/><path d="M8 7h8M8 17h8" opacity=".4"/>',
+  link: '<path d="M10 13.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1"/><path d="M14 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1"/>',
+  image: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="M20.5 15.5 16 11l-8.5 8"/>',
+  today: CALENDAR + dot(12, 15, 1.5),
+  date: `${CALENDAR}<path d="M8.5 13.5h.01M12 13.5h.01M15.5 13.5h.01M8.5 16.8h.01M12 16.8h.01"/>`,
+  tomorrow: `${CALENDAR}<path d="m11 12.8 2.3 2.2-2.3 2.2"/>`,
+  yesterday: `${CALENDAR}<path d="m13 12.8-2.3 2.2 2.3 2.2"/>`,
+  time: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  datetime:
+    '<path d="M10.5 20H6.5A2.5 2.5 0 0 1 4 17.5v-9A2.5 2.5 0 0 1 6.5 6h11A2.5 2.5 0 0 1 20 8.5V11M4 10.5h16M8.5 4v3.5M15.5 4v3.5"/><circle cx="17" cy="17" r="4"/><path d="M17 15.2V17l1.2.8"/>',
+  snippet: '<path d="M14 4H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M14 4v5h5M9 13h6M9 16.5h4"/>',
+  prev: '<path d="M14.5 6.5 9 12l5.5 5.5"/>',
+  next: '<path d="M9.5 6.5 15 12l-5.5 5.5"/>',
+}
+
+export type IconName = keyof typeof ICONS
+
+function icon(name: IconName): string {
+  return (
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+    `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name]}</svg>`
+  )
+}
+
+// -------------------------------------------------------------- placement
+
+/**
+ * Places a fixed-position popup under the text at `pos` (left-aligned with
+ * it), or above when there is more room there. `shrink`: limit the height to
+ * the room available (the popup scrolls) instead of letting it overflow.
+ */
+export function placePopup(el: HTMLElement, view: EditorView, pos: number, shrink: boolean) {
+  let rect: { left: number; top: number; bottom: number }
+  try {
+    rect = view.coordsAtPos(Math.min(pos, view.state.doc.content.size))
+  } catch {
+    rect = view.dom.getBoundingClientRect()
+  }
+  const margin = 8
+  const gap = 6
+  const vv = window.visualViewport
+  const viewTop = vv ? vv.offsetTop : 0
+  const viewBottom = vv ? vv.offsetTop + vv.height : window.innerHeight
+  const viewWidth = document.documentElement.clientWidth || window.innerWidth
+
+  el.style.maxHeight = ''
+  const height = el.offsetHeight
+  const below = viewBottom - rect.bottom - gap - margin
+  const above = rect.top - viewTop - gap - margin
+  const placeBelow = height <= below || below >= above
+  const room = Math.max(placeBelow ? below : above, 96)
+  const shown = shrink ? Math.min(height, room) : height
+  if (shrink && height > room) el.style.maxHeight = `${room}px`
+
+  const top = placeBelow ? rect.bottom + gap : rect.top - gap - shown
+  const left = Math.max(margin, Math.min(rect.left - 10, viewWidth - el.offsetWidth - margin))
+  el.style.top = `${Math.round(top)}px`
+  el.style.left = `${Math.round(left)}px`
+  el.classList.toggle('is-above', !placeBelow)
+}
+
+function popup(className: string): HTMLDivElement {
+  const el = document.createElement('div')
+  el.className = `notter-popup ${className}`
+  // Keep the focus in the editor; the click that follows does the work.
+  el.addEventListener('mousedown', (event) => event.preventDefault())
+  return el
+}
+
+// ------------------------------------------------------------------- menu
+
+export interface MenuEntry {
+  label: string
+  hint: string
+  group: string
+  icon: IconName
+}
+
+let menuIds = 0
+
+export class SlashMenu {
+  readonly el: HTMLDivElement
+  private rows: HTMLElement[] = []
+  private headers = new Map<number, HTMLElement>()
+  private activeIndex = 0
+  private readonly id = `notter-slash-${++menuIds}`
+
+  constructor(private onPick: (index: number) => void) {
+    this.el = popup('notter-slash-menu')
+    this.el.setAttribute('role', 'listbox')
+    this.el.setAttribute('aria-label', 'Insert')
+    this.el.addEventListener('click', (event) => {
+      const index = this.rowIndex(event.target)
+      if (index !== null) this.onPick(index)
+    })
+    // mousemove rather than mouseenter: rows sliding under a still pointer
+    // (keyboard scrolling) must not steal the highlight.
+    this.el.addEventListener('mousemove', (event) => {
+      const index = this.rowIndex(event.target)
+      if (index !== null && index !== this.activeIndex) this.setActive(index, false)
+    })
+  }
+
+  get active(): number {
+    return this.activeIndex
+  }
+
+  /** Replaces the rows; group headers are shown when `grouped`. */
+  render(entries: MenuEntry[], grouped: boolean) {
+    this.el.textContent = ''
+    this.rows = []
+    this.headers.clear()
+    let group = ''
+    entries.forEach((entry, index) => {
+      if (grouped && entry.group !== group) {
+        group = entry.group
+        const header = document.createElement('div')
+        header.className = 'notter-slash-group'
+        header.setAttribute('role', 'presentation')
+        header.textContent = group
+        this.el.appendChild(header)
+        this.headers.set(index, header)
+      }
+      const row = document.createElement('div')
+      row.className = 'notter-slash-item'
+      row.id = `${this.id}-${index}`
+      row.dataset.index = String(index)
+      row.setAttribute('role', 'option')
+      row.innerHTML = `<span class="notter-slash-icon">${icon(entry.icon)}</span>`
+      const label = document.createElement('span')
+      label.className = 'notter-slash-label'
+      label.textContent = entry.label
+      const hint = document.createElement('span')
+      hint.className = 'notter-slash-hint'
+      hint.textContent = entry.hint
+      row.append(label, hint)
+      this.el.appendChild(row)
+      this.rows.push(row)
+    })
+    this.activeIndex = 0
+    this.setActive(0, true)
+  }
+
+  move(step: 1 | -1) {
+    const n = this.rows.length
+    if (n) this.setActive((this.activeIndex + step + n) % n, true)
+  }
+
+  destroy() {
+    this.el.remove()
+  }
+
+  private setActive(index: number, reveal: boolean) {
+    this.rows[this.activeIndex]?.classList.remove('is-active')
+    this.rows[this.activeIndex]?.setAttribute('aria-selected', 'false')
+    this.activeIndex = index
+    const row = this.rows[index]
+    if (!row) return
+    row.classList.add('is-active')
+    row.setAttribute('aria-selected', 'true')
+    this.el.setAttribute('aria-activedescendant', row.id)
+    if (reveal) this.reveal(index)
+  }
+
+  /** Scrolls the menu (only the menu) so the row, and its group header, are visible. */
+  private reveal(index: number) {
+    const row = this.rows[index]
+    const top = (this.headers.get(index) ?? row).offsetTop
+    const bottom = row.offsetTop + row.offsetHeight
+    if (top < this.el.scrollTop) this.el.scrollTop = index === 0 ? 0 : top
+    else if (bottom > this.el.scrollTop + this.el.clientHeight) this.el.scrollTop = bottom - this.el.clientHeight + 5
+  }
+
+  private rowIndex(target: EventTarget | null): number | null {
+    const row = target instanceof Element ? target.closest<HTMLElement>('.notter-slash-item') : null
+    return row ? Number(row.dataset.index) : null
+  }
+}
+
+// ------------------------------------------------------------ date picker
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)
+const daysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate()
+const sameDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+
+function addMonths(d: Date, n: number): Date {
+  const first = new Date(d.getFullYear(), d.getMonth() + n, 1)
+  const day = Math.min(d.getDate(), daysInMonth(first.getFullYear(), first.getMonth()))
+  return new Date(first.getFullYear(), first.getMonth(), day)
+}
+
+export interface DatePickerOptions {
+  weekStartsOn: 0 | 1
+  onPick: (date: Date) => void
+  onCancel: () => void
+  /** For tests. */
+  today?: Date
+}
+
+/** A compact month calendar. The active day starts at today. */
+export class DatePicker {
+  readonly el: HTMLDivElement
+  private active: Date
+  private readonly today: Date
+  private readonly title: HTMLElement
+  private readonly grid: HTMLElement
+
+  constructor(private options: DatePickerOptions) {
+    this.today = startOfDay(options.today ?? new Date())
+    this.active = this.today
+    this.el = popup('notter-date-picker')
+    this.el.setAttribute('role', 'dialog')
+    this.el.setAttribute('aria-label', 'Choose a date')
+
+    const head = document.createElement('div')
+    head.className = 'notter-date-head'
+    this.title = document.createElement('div')
+    this.title.className = 'notter-date-title'
+    this.title.setAttribute('aria-live', 'polite')
+    head.append(this.navButton('prev', 'Previous month', -1), this.title, this.navButton('next', 'Next month', 1))
+
+    this.grid = document.createElement('div')
+    this.grid.className = 'notter-date-grid'
+    this.grid.setAttribute('role', 'grid')
+
+    const foot = document.createElement('div')
+    foot.className = 'notter-date-foot'
+    const todayButton = this.button('notter-date-today', 'Today')
+    todayButton.addEventListener('click', () => this.options.onPick(this.today))
+    foot.append(todayButton)
+
+    this.grid.addEventListener('click', (event) => {
+      const cell = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-date]') : null
+      if (!cell) return
+      const [y, m, d] = cell.dataset.date!.split('-').map(Number)
+      this.options.onPick(new Date(y, m - 1, d))
+    })
+
+    this.el.append(head, this.grid, foot)
+    this.render()
+  }
+
+  get activeDate(): Date {
+    return this.active
+  }
+
+  /** Keys forwarded by the editor while the picker is open. Returns true when handled. */
+  onKeyDown(event: KeyboardEvent): boolean {
+    if (event.ctrlKey || event.metaKey || event.altKey) return false
+    switch (event.key) {
+      case 'ArrowLeft':
+        return this.go(addDays(this.active, -1))
+      case 'ArrowRight':
+        return this.go(addDays(this.active, 1))
+      case 'ArrowUp':
+        return this.go(addDays(this.active, -7))
+      case 'ArrowDown':
+        return this.go(addDays(this.active, 7))
+      case 'PageUp':
+        return this.go(addMonths(this.active, event.shiftKey ? -12 : -1))
+      case 'PageDown':
+        return this.go(addMonths(this.active, event.shiftKey ? 12 : 1))
+      case 'Home':
+        return this.go(this.today)
+      case 'Enter':
+        this.options.onPick(this.active)
+        return true
+      case 'Escape':
+        event.stopPropagation() // just close the picker, nothing else
+        this.options.onCancel()
+        return true
+      default:
+        return false
+    }
+  }
+
+  destroy() {
+    this.el.remove()
+  }
+
+  private go(date: Date): true {
+    this.active = date
+    this.render()
+    return true
+  }
+
+  private button(className: string, label: string): HTMLButtonElement {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.tabIndex = -1
+    b.className = className
+    b.textContent = label
+    return b
+  }
+
+  private navButton(iconName: IconName, label: string, step: 1 | -1): HTMLButtonElement {
+    const b = this.button('notter-date-nav', '')
+    b.innerHTML = icon(iconName)
+    b.setAttribute('aria-label', label)
+    b.addEventListener('click', () => this.go(addMonths(this.active, step)))
+    return b
+  }
+
+  private render() {
+    const { weekStartsOn } = this.options
+    const year = this.active.getFullYear()
+    const month = this.active.getMonth()
+    this.title.textContent = formatDate(this.active, 'MMMM YYYY')
+
+    const cells: HTMLElement[] = []
+    for (let i = 0; i < 7; i++) {
+      const wd = document.createElement('div')
+      wd.className = 'notter-date-wd'
+      wd.setAttribute('role', 'columnheader')
+      const name = WEEKDAYS[(i + weekStartsOn) % 7]
+      wd.textContent = name[0]
+      wd.title = name
+      cells.push(wd)
+    }
+    // Six weeks, starting on the week that holds the 1st.
+    const first = new Date(year, month, 1)
+    const start = addDays(first, -((first.getDay() - weekStartsOn + 7) % 7))
+    for (let i = 0; i < 42; i++) {
+      const day = addDays(start, i)
+      const b = this.button('notter-date-day', String(day.getDate()))
+      b.dataset.date = formatDate(day, 'YYYY-M-D')
+      b.setAttribute('role', 'gridcell')
+      b.setAttribute('aria-label', formatDate(day, 'dddd, D MMMM YYYY'))
+      if (day.getMonth() !== month) b.classList.add('is-outside')
+      if (sameDay(day, this.today)) {
+        b.classList.add('is-today')
+        b.setAttribute('aria-current', 'date')
+      }
+      if (sameDay(day, this.active)) {
+        b.classList.add('is-active')
+        b.setAttribute('aria-selected', 'true')
+      }
+      cells.push(b)
+    }
+    this.grid.replaceChildren(...cells)
+  }
+}
