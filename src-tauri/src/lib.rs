@@ -102,6 +102,7 @@ pub fn run() {
             commands::export_zip,
             commands::import_folder,
             commands::check_for_update,
+            commands::math_eval,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");

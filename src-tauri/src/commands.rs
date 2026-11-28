@@ -329,3 +329,22 @@ async fn tokio_sleep(d: std::time::Duration) {
     let mut rx = rx;
     let _ = rx.recv().await;
 }
+
+/// Evaluates the math lines of a note (lines ending in "="). Runs off the UI thread.
+#[tauri::command]
+pub async fn math_eval(app: AppHandle, lines: Vec<String>) -> CmdResult<Vec<notter_core::math::LineResult>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let use_currency = state.settings().currency_enabled;
+        let engine = state.math.read().map_err(err)?;
+        if use_currency {
+            Ok(engine.evaluate(&lines))
+        } else {
+            let mut plain = engine.clone();
+            plain.set_exchange_rates(None);
+            Ok(plain.evaluate(&lines))
+        }
+    })
+    .await
+    .map_err(err)?
+}

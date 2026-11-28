@@ -16,6 +16,8 @@ pub type SharedLibrary = Arc<Mutex<Library>>;
 pub struct AppState {
     pub data_dir: PathBuf,
     pub settings: Mutex<Settings>,
+    /// Math engine (with the last known exchange rates).
+    pub math: RwLock<notter_core::math::MathEngine>,
     library: RwLock<Option<SharedLibrary>>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
 }
@@ -27,9 +29,12 @@ pub const LIBRARY_CHANGED: &str = "library-changed";
 impl AppState {
     pub fn new(data_dir: PathBuf) -> Self {
         let settings = Settings::load(&data_dir);
+        let mut math = notter_core::math::MathEngine::new();
+        math.set_exchange_rates(load_cached_rates(&data_dir));
         Self {
             data_dir,
             settings: Mutex::new(settings),
+            math: RwLock::new(math),
             library: RwLock::new(None),
             watcher: Mutex::new(None),
         }
@@ -186,4 +191,15 @@ fn start_watcher(app: &AppHandle, lib: SharedLibrary, root: PathBuf) {
                 }
             }
         });
+}
+
+// ---- exchange rates for currency math --------------------------------------
+
+pub fn rates_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("exchange-rates.json")
+}
+
+fn load_cached_rates(data_dir: &Path) -> Option<notter_core::math::ExchangeRates> {
+    let text = std::fs::read_to_string(rates_path(data_dir)).ok()?;
+    serde_json::from_str(&text).ok()
 }
