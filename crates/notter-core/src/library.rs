@@ -451,7 +451,7 @@ impl Library {
     }
 
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>> {
-        self.index.search(query, 5000, 300)
+        self.index.search(query, 5000, 60)
     }
 
     fn meta(&self, id: &str) -> Result<&NoteMeta> {

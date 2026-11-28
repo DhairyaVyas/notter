@@ -240,18 +240,19 @@ impl Index {
         let long: Vec<&str> = terms.iter().copied().filter(|t| t.chars().count() >= 3).collect();
         let short: Vec<&str> = terms.iter().copied().filter(|t| t.chars().count() < 3).collect();
 
-        let mut sql = String::from("SELECT n.id, n.title_f, n.body FROM notes n");
         let mut args: Vec<String> = Vec::new();
         let mut conds: Vec<String> = Vec::new();
         if !long.is_empty() {
-            sql.push_str(" JOIN notes_fts f ON f.rowid = n.rowid");
             let fts_query = long
                 .iter()
                 .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
                 .collect::<Vec<_>>()
                 .join(" ");
             args.push(fts_query);
-            conds.push(format!("notes_fts MATCH ?{}", args.len()));
+            conds.push(format!(
+                "n.rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ?{})",
+                args.len()
+            ));
         }
         for t in &short {
             args.push(format!("%{}%", escape_like(t)));
@@ -260,8 +261,6 @@ impl Index {
                 "(n.title_f LIKE ?{i} ESCAPE '\\' OR n.body_f LIKE ?{i} ESCAPE '\\')"
             ));
         }
-        sql.push_str(" WHERE ");
-        sql.push_str(&conds.join(" AND "));
         // Title matches first, then most recent.
         let title_cond = terms
             .iter()
@@ -271,23 +270,26 @@ impl Index {
             })
             .collect::<Vec<_>>()
             .join(" AND ");
-        sql.push_str(&format!(
-            " ORDER BY ({title_cond}) DESC, n.updated DESC LIMIT {limit}"
-        ));
+        let sql = format!(
+            "SELECT n.rowid, n.id, ({title_cond}) AS tm FROM notes n WHERE {} ORDER BY tm DESC, n.updated DESC LIMIT {limit}",
+            conds.join(" AND ")
+        );
 
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?))
         })?;
         let mut hits = Vec::new();
+        let mut body_stmt = self.conn.prepare_cached("SELECT body FROM notes WHERE rowid=?1")?;
         for (i, row) in rows.enumerate() {
-            let (id, title_f, body) = row?;
-            let title_match = terms.iter().all(|t| title_f.contains(t));
-            let snippet = if i < snippets { make_snippet(&body, &terms) } else { None };
+            let (rowid, id, title_match) = row?;
+            // Only the first results need a snippet (the list shows previews otherwise).
+            let snippet = if i < snippets {
+                let body: String = body_stmt.query_row([rowid], |r| r.get(0))?;
+                make_snippet(&body, &terms)
+            } else {
+                None
+            };
             hits.push(SearchHit { id, title_match, snippet });
         }
         Ok(hits)
