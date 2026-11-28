@@ -285,3 +285,304 @@ fn partial_scans_from_the_watcher() {
     let ch = l.apply_scan(scan(&root, &l.stat_snapshot())).unwrap();
     assert!(ch.folders_changed);
 }
+
+// ---------------------------------------------------------------------------
+// Locked notes
+// ---------------------------------------------------------------------------
+
+mod locked {
+    use super::*;
+    use notter_core::Error;
+    use notter_core::lock::{self, KdfParams, KeyRing, LockKey, Secret};
+
+    /// Cheap Argon2 parameters so the tests run fast.
+    const FAST: KdfParams = KdfParams { m_cost: 64, t_cost: 1, p_cost: 1 };
+
+    fn ring(password: &str) -> KeyRing {
+        KeyRing::unlocked(Secret::from(password), LockKey::generate(password.as_bytes(), FAST).unwrap())
+    }
+
+    const SECRET: &str = "# Bank details\n\nIBAN DE89 3704 0044 0532 0130 00\n\n![card](../_attachments/card.png)\n";
+
+    #[test]
+    fn lock_save_search_and_remove() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut l = lib(tmp.path());
+        let mut keys = ring("hunter2");
+        let folder = l.create_folder("", "Money").unwrap();
+        let m = l.create(&folder, SECRET).unwrap();
+        assert!(!m.locked);
+        assert!(!l.search("IBAN").unwrap().is_empty());
+
+        // Lock: same file, nothing readable but the title.
+        let m = l.lock_note(&m.id, &mut keys).unwrap();
+        assert!(m.locked);
+        assert_eq!(m.title, "Bank details");
+        assert_eq!(m.preview, "");
+        assert_eq!(m.path, "Money/Bank details.md");
+        let text = read(tmp.path(), &m.path);
+        assert!(text.contains("\nlocked: true\n"));
+        assert!(text.contains(&format!("---\n# Bank details\n\n{}\n\n~~~notter-locked\nv1\n", lock::NOTICE)));
+        for word in ["IBAN", "DE89", "card", "_attachments"] {
+            assert!(!text.contains(word), "{word} leaked into the file");
+        }
+        assert_eq!(l.lock_note(&m.id, &mut keys).unwrap(), m, "locking twice is a no-op");
+
+        // Search: the title only, never the body.
+        assert!(l.search("IBAN").unwrap().is_empty());
+        assert!(l.search("0532").unwrap().is_empty());
+        let hits = l.search("bank").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].title_match);
+        assert_eq!(hits[0].snippet, None);
+
+        // Plain read gives the locked text; read_locked the real one.
+        assert!(!l.read(&m.id).unwrap().body.contains("IBAN"));
+        let doc = l.read_locked(&m.id, &mut keys).unwrap();
+        assert_eq!(doc.body, SECRET);
+        assert!(doc.meta.locked);
+
+        // A normal save would overwrite the note with plain text: refused.
+        let before = read(tmp.path(), &m.path);
+        assert!(matches!(l.save_body(&m.id, "# Bank details\n\noops"), Err(Error::Invalid(_))));
+        assert_eq!(read(tmp.path(), &m.path), before);
+
+        // Saving the same text changes nothing.
+        l.save_locked(&m.id, SECRET, &mut keys).unwrap();
+        assert_eq!(read(tmp.path(), &m.path), before);
+
+        // A real edit: encrypted again (new nonce), renamed with the title, updated bumped.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let edited = "# Savings\n\nIBAN DE89 3704 0044 0532 0130 00\n\nPIN 4321\n";
+        let m2 = l.save_locked(&m.id, edited, &mut keys).unwrap();
+        assert_eq!(m2.path, "Money/Savings.md");
+        assert_eq!(m2.title, "Savings");
+        assert!(m2.locked && m2.preview.is_empty());
+        assert!(m2.updated > m.updated);
+        assert!(!tmp.path().join("notes/Money/Bank details.md").exists());
+        let text = read(tmp.path(), &m2.path);
+        assert!(!text.contains("PIN") && !text.contains("4321"));
+        assert!(text.contains("---\n# Savings\n\n"));
+        assert_eq!(l.read_locked(&m.id, &mut keys).unwrap().body, edited);
+        assert!(l.search("4321").unwrap().is_empty());
+        assert_eq!(l.search("savings").unwrap().len(), 1);
+
+        // Remove the lock: a normal note again.
+        let m3 = l.remove_lock(&m.id, &mut keys).unwrap();
+        assert!(!m3.locked);
+        assert_eq!(m3.path, "Money/Savings.md");
+        assert_eq!(m3.preview, "IBAN DE89 3704 0044 0532 0130 00 PIN 4321");
+        let text = read(tmp.path(), &m3.path);
+        assert!(!text.contains("locked") && text.ends_with(edited));
+        assert_eq!(l.read(&m.id).unwrap().body, edited);
+        assert_eq!(l.search("4321").unwrap().len(), 1);
+        assert!(matches!(l.read_locked(&m.id, &mut keys), Err(Error::Invalid(_))));
+    }
+
+    #[test]
+    fn needs_the_right_password() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut l = lib(tmp.path());
+        let mut keys = ring("right");
+        let m = l.create("", SECRET).unwrap();
+        // Locking needs an unlocked session.
+        assert!(matches!(l.lock_note(&m.id, &mut KeyRing::new()), Err(Error::Auth(_))));
+        l.lock_note(&m.id, &mut keys).unwrap();
+
+        assert!(matches!(l.read_locked(&m.id, &mut KeyRing::new()), Err(Error::Auth(_))));
+        let err = l.read_locked(&m.id, &mut ring("wrong")).unwrap_err();
+        assert!(matches!(err, Error::Auth(_)));
+        assert!(err.to_string().contains("different password"));
+        assert!(matches!(l.save_locked(&m.id, "# x", &mut ring("wrong")), Err(Error::Auth(_))));
+        assert!(matches!(l.remove_lock(&m.id, &mut ring("wrong")), Err(Error::Auth(_))));
+
+        // The same password with another salt (another device's session) works.
+        assert_eq!(l.read_locked(&m.id, &mut ring("right")).unwrap().body, SECRET);
+    }
+
+    #[test]
+    fn damaged_payload_is_reported_as_damaged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut l = lib(tmp.path());
+        let mut keys = ring("pw");
+        let m = l.create("", SECRET).unwrap();
+        let m = l.lock_note(&m.id, &mut keys).unwrap();
+        let path = tmp.path().join("notes").join(&m.path);
+        let text = fs::read_to_string(&path).unwrap();
+        let payload_line = text.lines().rev().nth(1).unwrap().to_string();
+        let mut flipped = payload_line.clone().into_bytes();
+        flipped[2] = if flipped[2] == b'A' { b'B' } else { b'A' };
+        fs::write(&path, text.replace(&payload_line, std::str::from_utf8(&flipped).unwrap())).unwrap();
+        l.rescan().unwrap();
+        let err = l.read_locked(&m.id, &mut keys).unwrap_err();
+        assert!(matches!(err, Error::Invalid(_)), "{err}");
+        assert!(err.to_string().contains("damaged"));
+
+        // Cut off.
+        fs::write(&path, &text[..text.len() - 30]).unwrap();
+        l.rescan().unwrap();
+        assert!(matches!(l.read_locked(&m.id, &mut keys), Err(Error::Invalid(_))));
+        assert!(l.get(&m.id).unwrap().locked, "still shown as locked");
+    }
+
+    #[test]
+    fn moves_trash_pin_and_rescans_keep_it_locked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("data/index.sqlite");
+        let mut keys = ring("pw");
+        let body = "# Plan\n\n![a](_attachments/a.png) secret plan\n";
+        let id;
+        {
+            let mut l = Library::open(tmp.path().join("notes"), &db).unwrap();
+            id = l.create("", body).unwrap().id;
+            l.lock_note(&id, &mut keys).unwrap();
+
+            // Moving between folder depths keeps the (encrypted) image links working.
+            let m = l.move_note(&id, "Work/Deep").unwrap();
+            assert!(m.locked);
+            assert_eq!(m.path, "Work/Deep/Plan.md");
+            assert_eq!(
+                l.read_locked(&id, &mut keys).unwrap().body,
+                "# Plan\n\n![a](../../_attachments/a.png) secret plan\n"
+            );
+            let m = l.set_pinned(&id, true).unwrap();
+            assert!(m.locked && m.pinned);
+            let m = l.trash(&id).unwrap();
+            assert!(m.locked);
+            assert_eq!(m.path, ".trash/Plan.md");
+            assert_eq!(
+                l.read_locked(&id, &mut keys).unwrap().body,
+                "# Plan\n\n![a](../_attachments/a.png) secret plan\n"
+            );
+            // Editing in Recently Deleted keeps the file where it is.
+            let m = l.save_locked(&id, "# Renamed\n\nx", &mut keys).unwrap();
+            assert_eq!(m.path, ".trash/Plan.md");
+            l.save_locked(&id, "# Plan\n\n![a](../_attachments/a.png) secret plan\n", &mut keys).unwrap();
+            let m = l.restore(&id).unwrap();
+            assert_eq!(m.path, "Work/Deep/Plan.md");
+            let m = l.move_note(&id, "").unwrap();
+            assert_eq!(l.read_locked(&id, &mut keys).unwrap().body, body);
+            assert!(m.locked);
+        }
+        // Reopened from the index cache.
+        let mut l = Library::open(tmp.path().join("notes"), &db).unwrap();
+        assert!(l.get(&id).unwrap().locked);
+        assert!(l.rescan().unwrap().is_empty());
+        assert!(l.search("secret").unwrap().is_empty());
+
+        // Scanned from disk by a library that has never seen it.
+        let mut fresh = Library::open_in_memory(tmp.path().join("notes")).unwrap();
+        fresh.rescan().unwrap();
+        let m = fresh.get(&id).unwrap();
+        assert!(m.locked);
+        assert_eq!(m.title, "Plan");
+        assert_eq!(m.preview, "");
+        assert!(fresh.search("secret").unwrap().is_empty());
+        assert_eq!(fresh.search("plan").unwrap().len(), 1);
+        assert_eq!(fresh.read_locked(&id, &mut keys).unwrap().body, body);
+
+        // A copy of the file (new id) can still be opened, and is bound to its
+        // own id once saved.
+        fs::copy(tmp.path().join("notes/Plan.md"), tmp.path().join("notes/Plan copy.md")).unwrap();
+        fresh.rescan().unwrap();
+        let copy = fresh.list().into_iter().find(|m| m.id != id).unwrap();
+        assert!(copy.locked);
+        assert_eq!(fresh.read_locked(&copy.id, &mut keys).unwrap().body, body);
+        let parsed = note::parse(&fresh.read_raw(&copy.id).unwrap());
+        assert_eq!(lock::parse_body(&parsed.body).unwrap().sealed.note_id, id);
+        fresh.save_locked(&copy.id, "# Plan copy\n\nchanged", &mut keys).unwrap();
+        let parsed = note::parse(&fresh.read_raw(&copy.id).unwrap());
+        assert_eq!(lock::parse_body(&parsed.body).unwrap().sealed.note_id, copy.id);
+    }
+
+    #[test]
+    fn visible_title_renamed_outside_the_app_wins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut l = lib(tmp.path());
+        let mut keys = ring("pw");
+        let id = l.create("", "# Plan\n\nsecret\n").unwrap().id;
+        l.lock_note(&id, &mut keys).unwrap();
+        let path = tmp.path().join("notes/Plan.md");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("---\n# Plan\n", "---\n# Plan (conflict – Phone – 2026-11-28)\n")).unwrap();
+        l.rescan().unwrap();
+        assert_eq!(l.get(&id).unwrap().title, "Plan (conflict – Phone – 2026-11-28)");
+        let doc = l.read_locked(&id, &mut keys).unwrap();
+        assert_eq!(doc.body, "# Plan (conflict – Phone – 2026-11-28)\n\nsecret\n");
+        let m = l.save_locked(&id, &format!("{}more\n", doc.body), &mut keys).unwrap();
+        assert_eq!(m.path, "Plan (conflict – Phone – 2026-11-28).md");
+        assert_eq!(
+            l.read_locked(&id, &mut keys).unwrap().body,
+            "# Plan (conflict – Phone – 2026-11-28)\n\nsecret\nmore\n"
+        );
+
+        // The title doesn't have to be on the first line.
+        let id = l.create("", "").unwrap().id;
+        l.save_body(&id, "\n\n**Later** title\n\nbody\n").unwrap();
+        let before = l.read(&id).unwrap().body;
+        let m = l.lock_note(&id, &mut keys).unwrap();
+        assert_eq!(m.title, "Later title");
+        assert_eq!(l.read_locked(&id, &mut keys).unwrap().body, before);
+        let id = l.create("", "").unwrap().id;
+        l.save_body(&id, "```\ncode first\n```\nafter\n").unwrap();
+        let m = l.lock_note(&id, &mut keys).unwrap();
+        assert_eq!(m.title, "code first");
+        assert_eq!(l.read_locked(&id, &mut keys).unwrap().body, "```\ncode first\n```\nafter\n");
+
+        // A note without any title.
+        let empty = l.create("", "").unwrap().id;
+        let m = l.lock_note(&empty, &mut keys).unwrap();
+        assert_eq!(m.title, "");
+        assert_eq!(m.path, "New Note.md");
+        assert_eq!(l.read_locked(&empty, &mut keys).unwrap().body, "");
+        let m = l.save_locked(&empty, "# Now titled\n", &mut keys).unwrap();
+        assert_eq!(m.title, "Now titled");
+        assert_eq!(m.path, "Now titled.md");
+    }
+
+    #[test]
+    fn password_change_reencrypts_what_it_can() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut l = lib(tmp.path());
+        let mut old = ring("old");
+        let mut other = ring("something else");
+        let a = l.create("", "# A\n\nalpha\n").unwrap().id;
+        let b = l.create("", "# B\n\nbeta\n").unwrap().id;
+        let c = l.create("", "# C\n\ngamma\n").unwrap().id;
+        let plain = l.create("", "# Plain\n").unwrap().id;
+        l.lock_note(&a, &mut old).unwrap();
+        l.lock_note(&b, &mut old).unwrap();
+        l.trash(&b).unwrap();
+        l.lock_note(&c, &mut other).unwrap();
+        let a_updated = l.get(&a).unwrap().updated;
+        let a_text = l.read_raw(&a).unwrap();
+
+        let new_key = LockKey::generate(b"new", FAST).unwrap();
+        let new_spec = new_key.spec();
+        // A ring that only knows the old password (as after checking it).
+        let r = l.reencrypt_locked(&mut ring("old"), &new_key).unwrap();
+        assert_eq!(r.reencrypted, 2);
+        assert_eq!(r.skipped, vec![c.clone()]);
+        assert_ne!(l.read_raw(&a).unwrap(), a_text);
+        assert_eq!(l.get(&a).unwrap().updated, a_updated);
+        assert!(!l.get(&plain).unwrap().locked);
+
+        let mut new = KeyRing::unlocked(Secret::from("new"), LockKey::derive(b"new", new_spec).unwrap());
+        assert_eq!(l.read_locked(&a, &mut new).unwrap().body, "# A\n\nalpha\n");
+        assert_eq!(l.read_locked(&b, &mut new).unwrap().body, "# B\n\nbeta\n");
+        assert!(matches!(l.read_locked(&a, &mut ring("old")), Err(Error::Auth(_))));
+        assert_eq!(l.read_locked(&c, &mut other).unwrap().body, "# C\n\ngamma\n");
+
+        // Running it again finds nothing left to do.
+        let r = l.reencrypt_locked(&mut ring("old"), &new_key).unwrap();
+        assert_eq!(r.reencrypted, 0);
+        assert_eq!(r.skipped, vec![c.clone()]);
+
+        // The library reports which keys are in use.
+        let infos = l.locked_key_infos();
+        assert_eq!(infos.len(), 2);
+        assert!(infos.iter().any(|k| k.spec == new_spec));
+        assert!(l.has_locked_notes());
+        assert_eq!(l.locked_key_info(&c).unwrap(), other.sealing().unwrap().info());
+    }
+}

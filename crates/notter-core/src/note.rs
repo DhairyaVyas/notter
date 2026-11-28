@@ -59,6 +59,8 @@ pub struct FrontMatter {
     pub folder: Option<String>,
     /// Per-note math toggle (`math: false` turns math results off for this note).
     pub math: Option<bool>,
+    /// The body is encrypted (see [`crate::lock`]). Written only when true.
+    pub locked: bool,
     /// Front matter lines this app doesn't manage, preserved verbatim and in order.
     pub extra: Vec<String>,
 }
@@ -74,7 +76,7 @@ pub struct ParsedNote {
     pub body: String,
 }
 
-const MANAGED_KEYS: &[&str] = &["id", "created", "updated", "pinned", "deleted", "folder", "math"];
+const MANAGED_KEYS: &[&str] = &["id", "created", "updated", "pinned", "deleted", "folder", "math", "locked"];
 
 fn unquote(v: &str) -> &str {
     let v = v.trim();
@@ -185,6 +187,7 @@ pub fn parse(text: &str) -> ParsedNote {
             "deleted" => parse_time(unquote(value)).map(|t| fm.deleted = Some(t)).is_some(),
             "pinned" => parse_bool(value).map(|b| fm.pinned = b).is_some(),
             "math" => parse_bool(value).map(|b| fm.math = Some(b)).is_some(),
+            "locked" => parse_bool(value).map(|b| fm.locked = b).is_some(),
             "folder" => {
                 fm.folder = Some(unescape_double_quoted(value));
                 true
@@ -229,6 +232,9 @@ pub fn serialize(fm: &FrontMatter, lead: &str, body: &str) -> String {
     }
     if let Some(m) = fm.math {
         out.push_str(&format!("math: {m}\n"));
+    }
+    if fm.locked {
+        out.push_str("locked: true\n");
     }
     for line in &fm.extra {
         out.push_str(line);
@@ -472,6 +478,17 @@ mod tests {
         assert!(p.fm.pinned);
         assert_eq!(p.body, "# Hello\n\nWorld\n");
         assert_eq!(serialize(&p.fm, &p.lead, &p.body), text);
+    }
+
+    #[test]
+    fn locked_flag_is_written_only_when_set() {
+        let fm = FrontMatter { id: Some("A".into()), ..Default::default() };
+        assert!(!serialize(&fm, "", "x").contains("locked"));
+        let fm = FrontMatter { locked: true, ..fm };
+        let text = serialize(&fm, "", "x");
+        assert!(text.contains("\nlocked: true\n"));
+        assert!(parse(&text).fm.locked);
+        assert!(parse(&text).fm.extra.is_empty());
     }
 
     #[test]

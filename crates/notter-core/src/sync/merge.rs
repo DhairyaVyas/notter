@@ -5,7 +5,9 @@
 //! * `pinned`, `math`, unknown front matter lines, folder: the side that
 //!   changed it since the base wins, the remote side if both did;
 //! * trash: a note stays in Recently Deleted only if both sides have it
-//!   there; "edited on one device, deleted on the other" ends up restored.
+//!   there; "edited on one device, deleted on the other" ends up restored;
+//! * locked notes (encrypted bodies) are never merged line by line: if both
+//!   sides changed the body, it's a conflict and both versions are kept.
 
 use crate::TRASH_DIR;
 use crate::library::rewrite_attachment_links;
@@ -130,10 +132,25 @@ pub fn merge_notes(base: Option<Side>, local: Side, remote: Side) -> Merged {
     } else {
         lbody.is_empty()
     };
+    let fb = pb.as_ref().map(|p| &p.fm);
+    // The lock state goes with the body it describes.
+    let locked = if take_local && lbody == rbody {
+        pick(fb.map(|f| &f.locked), &pl.fm.locked, &pr.fm.locked)
+    } else if take_local {
+        pl.fm.locked
+    } else if take_remote {
+        pr.fm.locked
+    } else {
+        false
+    };
     let body = if take_local {
         lbody
     } else if take_remote {
         rbody
+    } else if pl.fm.locked || pr.fm.locked || fb.is_some_and(|f| f.locked) {
+        // Two different ciphertexts (or a lock on one side, an edit on the
+        // other) can't be combined: keep both versions.
+        return Merged::Conflict;
     } else {
         match diffy::merge(&bb, &lbody, &rbody) {
             Ok(m) => m,
@@ -147,7 +164,6 @@ pub fn merge_notes(base: Option<Side>, local: Side, remote: Side) -> Merged {
     };
 
     // Front matter.
-    let fb = pb.as_ref().map(|p| &p.fm);
     let fm = FrontMatter {
         id: pr.fm.id.clone().or_else(|| pl.fm.id.clone()),
         created: min_opt(pl.fm.created, pr.fm.created),
@@ -160,6 +176,7 @@ pub fn merge_notes(base: Option<Side>, local: Side, remote: Side) -> Merged {
         },
         folder: if deleted { Some(folder) } else { None },
         math: pick(fb.map(|f| &f.math), &pl.fm.math, &pr.fm.math),
+        locked,
         extra: pick(fb.map(|f| &f.extra), &pl.fm.extra, &pr.fm.extra),
     };
     let lead = pick(pb.as_ref().map(|p| &p.lead), &pl.lead, &pr.lead);
@@ -207,7 +224,13 @@ pub fn conflict_copy(text: &str, new_id: &str, device: &str, date: &str) -> Stri
     } else {
         device.trim()
     };
-    let body = append_to_title_line(&p.body, &format!("(conflict – {device} – {date})"));
+    let suffix = format!("(conflict – {device} – {date})");
+    let body = if p.fm.locked {
+        // Only the visible title can change; the encrypted part stays as it is.
+        crate::lock::append_to_visible_title(&p.body, &suffix)
+    } else {
+        append_to_title_line(&p.body, &suffix)
+    };
     note::serialize(&fm, &p.lead, &body)
 }
 
@@ -340,6 +363,59 @@ mod tests {
         };
         assert_eq!(dir, "Work");
         assert!(text.ends_with("# T\n\n![i](../_attachments/x.png)\n\nbody edited\n"));
+    }
+
+    #[test]
+    fn locked_bodies_are_never_merged_line_by_line() {
+        // Lines far apart, so a plain 3-way merge would combine them.
+        let payload = |a: &str, z: &str| {
+            format!(
+                "# T\n\n{}\n\n~~~notter-locked\nv1\n{a}\nBBBB\nCCCC\nDDDD\nEEEE\nFFFF\n{z}\n~~~\n",
+                crate::lock::NOTICE
+            )
+        };
+        let fm = "updated: 2026-01-01T00:00:00Z\npinned: false\nlocked: true\n";
+        let b = n(fm, &payload("AAAA", "ZZZZ"));
+        let l = n(fm, &payload("A1A1", "ZZZZ"));
+        let r = n(fm, &payload("AAAA", "Z2Z2"));
+        let side = |t| Side { text: t, path: "T.md" };
+        assert!(
+            diffy::merge(&payload("AAAA", "ZZZZ"), &payload("A1A1", "ZZZZ"), &payload("AAAA", "Z2Z2")).is_ok(),
+            "diffy alone would merge these"
+        );
+        assert_eq!(merge_notes(Some(side(&b)), side(&l), side(&r)), Merged::Conflict);
+        assert_eq!(merge_notes(None, side(&l), side(&r)), Merged::Conflict);
+
+        // Locked on one side, edited on the other: conflict too.
+        let plain_b = n("updated: 2026-01-01T00:00:00Z\npinned: false\n", "# T\n\none\n");
+        let plain_r = n("updated: 2026-01-02T00:00:00Z\npinned: false\n", "# T\n\none\ntwo\n");
+        assert_eq!(merge_notes(Some(side(&plain_b)), side(&l), side(&plain_r)), Merged::Conflict);
+
+        // Only one side changed the body: its lock state comes with it.
+        let pinned_r = n("updated: 2026-01-01T00:00:00Z\npinned: true\n", "# T\n\none\n");
+        let Merged::Clean { text, .. } = merge_notes(Some(side(&plain_b)), side(&l), side(&pinned_r)) else {
+            panic!("conflict")
+        };
+        let p = note::parse(&text);
+        assert!(p.fm.locked && p.fm.pinned);
+        assert_eq!(p.body, payload("A1A1", "ZZZZ"));
+        // Lock removed on one side, pin changed on the other.
+        let pinned_l = n("updated: 2026-01-01T00:00:00Z\npinned: true\nlocked: true\n", &payload("AAAA", "ZZZZ"));
+        let Merged::Clean { text, .. } = merge_notes(Some(side(&b)), side(&pinned_l), side(&plain_r)) else {
+            panic!("conflict")
+        };
+        let p = note::parse(&text);
+        assert!(!p.fm.locked && p.fm.pinned);
+        assert_eq!(p.body, "# T\n\none\ntwo\n");
+
+        // Conflict copies of locked notes only change the visible title.
+        let copy = conflict_copy(&l, "B", "Laptop", "2026-11-28");
+        let p = note::parse(&copy);
+        assert!(p.fm.locked);
+        assert_eq!(
+            p.body,
+            payload("A1A1", "ZZZZ").replacen("# T\n", "# T (conflict – Laptop – 2026-11-28)\n", 1)
+        );
     }
 
     #[test]

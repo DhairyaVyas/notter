@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::index::{Index, SearchHit};
+use crate::lock::{self, KeyInfo, KeySource, LockKey};
 use crate::names::{safe_name, strip_dedup_suffix, unique_dir_name, unique_file_name};
 use crate::note::{self, FrontMatter, Millis};
 use crate::{ATTACHMENTS_DIR, Error, Result, TRASH_DIR};
@@ -36,6 +37,9 @@ pub struct NoteMeta {
     /// Set when the note is in Recently Deleted.
     pub deleted: Option<Millis>,
     pub math: Option<bool>,
+    /// Password-locked: the body is encrypted, `preview` is empty and only
+    /// the title is searchable. Open it with [`Library::read_locked`].
+    pub locked: bool,
     #[serde(skip)]
     pub mtime: i64,
     #[serde(skip)]
@@ -96,6 +100,16 @@ struct ScannedFile {
     mtime: i64,
     size: u64,
     text: String,
+}
+
+/// What [`Library::reencrypt_locked`] did (password change).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Reencrypted {
+    pub reencrypted: usize,
+    /// Locked notes that were left as they were: locked with another
+    /// password (or damaged).
+    pub skipped: Vec<String>,
 }
 
 /// Paths -> (mtime, size) as last seen, used to skip unchanged files when scanning.
@@ -168,6 +182,18 @@ fn mtime_ms(md: &fs::Metadata) -> i64 {
 
 fn now_secs_ms() -> Millis {
     note::now_ms() / 1000 * 1000
+}
+
+/// Text for the search index. Locked notes: only the visible title, never
+/// anything from the encrypted part.
+fn index_text(fm: &FrontMatter, body: &str) -> String {
+    if fm.locked {
+        let mut t = lock::title_of(fm, body);
+        t.push('\n');
+        t
+    } else {
+        note::plain_text(body)
+    }
 }
 
 /// Writes a file atomically (temp file + rename), retrying briefly if another
@@ -630,7 +656,7 @@ impl Library {
         if known.as_ref() == Some(&meta) {
             return Ok(None);
         }
-        self.index.upsert(&meta, &note::plain_text(&parsed.body))?;
+        self.index.upsert(&meta, &index_text(&fm, &parsed.body))?;
         self.notes.insert(id.clone(), meta);
         Ok(Some(id))
     }
@@ -655,13 +681,14 @@ impl Library {
             } else {
                 dir_of(path).to_string()
             },
-            title: note::derive_title(body),
-            preview: note::derive_preview(body),
+            title: lock::title_of(fm, body),
+            preview: if fm.locked { String::new() } else { note::derive_preview(body) },
             created: fm.created.unwrap_or(mtime),
             updated: fm.updated.unwrap_or(mtime),
             pinned: fm.pinned,
             deleted: if in_trash { fm.deleted } else { None },
             math: fm.math,
+            locked: fm.locked,
             mtime,
             size,
             hash: content_hash(text),
@@ -681,7 +708,7 @@ impl Library {
         atomic_write(&abs, text.as_bytes())?;
         let md = fs::metadata(&abs)?;
         let meta = self.build_meta(id, path, fm, body, text, mtime_ms(&md), md.len());
-        self.index.upsert(&meta, &note::plain_text(body))?;
+        self.index.upsert(&meta, &index_text(fm, body))?;
         self.notes.insert(id.to_string(), meta.clone());
         Ok(meta)
     }
@@ -747,6 +774,7 @@ impl Library {
                     deleted: meta.deleted,
                     folder: meta.deleted.map(|_| meta.folder.clone()),
                     math: meta.math,
+                    locked: false,
                     extra: Vec::new(),
                 },
                 has_front_matter: true,
@@ -773,9 +801,13 @@ impl Library {
     }
 
     /// Saves new body text (autosave). Renames the file when the title changed.
+    /// Refuses locked notes (they are saved with [`Library::save_locked`]).
     pub fn save_body(&mut self, id: &str, body: &str) -> Result<NoteMeta> {
         let meta = self.meta(id)?.clone();
         let parsed = self.load_parsed(&meta);
+        if meta.locked || parsed.fm.locked {
+            return Err(Error::Invalid("This note is locked. Open it with its password to edit it.".into()));
+        }
         if parsed.body == body && self.abs(&meta.path).exists() {
             return Ok(meta);
         }
@@ -1127,7 +1159,7 @@ impl Library {
         if dir != TRASH_DIR {
             self.ensure_folder(&dir)?;
         }
-        let title = note::derive_title(&parsed.body);
+        let title = lock::title_of(&parsed.fm, &parsed.body);
         let cur_path = current.as_ref().map(|m| m.path.as_str());
         let path = self.choose_path(&dir, &title, cur_path);
         if let Some(cur) = cur_path
@@ -1142,6 +1174,171 @@ impl Library {
         let folder = clean_folder(folder);
         self.ensure_folder(&folder)?;
         Ok(folder)
+    }
+
+    // -- locked notes (see crate::lock) -----------------------------------------
+
+    /// Is any note (Recently Deleted included) locked?
+    pub fn has_locked_notes(&self) -> bool {
+        self.notes.values().any(|m| m.locked)
+    }
+
+    /// A locked note's file, parsed, with its payload.
+    fn locked_parts(&self, id: &str) -> Result<(NoteMeta, note::ParsedNote, lock::LockedBody)> {
+        let meta = self.meta(id)?.clone();
+        let parsed = note::parse(&fs::read_to_string(self.abs(&meta.path))?);
+        if !parsed.fm.locked {
+            return Err(Error::Invalid("This note isn't locked.".into()));
+        }
+        let locked = lock::parse_body(&parsed.body)?;
+        Ok((meta, parsed, locked))
+    }
+
+    /// Which key a locked note needs, so the (slow) key derivation can run
+    /// before taking the library lock.
+    pub fn locked_key_info(&self, id: &str) -> Result<KeyInfo> {
+        Ok(self.locked_parts(id)?.2.sealed.key)
+    }
+
+    /// The distinct keys locked notes use (damaged files are left out).
+    pub fn locked_key_infos(&self) -> Vec<KeyInfo> {
+        let mut out: Vec<KeyInfo> = Vec::new();
+        for m in self.notes.values().filter(|m| m.locked) {
+            if let Ok((_, _, l)) = self.locked_parts(&m.id)
+                && !out.contains(&l.sealed.key)
+            {
+                out.push(l.sealed.key);
+            }
+        }
+        out
+    }
+
+    /// Decrypted text, with attachment links for the note's folder and the
+    /// visible title (which may have been renamed outside the app) applied.
+    fn unseal(&self, meta: &NoteMeta, locked: &lock::LockedBody, key: &LockKey) -> Result<String> {
+        let plain = lock::open(key, &locked.sealed)?;
+        let plain = rewrite_attachment_links(&plain, 0, depth(dir_of(&meta.path)));
+        Ok(lock::apply_visible_title(&plain, &locked.visible))
+    }
+
+    /// The locked body for `plain` (the editor's text for a note at `path`).
+    fn seal_body(&self, id: &str, path: &str, plain: &str, key: &LockKey) -> Result<String> {
+        // Links are stored as seen from the top level (see crate::lock).
+        let canonical = rewrite_attachment_links(plain, depth(dir_of(path)), 0);
+        let sealed = lock::seal(key, id, &canonical)?;
+        Ok(lock::build_body(lock::title_line_text(plain), &sealed))
+    }
+
+    /// The path a note should have for `title`, keeping notes in Recently Deleted where they are.
+    fn path_for_title(&self, meta: &NoteMeta, title: &str) -> String {
+        if meta.deleted.is_some() {
+            meta.path.clone()
+        } else {
+            self.choose_path(dir_of(&meta.path), title, Some(&meta.path))
+        }
+    }
+
+    /// Locks a note with the session's key. Its first line stays readable.
+    pub fn lock_note(&mut self, id: &str, keys: &mut dyn KeySource) -> Result<NoteMeta> {
+        let meta = self.meta(id)?.clone();
+        let parsed = note::parse(&fs::read_to_string(self.abs(&meta.path))?);
+        if meta.locked || parsed.fm.locked {
+            return Ok(meta);
+        }
+        let key = keys.sealing_key()?;
+        let mut fm = parsed.fm;
+        fm.id = Some(id.to_string());
+        fm.locked = true;
+        let body = self.seal_body(id, &meta.path, &parsed.body, &key)?;
+        let path = self.path_for_title(&meta, &lock::title_of(&fm, &body));
+        self.move_file(&meta.path, &path)?;
+        self.write_note(id, &path, &fm, &parsed.lead, &body)
+    }
+
+    /// Decrypts a locked note for the editor (`body` is the plain Markdown).
+    pub fn read_locked(&self, id: &str, keys: &mut dyn KeySource) -> Result<NoteDoc> {
+        let (meta, _, locked) = self.locked_parts(id)?;
+        let key = keys.key_for(&locked.sealed.key)?;
+        let body = self.unseal(&meta, &locked, &key)?;
+        Ok(NoteDoc {
+            dir: self.abs(dir_of(&meta.path)).to_string_lossy().into_owned(),
+            meta,
+            body,
+        })
+    }
+
+    /// Saves the editor's text of a locked note: encrypted again (new nonce)
+    /// with the key the note already uses, so saving never changes which
+    /// password a note needs. Renames the file when the title changed.
+    pub fn save_locked(&mut self, id: &str, plain: &str, keys: &mut dyn KeySource) -> Result<NoteMeta> {
+        let (meta, parsed, locked) = self.locked_parts(id)?;
+        let key = keys.key_for(&locked.sealed.key)?;
+        match self.unseal(&meta, &locked, &key) {
+            Ok(current) if current == plain => return Ok(meta),
+            // Damaged on disk: the editor's text is the best copy left.
+            Ok(_) | Err(Error::Invalid(_)) => {}
+            Err(e) => return Err(e),
+        }
+        let mut fm = parsed.fm;
+        fm.id = Some(id.to_string());
+        fm.updated = Some(now_secs_ms().max(fm.updated.unwrap_or(0)));
+        let body = self.seal_body(id, &meta.path, plain, &key)?;
+        let path = self.path_for_title(&meta, &lock::title_of(&fm, &body));
+        self.move_file(&meta.path, &path)?;
+        self.write_note(id, &path, &fm, &parsed.lead, &body)
+    }
+
+    /// Turns a locked note back into a normal one.
+    pub fn remove_lock(&mut self, id: &str, keys: &mut dyn KeySource) -> Result<NoteMeta> {
+        let (meta, parsed, locked) = self.locked_parts(id)?;
+        let key = keys.key_for(&locked.sealed.key)?;
+        let plain = self.unseal(&meta, &locked, &key)?;
+        let mut fm = parsed.fm;
+        fm.id = Some(id.to_string());
+        fm.locked = false;
+        let path = self.path_for_title(&meta, &note::derive_title(&plain));
+        self.move_file(&meta.path, &path)?;
+        self.write_note(id, &path, &fm, &parsed.lead, &plain)
+    }
+
+    /// Password change: encrypts every locked note that `old` can open with
+    /// `new` instead (`updated` isn't changed). Notes `old` can't open
+    /// (another password, or damaged) are left alone and listed in `skipped`.
+    pub fn reencrypt_locked(&mut self, old: &mut dyn KeySource, new: &LockKey) -> Result<Reencrypted> {
+        let mut ids: Vec<String> = self.notes.values().filter(|m| m.locked).map(|m| m.id.clone()).collect();
+        ids.sort();
+        let mut out = Reencrypted::default();
+        self.index.begin()?;
+        let result = (|| -> Result<()> {
+            for id in ids {
+                let Ok((meta, parsed, locked)) = self.locked_parts(&id) else {
+                    out.skipped.push(id);
+                    continue;
+                };
+                if locked.sealed.key == new.info() {
+                    continue;
+                }
+                let key = match old.key_for(&locked.sealed.key) {
+                    Ok(k) => k,
+                    Err(Error::Auth(_) | Error::Invalid(_)) => {
+                        out.skipped.push(id);
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
+                let Ok(plain) = lock::open(&key, &locked.sealed) else {
+                    out.skipped.push(id);
+                    continue;
+                };
+                let sealed = lock::seal(new, &id, &plain)?;
+                let body = lock::build_body(&locked.visible, &sealed);
+                self.write_note(&id, &meta.path, &parsed.fm, &parsed.lead, &body)?;
+                out.reencrypted += 1;
+            }
+            Ok(())
+        })();
+        self.index.commit()?;
+        result.map(|()| out)
     }
 }
 
