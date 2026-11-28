@@ -1,0 +1,20 @@
+[package]
+name = "notter-mcp"
+description = "Notter AI add-on: an MCP server that lets Claude search, read and (if allowed) edit Notter notes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Build the add-on on its own (`cargo build -p notter-mcp --release`) so
+# notter-core is compiled without its sync/math features.
+[dependencies]
+notter-core = { path = "../notter-core", default-features = false }
+serde_json = "1"
+# Both already used by notter-core (same features), so they add nothing new.
+blake3 = { version = "1.8", features = ["pure"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+tempfile = "3"
