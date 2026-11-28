@@ -2,6 +2,7 @@
 // a name, its keyboard shortcut (if any) and what it does.
 
 import { api, call } from './api'
+import { shortcutKeys } from './capture'
 import { formatDate, slashCommandList } from './editor'
 import { copyNote, exportNote, printNote, canPrint } from './share'
 import { store } from './store.svelte'
@@ -47,6 +48,9 @@ export function buildCommands(): Command[] {
   const cmds: Command[] = [
     // Notes
     { id: 'new-note', group: 'Notes', label: 'New Note', keys: 'Mod+N', run: () => void store.newNote() },
+    ...(store.info?.canChooseFolder
+      ? [{ id: 'quick-note', group: 'Notes', label: 'New Quick Note', keys: s?.captureEnabled ? shortcutKeys(s.captureShortcut, mac) : undefined, keywords: 'capture jot window shortcut anywhere', run: () => void api.captureOpen().catch((e) => store.showError(e)) }]
+      : []),
     { id: 'new-folder', group: 'Notes', label: 'New Folder', keys: 'Mod+Shift+N', run: () => void store.newFolder(store.view.kind === 'folder' ? store.view.path : '') },
     { id: 'search', group: 'Notes', label: 'Search All Notes', keys: 'Mod+Shift+F', run: () => store.focusSearch?.() },
     { id: 'find', group: 'Notes', label: 'Find in Note', keys: 'Mod+F', run: onNote(() => (store.findOpen = true)) },

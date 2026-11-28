@@ -4,6 +4,7 @@
   import { DATE_PRESETS, TIME_PRESETS, formatDate } from '../editor'
   import { store, type SettingsTab } from '../store.svelte'
   import AiSettings from './AiSettings.svelte'
+  import CaptureSettings from './CaptureSettings.svelte'
   import Icon from './Icon.svelte'
   import LockSettings from './LockSettings.svelte'
 
@@ -196,6 +197,8 @@
             </div>
           </section>
         {/if}
+
+        <CaptureSettings />
 
         <section>
           <h3>Appearance</h3>

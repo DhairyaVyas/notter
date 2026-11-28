@@ -35,6 +35,8 @@ base64 = "0.23"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
+# Quick Note: a system-wide shortcut.
+tauri-plugin-global-shortcut = "2.4"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = { version = "1", default-features = false }

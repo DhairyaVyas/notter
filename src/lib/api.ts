@@ -52,6 +52,11 @@ export interface Settings {
   noteWidth: 'narrow' | 'normal' | 'wide' | 'full'
   zoom: number
   favoriteFolders: string[]
+  /** Quick Note (desktop): system-wide shortcut, e.g. "CmdOrCtrl+Alt+N". */
+  captureShortcut: string
+  captureEnabled: boolean
+  /** Folder for quick notes and text shared from other apps ("" = top level). */
+  captureFolder: string
 }
 
 export interface Snippet {
@@ -217,6 +222,31 @@ export interface DeletedNoteWithHistory {
   locked: boolean
   versions: number
 }
+/** The Quick Note shortcut (desktop), for Settings. */
+export interface CaptureStatus {
+  /** This device has system-wide shortcuts (false on Android). */
+  supported: boolean
+  enabled: boolean
+  /** As saved (standard spelling when valid), e.g. "CmdOrCtrl+Alt+N". */
+  shortcut: string
+  /** Works right now. */
+  registered: boolean
+  /** Why not: invalid, or used by another app. */
+  error: string | null
+}
+
+/** What the Quick Note window loads each time it opens. */
+export interface CaptureInit {
+  settings: Settings
+  folders: string[]
+  platform: string
+  hasLibrary: boolean
+}
+
+/** Sent to the Quick Note window when it opens again (it clears itself). */
+export const CAPTURE_OPEN_EVENT = 'capture-open'
+/** Android: something was shared to Notter while it's open (call `api.takeShare`). */
+export const SHARE_EVENT = 'share-received'
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
@@ -339,6 +369,19 @@ export const api = {
    *  changed (update the list; reload the open note if it is one of them). Does
    *  nothing if another note still has the old title. */
   renameLinks: (oldTitle: string, newTitle: string) => call<NoteMeta[]>('rename_links', { oldTitle, newTitle }),
+  // Quick capture.
+  captureStatus: () => call<CaptureStatus>('capture_status'),
+  /** Applies captureShortcut / captureEnabled. `pause`: off for now (while recording a new one). */
+  captureReregister: (pause = false) => call<CaptureStatus>('capture_reregister', { pause }),
+  /** Opens the Quick Note window (desktop). */
+  captureOpen: () => call<void>('capture_open'),
+  // Used by the Quick Note window itself:
+  captureInit: () => call<CaptureInit>('capture_init'),
+  captureReady: () => call<void>('capture_ready'),
+  /** Hides the window; `savedId` (the note just made) refreshes the main window's list. */
+  captureClose: (savedId?: string) => call<void>('capture_close', { savedId: savedId ?? null }),
+  /** Android: saves text shared from other apps as notes and returns them (each share once). */
+  takeShare: () => call<NoteMeta[]>('take_share'),
 }
 
 /** Lets the user pick a folder (desktop). Returns null if cancelled. */

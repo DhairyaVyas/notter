@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "capture",
+  "description": "Permissions for the Quick Note window (desktop): it only listens for the event that opens it",
+  "windows": [
+    "capture"
+  ],
+  "platforms": [
+    "windows",
+    "macOS",
+    "linux"
+  ],
+  "permissions": [
+    "core:event:default"
+  ]
+}

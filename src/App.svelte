@@ -3,6 +3,7 @@
   import { api, call, isTauri } from './lib/api'
   import { store, type Pane } from './lib/store.svelte'
   import BulkPanel from './lib/components/BulkPanel.svelte'
+  import { watchShares } from './lib/receiveShare'
   import CommandPalette from './lib/components/CommandPalette.svelte'
   import HistoryPanel from './lib/components/HistoryPanel.svelte'
   import PasswordDialog from './lib/components/PasswordDialog.svelte'
@@ -25,8 +26,11 @@
     setNarrow()
     mq.addEventListener('change', setNarrow)
 
+    // Android: text shared to Notter from other apps becomes a note.
+    let unwatchShares: (() => void) | undefined
     store
       .init()
+      .then(() => (unwatchShares = watchShares()))
       .catch((e) => (failed = String(e)))
       .finally(async () => {
         await tick()
@@ -62,6 +66,7 @@
       document.removeEventListener('visibilitychange', onHide)
       window.removeEventListener('blur', onBlur)
       unlistenClose?.()
+      unwatchShares?.()
     }
   })
 
