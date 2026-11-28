@@ -20,6 +20,8 @@ pub struct AppState {
     pub math: RwLock<notter_core::math::MathEngine>,
     /// Background sync.
     pub sync: Arc<crate::sync::SyncManager>,
+    /// Locked notes: the in-memory key session.
+    pub lock: crate::lock::LockState,
     library: RwLock<Option<SharedLibrary>>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
 }
@@ -34,6 +36,7 @@ impl AppState {
         let mut math = notter_core::math::MathEngine::new();
         math.set_exchange_rates(load_cached_rates(&data_dir));
         Self {
+            lock: crate::lock::LockState::new(&data_dir),
             data_dir,
             settings: Mutex::new(settings),
             math: RwLock::new(math),
