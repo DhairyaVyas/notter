@@ -103,6 +103,19 @@ export interface SearchHit {
   id: string
   titleMatch: boolean
   snippet: string | null
+  /** Found by smart search (similar meaning), not by matching words. */
+  meaning?: boolean
+}
+
+export interface SmartStatus {
+  installed: boolean
+  ready: boolean
+  busy: 'downloading' | 'indexing' | null
+  indexed: number
+  done: number
+  total: number
+  downloadSize: number
+  error: string | null
 }
 
 export interface Changes {
@@ -178,6 +191,10 @@ export const api = {
   saveNote: (id: string, body: string) => call<NoteMeta>('save_note', { id, body }),
   createNote: (folder: string, body?: string) => call<NoteMeta>('create_note', { folder, body }),
   duplicateNote: (id: string) => call<NoteMeta>('duplicate_note', { id }),
+  smartStatus: () => call<SmartStatus>('smart_status'),
+  smartInstall: () => call<SmartStatus>('smart_install'),
+  smartRemove: () => call<SmartStatus>('smart_remove'),
+  smartSearch: (query: string, limit?: number) => call<{ id: string; score: number }[]>('smart_search', { query, limit }),
   scanProgress: () => call<ScanProgress>('scan_progress'),
   setPinned: (id: string, pinned: boolean) => call<NoteMeta>('set_pinned', { id, pinned }),
   setNoteMath: (id: string, math: boolean | null) => call<NoteMeta>('set_note_math', { id, math }),

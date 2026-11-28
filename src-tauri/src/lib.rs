@@ -4,6 +4,7 @@ mod lock;
 mod mobile;
 mod secrets;
 mod settings;
+mod smart;
 mod state;
 mod sync;
 
@@ -71,6 +72,7 @@ pub fn run() {
 
             commands::spawn_update_check(app.handle().clone());
             sync::start(app.handle().clone());
+            smart::start(app.handle().clone());
             lock::start(app.handle().clone());
 
             // The window starts hidden and is shown once the UI has drawn.
@@ -104,6 +106,10 @@ pub fn run() {
             commands::print_page,
             commands::open_attachment,
             commands::ai_status,
+            smart::smart_status,
+            smart::smart_install,
+            smart::smart_remove,
+            smart::smart_search,
             commands::ai_install,
             commands::ai_remove,
             commands::ai_connect_claude_desktop,

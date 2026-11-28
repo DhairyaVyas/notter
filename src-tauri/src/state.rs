@@ -20,6 +20,8 @@ pub struct AppState {
     pub math: RwLock<notter_core::math::MathEngine>,
     /// Background sync.
     pub sync: Arc<crate::sync::SyncManager>,
+    /// Smart (meaning) search add-on.
+    pub smart: Arc<crate::smart::SmartSearch>,
     /// Locked notes: the in-memory key session.
     pub lock: crate::lock::LockState,
     library: RwLock<Option<SharedLibrary>>,
@@ -42,6 +44,7 @@ impl AppState {
             settings: Mutex::new(settings),
             math: RwLock::new(math),
             sync: Arc::new(crate::sync::SyncManager::default()),
+            smart: Arc::new(crate::smart::SmartSearch::default()),
             library: RwLock::new(None),
             watcher: Mutex::new(None),
             progress: Mutex::new(ScanProgress {
@@ -127,8 +130,10 @@ impl AppState {
 fn emit_changes(app: &AppHandle, changes: notter_core::Changes) {
     if !changes.is_empty() {
         let _ = app.emit(LIBRARY_CHANGED, changes);
-        // Changed by another program: sync it too.
-        app.state::<AppState>().sync.edited();
+        // Changed by another program: sync it too, and refresh smart search.
+        let state = app.state::<AppState>();
+        state.sync.edited();
+        state.smart.kick();
     }
 }
 

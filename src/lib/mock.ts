@@ -197,6 +197,8 @@ if (params.get('lock') === 'demo') {
   lockMock(add('Personal', '# Bank details\n\nIBAN DE89 3704 0044 0532 0130 00\nPIN 4321\n', 1).id)
 }
 
+const smart = { installed: false, ready: false, busy: null as string | null, indexed: 0, done: 0, total: 0, downloadSize: 30_920_628, error: null }
+
 const listeners = new Map<string, Set<(p: unknown) => void>>()
 
 export function mockListen(event: string, handler: (p: unknown) => void): () => void {
@@ -328,6 +330,28 @@ const handlers: Record<string, (a: Args) => unknown> = {
     return add(m.folder, body, 0)
   },
   scan_progress: () => ({ done: 0, total: 0, finished: true }),
+  smart_status: () => ({ ...smart }),
+  smart_install: async () => {
+    for (let i = 1; i <= 5; i++) {
+      await new Promise((r) => setTimeout(r, 200))
+      mockEmit('smart-status', { ...smart, busy: 'downloading', done: (i * smart.downloadSize) / 5, total: smart.downloadSize })
+    }
+    Object.assign(smart, { installed: true, ready: true, busy: null, indexed: notes.size })
+    mockEmit('smart-status', { ...smart })
+    return { ...smart }
+  },
+  smart_remove: () => Object.assign(smart, { installed: false, ready: false, indexed: 0 }) && { ...smart },
+  // Stand-in for meaning search: notes sharing a word "family" with the query.
+  smart_search: (a) => {
+    if (!smart.ready) return []
+    const groups = [['trip', 'travel', 'holiday', 'lisbon', 'flight'], ['money', 'budget', 'rent', 'spend'], ['food', 'recipe', 'cook', 'eggs', 'cream']]
+    const q = fold(a.query as string)
+    const g = groups.find((w) => w.some((x) => q.includes(x)))
+    if (!g) return []
+    return [...notes.values()]
+      .filter((m) => m.deleted == null && g.some((x) => fold(`${m.title} ${bodies.get(m.id) ?? ''}`).includes(x)))
+      .map((m) => ({ id: m.id, score: 0.5 }))
+  },
   set_pinned: (a) => update(a.id as string, { pinned: a.pinned as boolean }),
   set_note_math: (a) => update(a.id as string, { math: a.math as boolean | null }),
   move_note: (a) => update(a.id as string, { folder: a.folder as string }),

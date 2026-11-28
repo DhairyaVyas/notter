@@ -151,6 +151,7 @@ fn mutate<T>(
 ) -> CmdResult<T> {
     let out = with_lib(state, f)?;
     state.sync.edited();
+    state.smart.kick();
     Ok(out)
 }
 

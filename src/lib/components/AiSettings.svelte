@@ -2,7 +2,7 @@
   // Settings → AI: the optional AI add-on (downloaded on demand) that lets
   // Claude (desktop app or Claude Code) search and read your notes.
   import { onMount } from 'svelte'
-  import { call, isTauri } from '../api'
+  import { api, call, isTauri } from '../api'
   import { copyText } from '../share'
   import { store } from '../store.svelte'
   import Icon from './Icon.svelte'
@@ -61,11 +61,63 @@
     }
   }
 
+  // ---- smart search ----
+  let smartBusy = $state(false)
+  let smartMsg = $state<{ ok: boolean; text: string } | null>(null)
+  const sm = $derived(store.smart)
+  const mb = (n: number) => `${(n / 1_000_000).toFixed(n < 10_000_000 ? 1 : 0)} MB`
+
+  async function smartRun(f: () => Promise<unknown>, done: string) {
+    smartBusy = true
+    smartMsg = null
+    try {
+      await f()
+      store.smart = await api.smartStatus()
+      smartMsg = { ok: true, text: done }
+    } catch (e) {
+      smartMsg = { ok: false, text: String(e) }
+    } finally {
+      smartBusy = false
+    }
+  }
+
   async function copy(text: string) {
     await copyText(text)
     store.notify('Copied')
   }
 </script>
+
+<section>
+  <h3>Smart search</h3>
+  <p class="muted">
+    Find notes by meaning, not just matching words: “ideas for the trip” finds your “Lisbon plans”. It works offline
+    on this device with a small language model (a one-time {sm ? mb(sm.downloadSize) : '31 MB'} download, MIT licence).
+    Results show up under <b>Similar Meaning</b> when you search. Works best with English.
+  </p>
+  <div class="card">
+    <span class="badge-icon"><Icon name="search" size={20} /></span>
+    <div class="card-text">
+      <b>Smart search</b>
+      <span class="muted small">
+        {#if sm?.busy === 'downloading'}Downloading… {mb(sm.done)} of {mb(sm.total)}
+        {:else if sm?.busy === 'indexing'}Getting your notes ready… {sm.done.toLocaleString()} of {sm.total.toLocaleString()}
+        {:else if sm?.ready}On · {sm.indexed.toLocaleString()} notes ready
+        {:else if sm?.installed}Downloaded, starting…
+        {:else}Off{/if}
+      </span>
+      {#if sm?.busy}
+        <div class="bar-track"><div class="bar-fill" style:width="{Math.round((100 * sm.done) / Math.max(1, sm.total))}%"></div></div>
+      {/if}
+    </div>
+    {#if sm?.installed}
+      <button class="secondary small" disabled={smartBusy || !!sm?.busy} onclick={() => smartRun(() => api.smartRemove(), 'Smart search removed.')}>Remove</button>
+    {:else}
+      <button class="primary small" disabled={smartBusy || !!sm?.busy} onclick={() => smartRun(() => api.smartInstall(), 'Smart search is on.')}>{smartBusy ? 'Downloading…' : 'Turn On'}</button>
+    {/if}
+  </div>
+  {#if sm?.error}<p class="err">{sm.error}</p>{/if}
+  {#if smartMsg}<p class={smartMsg.ok ? 'ok' : 'err'} role="status">{smartMsg.text}</p>{/if}
+</section>
 
 <section>
   <h3>AI connection</h3>
@@ -196,6 +248,20 @@
     flex-direction: column;
     gap: 2px;
     font-size: 0.9rem;
+  }
+
+  .bar-track {
+    height: 4px;
+    margin-top: 6px;
+    border-radius: 2px;
+    background: var(--surface);
+    overflow: hidden;
+  }
+
+  .bar-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 300ms ease;
   }
 
   .row {

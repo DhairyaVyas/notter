@@ -11,6 +11,7 @@ import {
   type ScanProgress,
   type SearchHit,
   type Settings,
+  type SmartStatus,
   type Snapshot,
 } from './api'
 import { groupLabel } from './dates'
@@ -167,6 +168,8 @@ class Store {
   findOpen = $state(false)
   /** The Ctrl+/ command list. */
   paletteOpen = $state(false)
+  /** Smart (meaning) search add-on. */
+  smart = $state<SmartStatus | null>(null)
   /** Locked notes: is there a password, is the session unlocked. */
   lockStatus = $state<LockStatus | null>(null)
   passwordDialog = $state<PasswordRequest | null>(null)
@@ -221,13 +224,15 @@ class Store {
     if (this.hits) {
       const top: ListItem[] = []
       const rest: ListItem[] = []
+      const meaning: ListItem[] = []
       for (const h of this.hits) {
         const note = this.notes.get(h.id)
         if (!note || !inView(note, view)) continue
-        ;(h.titleMatch ? top : rest).push({ kind: 'note', key: note.id, note, snippet: h.snippet })
+        ;(h.meaning ? meaning : h.titleMatch ? top : rest).push({ kind: 'note', key: note.id, note, snippet: h.snippet })
       }
       if (top.length) out.push({ kind: 'header', key: 'h-top', label: 'Top Hits' }, ...top)
       if (rest.length) out.push({ kind: 'header', key: 'h-rest', label: top.length ? 'Other Notes' : 'Notes' }, ...rest)
+      if (meaning.length) out.push({ kind: 'header', key: 'h-meaning', label: 'Similar Meaning' }, ...meaning)
       return out
     }
     const list = [...this.notes.values()].filter((m) => inView(m, view))
@@ -286,6 +291,8 @@ class Store {
     await listen<Changes>('library-changed', (c) => void this.onExternalChange(c))
     await listen<ScanProgress>('scan-progress', (p) => (this.scan = p.finished ? null : p))
     await listen<LockStatus>('lock-status', (st) => (this.lockStatus = st))
+    await listen<SmartStatus>('smart-status', (st) => (this.smart = st))
+    void api.smartStatus().then((st) => (this.smart = st)).catch(() => {})
     this.lockStatus = await api.lockStatus().catch(() => null)
     const p = await api.scanProgress().catch(() => null)
     if (p && !p.finished) this.scan = p
@@ -597,7 +604,16 @@ class Store {
     const { text, filters } = parseQuery(q)
     let hits: SearchHit[] | undefined
     if (text.trim()) {
-      hits = await this.guard(api.search(text))
+      // Words first; smart search (if installed) adds notes with a similar meaning.
+      const [words, meaning] = await Promise.all([
+        this.guard(api.search(text)),
+        this.smart?.ready && text.trim().length >= 3 ? api.smartSearch(text, 30).catch(() => []) : Promise.resolve([]),
+      ])
+      hits = words
+      if (hits && meaning.length) {
+        const seen = new Set(hits.map((h) => h.id))
+        hits = [...hits, ...meaning.filter((m) => !seen.has(m.id)).map((m) => ({ id: m.id, titleMatch: false, snippet: null, meaning: true }))]
+      }
     } else {
       // Only filters: every note, newest first, then filtered.
       hits = [...this.notes.values()]
