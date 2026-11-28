@@ -273,6 +273,7 @@ pub async fn import_folder(state: State<'_, AppState>, path: String) -> CmdResul
 }
 
 /// Is this the development flavour ("… Dev")? It never updates itself.
+#[cfg(desktop)]
 fn is_dev_flavour(app: &AppHandle) -> bool {
     app.config().identifier.ends_with(".dev")
 }
@@ -388,6 +389,7 @@ pub async fn import_folder_android(app: AppHandle, state: State<'_, AppState>) -
     {
         #[derive(serde::Deserialize)]
         struct Picked {
+            #[allow(dead_code)]
             count: usize,
         }
         let staging = app
