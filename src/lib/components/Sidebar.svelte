@@ -31,8 +31,11 @@
   function isActive(view: View): boolean {
     const v = store.view
     if (v.kind !== view.kind) return false
+    if (v.kind === 'tag') return view.kind === 'tag' && v.tag === view.tag
     return v.kind !== 'folder' || (view.kind === 'folder' && v.path === view.path)
   }
+
+  let tagsOpen = $state(true)
 
   function folderMenu(path: string, e: MouseEvent) {
     e.preventDefault()
@@ -225,6 +228,39 @@
       {/if}
     </ul>
 
+    {#if store.tags.length}
+      <div class="section">
+        <button class="section-toggle" onclick={() => (tagsOpen = !tagsOpen)} aria-expanded={tagsOpen}>
+          <span class="disclosure" class:open={tagsOpen}><Icon name="chevron-right" size={11} stroke={2.4} /></span>
+          <span>Tags</span>
+        </button>
+      </div>
+      {#if tagsOpen}
+        <ul role="tree" aria-label="Tags" class="tags">
+          {#each store.tags as t (t.tag)}
+            {@const view: View = { kind: 'tag', tag: t.tag }}
+            {@const depth = t.tag.split('/').length - 1}
+            <li role="treeitem" aria-selected={isActive(view)}>
+              <div
+                class="item"
+                class:active={isActive(view)}
+                style:padding-left="{10 + depth * 14}px"
+                onclick={() => store.selectView(view)}
+                onkeydown={(e) => e.key === 'Enter' && store.selectView(view)}
+                role="button"
+                tabindex="0"
+              >
+                <span class="disclosure-space"></span>
+                <span class="hash">#</span>
+                <span class="label">{t.tag.split('/').pop()}</span>
+                <span class="badge">{t.count}</span>
+                {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    {/if}
   </div>
 
   <!-- Always visible at the bottom, above sync and settings. -->
@@ -399,6 +435,29 @@
 
   .disclosure.open {
     transform: rotate(90deg);
+  }
+
+  .section-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: -16px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    cursor: pointer;
+  }
+
+  .hash {
+    width: 18px;
+    text-align: center;
+    color: var(--accent);
+    font-weight: 700;
+    opacity: 0.9;
   }
 
   .hint {

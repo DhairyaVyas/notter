@@ -12,13 +12,14 @@ import {
   type SearchHit,
   type Settings,
   type SmartStatus,
+  type TagCount,
   type Snapshot,
 } from './api'
 import { groupLabel } from './dates'
 import { matchesFilters, parseQuery, type FilterContext } from './searchFilters'
-import type { NotterEditor } from './editor'
+import { noteLinkKey, type NotterEditor } from './editor'
 
-export type View = { kind: 'all' } | { kind: 'folder'; path: string } | { kind: 'trash' }
+export type View = { kind: 'all' } | { kind: 'folder'; path: string } | { kind: 'trash' } | { kind: 'tag'; tag: string }
 
 export type ListItem =
   | { kind: 'header'; key: string; label: string }
@@ -74,7 +75,10 @@ export interface NavEntry {
 }
 
 function sameView(a: View, b: View): boolean {
-  return a.kind === b.kind && (a.kind !== 'folder' || (b.kind === 'folder' && a.path === b.path))
+  if (a.kind !== b.kind) return false
+  if (a.kind === 'folder') return b.kind === 'folder' && a.path === b.path
+  if (a.kind === 'tag') return b.kind === 'tag' && a.tag === b.tag
+  return true
 }
 
 function sameEntry(a: NavEntry, b: NavEntry): boolean {
@@ -96,9 +100,10 @@ export const FOLDER_COLORS: { name: string; value: string }[] = [
   { name: 'Grey', value: '#8b8d98' },
 ]
 
-function inView(m: NoteMeta, view: View): boolean {
+function inView(m: NoteMeta, view: View, tagged?: Set<string>): boolean {
   if (view.kind === 'trash') return m.deleted != null
   if (m.deleted != null) return false
+  if (view.kind === 'tag') return tagged?.has(m.id) ?? false
   return view.kind === 'all' || m.folder === view.path
 }
 
@@ -109,6 +114,7 @@ export function folderName(path: string): string {
 export function viewTitle(view: View): string {
   if (view.kind === 'all') return 'All Notes'
   if (view.kind === 'trash') return 'Recently Deleted'
+  if (view.kind === 'tag') return `#${view.tag}`
   return folderName(view.path)
 }
 
@@ -168,6 +174,13 @@ class Store {
   findOpen = $state(false)
   /** The Ctrl+/ command list. */
   paletteOpen = $state(false)
+  /** All #tags with how many notes use them (tree order). */
+  tags = $state.raw<TagCount[]>([])
+  /** Notes in the tag view that's open. */
+  tagIds = $state.raw<Set<string>>(new Set())
+  /** Folded titles of all notes, so the editor can dim [[links]] to notes that don't exist. */
+  linkKeys = $derived(new Set([...this.notes.values()].filter((m) => m.deleted == null && m.title).map((m) => noteLinkKey(m.title))))
+  private tagsTimer: ReturnType<typeof setTimeout> | undefined
   /** The version history window: one note's versions, or notes deleted permanently. */
   history = $state<{ kind: 'note'; id: string } | { kind: 'deleted' } | null>(null)
   /** Smart (meaning) search add-on. */
@@ -229,7 +242,7 @@ class Store {
       const meaning: ListItem[] = []
       for (const h of this.hits) {
         const note = this.notes.get(h.id)
-        if (!note || !inView(note, view)) continue
+        if (!note || !inView(note, view, this.tagIds)) continue
         ;(h.meaning ? meaning : h.titleMatch ? top : rest).push({ kind: 'note', key: note.id, note, snippet: h.snippet })
       }
       if (top.length) out.push({ kind: 'header', key: 'h-top', label: 'Top Hits' }, ...top)
@@ -237,7 +250,7 @@ class Store {
       if (meaning.length) out.push({ kind: 'header', key: 'h-meaning', label: 'Similar Meaning' }, ...meaning)
       return out
     }
-    const list = [...this.notes.values()].filter((m) => inView(m, view))
+    const list = [...this.notes.values()].filter((m) => inView(m, view, this.tagIds))
     const sortBy = this.settings?.sortBy ?? 'updated'
     const sign = this.settings?.sortReverse ? -1 : 1
     let grouped = this.settings?.groupByDate ?? true
@@ -294,6 +307,7 @@ class Store {
     await listen<ScanProgress>('scan-progress', (p) => (this.scan = p.finished ? null : p))
     await listen<LockStatus>('lock-status', (st) => (this.lockStatus = st))
     await listen<SmartStatus>('smart-status', (st) => (this.smart = st))
+    this.refreshTags(0)
     void api.smartStatus().then((st) => (this.smart = st)).catch(() => {})
     this.lockStatus = await api.lockStatus().catch(() => null)
     const p = await api.scanProgress().catch(() => null)
@@ -324,6 +338,7 @@ class Store {
           const snap = await api.listNotes()
           this.applySnapshot(snap)
           this.externalChanges = { ids, seq: this.externalChanges.seq + 1 }
+          this.refreshTags()
           if (this.query) void this.runSearch(this.query)
         } catch (e) {
           this.showError(e)
@@ -430,7 +445,8 @@ class Store {
       let view = e.view
       if (view.kind === 'folder' && !this.folders.includes(view.path)) view = { kind: 'all' }
       const note = e.noteId ? this.notes.get(e.noteId) : undefined
-      if (note && !inView(note, view)) view = note.deleted != null ? { kind: 'trash' } : { kind: 'all' }
+      if (view.kind === 'tag') await this.loadTag(view.tag)
+      if (note && !inView(note, view, this.tagIds)) view = note.deleted != null ? { kind: 'trash' } : { kind: 'all' }
       this.view = view
       this.selectedId = note ? note.id : null
       this.findOpen = false
@@ -444,8 +460,51 @@ class Store {
     }
   }
 
+  /** Reloads the tag list (and the open tag view) a moment after notes change. */
+  refreshTags(delay = 800): void {
+    clearTimeout(this.tagsTimer)
+    this.tagsTimer = setTimeout(async () => {
+      const tags = await api.listTags().catch(() => null)
+      if (tags) this.tags = tags
+      if (this.view.kind === 'tag') await this.loadTag(this.view.tag)
+    }, delay)
+  }
+
+  private async loadTag(tag: string): Promise<void> {
+    const ids = await this.guard(api.notesWithTag(tag))
+    if (ids) this.tagIds = new Set(ids)
+  }
+
+  /** Opens the note a [[link]] points to, or offers to create it. */
+  async openNoteLink(title: string): Promise<void> {
+    const id = await this.guard(api.resolveLink(title))
+    if (id) {
+      const m = this.notes.get(id)
+      if (m && !inView(m, this.view, this.tagIds)) {
+        this.view = { kind: 'all' }
+        if (this.query) this.setQuery('')
+      }
+      await this.selectNote(id)
+      return
+    }
+    const ok = await this.ask({
+      title: `Create “${title}”?`,
+      message: 'There is no note with this title yet.',
+      confirm: 'Create Note',
+    })
+    if (ok === null) return
+    await this.leaveCurrentNote()
+    const folder = this.view.kind === 'folder' ? this.view.path : ''
+    const meta = await this.guard(api.createNote(folder, `# ${title}\n\n`))
+    if (!meta) return
+    this.upsert(meta)
+    if (this.view.kind === 'trash' || this.view.kind === 'tag') this.view = { kind: 'all' }
+    await this.selectNote(meta.id)
+  }
+
   async selectView(view: View): Promise<void> {
     this.clearMulti()
+    if (view.kind === 'tag') await this.loadTag(view.tag)
     await this.leaveCurrentNote()
     this.view = view
     this.selectedId = null
@@ -675,7 +734,7 @@ class Store {
   async newNote(): Promise<void> {
     await this.leaveCurrentNote()
     const folder = this.view.kind === 'folder' ? this.view.path : ''
-    if (this.view.kind === 'trash') this.view = { kind: 'all' }
+    if (this.view.kind === 'trash' || this.view.kind === 'tag') this.view = { kind: 'all' }
     if (this.query) this.setQuery('')
     const meta = await this.guard(api.createNote(folder, ''))
     if (!meta) return

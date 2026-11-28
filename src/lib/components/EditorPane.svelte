@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte'
-  import { api, call, isTauri, openExternal, type NoteDoc } from '../api'
+  import { api, call, isTauri, openExternal, type Backlink, type NoteDoc } from '../api'
   import { longDate } from '../dates'
-  import { createEditor, type ActiveState, type NotterEditor, type SlashOptions } from '../editor'
+  import { createEditor, noteLinkKey, type ActiveState, type NotterEditor, type SlashOptions } from '../editor'
   import { shareMenu } from '../share'
+  import { fold } from '../text'
   import { store, type MenuItem } from '../store.svelte'
   import Icon from './Icon.svelte'
   import Outline from './Outline.svelte'
@@ -55,6 +56,7 @@
     if (doc?.id === id && editor) return
     loadingId = id
     await saving
+    if (renameFrom) void applyRename()
     destroyEditor()
     doc = null
     lockedId = null
@@ -101,6 +103,14 @@
       selectAll: untrack(() => selectAllMode),
       onLinkRequest: () => void addLink(),
       onImageRequest: () => void pickImage(),
+      openNoteLink: (title) => void store.openNoteLink(title),
+      linkExists: (title) => store.linkKeys.has(noteLinkKey(title)),
+      suggestNotes: suggestNotes,
+      openTag: (tag) => void store.selectView({ kind: 'tag', tag }),
+      suggestTags: (q) => {
+        const f = fold(q)
+        return store.tags.map((t) => t.tag).filter((t) => fold(t).startsWith(f)).slice(0, 8)
+      },
     })
     editor.setEditable(d.deleted == null)
     store.activeEditor = editor
@@ -180,8 +190,10 @@
     lastSaved = body
     saving = saving.then(async () => {
       try {
+        const before = store.notes.get(id)?.title ?? ''
         const m = store.notes.get(id)?.locked ? await api.saveLockedNote(id, body) : await api.saveNote(id, body)
         store.upsert(m)
+        if (before !== m.title) titleSaved(id, before, m.title)
         if (doc?.id === id) doc = { ...doc, ...m, body }
       } catch (e) {
         dirty = true
@@ -224,6 +236,70 @@
   $effect(() => {
     editor?.setMathEnabled(mathOn)
   })
+
+  // [[Links]]: suggestions while typing, dimmed links to missing notes, and
+  // "Linked from" under the note. Renaming a note updates links to it.
+  function suggestNotes(query: string): { title: string; folder: string }[] {
+    const f = fold(query.trim())
+    const out: { title: string; folder: string; updated: number; starts: boolean }[] = []
+    for (const m of store.notes.values()) {
+      if (m.deleted != null || !m.title || m.id === doc?.id) continue
+      const t = fold(m.title)
+      if (f && !t.includes(f)) continue
+      out.push({ title: m.title, folder: m.folder, updated: m.updated, starts: t.startsWith(f) })
+    }
+    out.sort((a, b) => Number(b.starts) - Number(a.starts) || b.updated - a.updated)
+    return out.slice(0, 8).map(({ title, folder }) => ({ title, folder }))
+  }
+
+  $effect(() => {
+    void store.linkKeys
+    untrack(() => editor?.refreshLinks())
+  })
+
+  let backlinks = $state.raw<Backlink[]>([])
+  async function loadBacklinks(id: string | null) {
+    if (!id) {
+      backlinks = []
+      return
+    }
+    const list = await api.backlinks(id).catch(() => [] as Backlink[])
+    if (doc?.id === id) backlinks = list
+  }
+  $effect(() => {
+    const id = doc?.id ?? null
+    void store.externalChanges
+    void store.notes
+    untrack(() => void loadBacklinks(id))
+  })
+
+  // Title changes: once the title has stayed the same for a moment, update [[links]] in other notes.
+  let renameFrom: { id: string; title: string } | null = null
+  let renameTimer: ReturnType<typeof setTimeout> | undefined
+  function titleSaved(id: string, before: string, after: string) {
+    if (!renameFrom || renameFrom.id !== id) renameFrom = { id, title: before }
+    clearTimeout(renameTimer)
+    renameTimer = setTimeout(() => void applyRename(), 2500)
+    void after
+  }
+  async function applyRename() {
+    clearTimeout(renameTimer)
+    const r = renameFrom
+    renameFrom = null
+    if (!r) return
+    const now = store.notes.get(r.id)?.title ?? ''
+    if (!r.title || !now || r.title === now) return
+    try {
+      const changed = await api.renameLinks(r.title, now)
+      changed.forEach((m) => store.upsert(m))
+      if (changed.length) {
+        store.externalChanges = { ids: new Set(changed.map((m) => m.id)), seq: store.externalChanges.seq + 1 }
+        store.notify(`Updated links in ${changed.length} note${changed.length === 1 ? '' : 's'}`)
+      }
+    } catch (e) {
+      store.showError(e)
+    }
+  }
 
   // Slash commands (date formats, snippets) and Ctrl+A behaviour follow the settings.
   const slashOptions = $derived<SlashOptions>({
@@ -554,6 +630,17 @@
       </form>
     {/if}
     <div class="host" class:hidden={!meta || lockedId === meta.id} bind:this={host}></div>
+    {#if meta && backlinks.length && lockedId !== meta.id}
+      <section class="backlinks" aria-label="Linked from">
+        <h3><Icon name="link" size={14} /> Linked from {backlinks.length} note{backlinks.length === 1 ? '' : 's'}</h3>
+        {#each backlinks as b (b.id)}
+          <button class="backlink" onclick={() => store.selectNote(b.id)}>
+            <span class="bl-title">{b.title || 'New Note'}{#if b.folder}<span class="bl-folder"> · {b.folder.split('/').join(' › ')}</span>{/if}</span>
+            {#if b.snippet}<span class="bl-snippet">{b.snippet}</span>{/if}
+          </button>
+        {/each}
+      </section>
+    {/if}
   </div>
   </div>
 
@@ -717,6 +804,64 @@
 
   .host.hidden {
     display: none;
+  }
+
+  .backlinks {
+    max-width: var(--note-width, 720px);
+    margin: -36vh auto 0;
+    padding: 0 32px 40px;
+    position: relative;
+  }
+
+  .backlinks h3 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 6px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .backlink {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .backlink:hover {
+    background: var(--hover);
+  }
+
+  .bl-title {
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+
+  .bl-folder,
+  .bl-snippet {
+    font-size: 0.8rem;
+    font-weight: 400;
+    color: var(--text-muted);
+  }
+
+  .bl-snippet {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .lock-screen {
