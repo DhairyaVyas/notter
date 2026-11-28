@@ -557,3 +557,24 @@ mod tests {
         );
     }
 }
+
+/// Downloads a small text resource over HTTPS (e.g. daily exchange rates),
+/// using the same TLS setup as sync (works on desktop and Android).
+pub async fn http_get_text(base_url: &str, path: &str) -> Result<String> {
+    use object_store::ObjectStoreExt;
+    install_tls_provider();
+    let store = object_store::http::HttpBuilder::new()
+        .with_url(base_url)
+        .with_client_options(client_options(base_url)?)
+        .with_retry(retry_config())
+        .build()
+        .map_err(|e| store_error(e, "download"))?;
+    let bytes = store
+        .get(&Path::from(path))
+        .await
+        .map_err(|e| store_error(e, "download"))?
+        .bytes()
+        .await
+        .map_err(|e| store_error(e, "download"))?;
+    String::from_utf8(bytes.to_vec()).map_err(|e| Error::Other(e.to_string()))
+}

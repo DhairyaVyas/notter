@@ -127,6 +127,13 @@ pub async fn list_notes(state: State<'_, AppState>) -> CmdResult<Snapshot> {
     snapshot(&state)
 }
 
+/// Runs `f` with the library locked, for changes: also schedules a sync.
+fn mutate<T>(state: &AppState, f: impl FnOnce(&mut notter_core::Library) -> notter_core::Result<T>) -> CmdResult<T> {
+    let out = with_lib(state, f)?;
+    state.sync.edited();
+    Ok(out)
+}
+
 /// Runs `f` with the library locked.
 fn with_lib<T>(state: &AppState, f: impl FnOnce(&mut notter_core::Library) -> notter_core::Result<T>) -> CmdResult<T> {
     let lib = state.library()?;
@@ -141,70 +148,70 @@ pub async fn read_note(state: State<'_, AppState>, id: String) -> CmdResult<Note
 
 #[tauri::command]
 pub async fn save_note(state: State<'_, AppState>, id: String, body: String) -> CmdResult<NoteMeta> {
-    with_lib(&state, |l| l.save_body(&id, &body))
+    mutate(&state, |l| l.save_body(&id, &body))
 }
 
 #[tauri::command]
 pub async fn create_note(state: State<'_, AppState>, folder: String, body: Option<String>) -> CmdResult<NoteMeta> {
-    with_lib(&state, |l| l.create(&folder, body.as_deref().unwrap_or("")))
+    mutate(&state, |l| l.create(&folder, body.as_deref().unwrap_or("")))
 }
 
 #[tauri::command]
 pub async fn set_pinned(state: State<'_, AppState>, id: String, pinned: bool) -> CmdResult<NoteMeta> {
-    with_lib(&state, |l| l.set_pinned(&id, pinned))
+    mutate(&state, |l| l.set_pinned(&id, pinned))
 }
 
 #[tauri::command]
 pub async fn set_note_math(state: State<'_, AppState>, id: String, math: Option<bool>) -> CmdResult<NoteMeta> {
-    with_lib(&state, |l| l.set_math(&id, math))
+    mutate(&state, |l| l.set_math(&id, math))
 }
 
 #[tauri::command]
 pub async fn move_note(state: State<'_, AppState>, id: String, folder: String) -> CmdResult<NoteMeta> {
-    with_lib(&state, |l| l.move_note(&id, &folder))
+    mutate(&state, |l| l.move_note(&id, &folder))
 }
 
 #[tauri::command]
 pub async fn trash_note(state: State<'_, AppState>, id: String) -> CmdResult<NoteMeta> {
-    with_lib(&state, |l| l.trash(&id))
+    mutate(&state, |l| l.trash(&id))
 }
 
 #[tauri::command]
 pub async fn restore_note(state: State<'_, AppState>, id: String) -> CmdResult<NoteMeta> {
-    with_lib(&state, |l| l.restore(&id))
+    mutate(&state, |l| l.restore(&id))
 }
 
 #[tauri::command]
 pub async fn purge_note(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    with_lib(&state, |l| l.purge(&id))
+    mutate(&state, |l| l.purge(&id))
 }
 
 #[tauri::command]
 pub async fn empty_trash(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
-    with_lib(&state, |l| l.empty_trash())
+    mutate(&state, |l| l.empty_trash())
 }
 
 #[tauri::command]
 pub async fn create_folder(state: State<'_, AppState>, parent: String, name: String) -> CmdResult<Snapshot> {
-    with_lib(&state, |l| l.create_folder(&parent, &name))?;
+    mutate(&state, |l| l.create_folder(&parent, &name))?;
     snapshot(&state)
 }
 
 #[tauri::command]
 pub async fn rename_folder(state: State<'_, AppState>, path: String, name: String) -> CmdResult<Snapshot> {
-    with_lib(&state, |l| l.rename_folder(&path, &name))?;
+    mutate(&state, |l| l.rename_folder(&path, &name))?;
     snapshot(&state)
 }
 
 #[tauri::command]
 pub async fn move_folder(state: State<'_, AppState>, path: String, parent: String) -> CmdResult<Snapshot> {
-    with_lib(&state, |l| l.move_folder(&path, &parent))?;
+    mutate(&state, |l| l.move_folder(&path, &parent))?;
     snapshot(&state)
 }
 
 #[tauri::command]
 pub async fn delete_folder(state: State<'_, AppState>, path: String) -> CmdResult<Snapshot> {
-    with_lib(&state, |l| l.delete_folder(&path))?;
+    mutate(&state, |l| l.delete_folder(&path))?;
     snapshot(&state)
 }
 
@@ -230,7 +237,7 @@ pub async fn save_attachment(state: State<'_, AppState>, request: tauri::ipc::Re
     };
     let note_id = header("x-note-id")?;
     let ext = header("x-ext")?;
-    with_lib(&state, |l| l.save_attachment(&note_id, bytes, &ext))
+    mutate(&state, |l| l.save_attachment(&note_id, bytes, &ext))
 }
 
 /// Opens the notes folder (or a note's file) in the system file manager.
@@ -262,7 +269,7 @@ pub async fn export_zip(state: State<'_, AppState>, path: String) -> CmdResult<u
 /// Copies a folder of Markdown files into the notes folder. Returns the number of notes.
 #[tauri::command]
 pub async fn import_folder(state: State<'_, AppState>, path: String) -> CmdResult<usize> {
-    with_lib(&state, |l| notter_core::archive::import_folder(l, std::path::Path::new(&path)))
+    mutate(&state, |l| notter_core::archive::import_folder(l, std::path::Path::new(&path)))
 }
 
 /// Is this the development flavour ("… Dev")? It never updates itself.
@@ -397,7 +404,7 @@ pub async fn import_folder_android(app: AppHandle, state: State<'_, AppState>) -
                 .await
                 .map_err(err)?;
         let result = match picked {
-            Ok(_) => with_lib(&state, |l| notter_core::archive::import_folder(l, &staging)),
+            Ok(_) => mutate(&state, |l| notter_core::archive::import_folder(l, &staging)),
             Err(e) if e.to_string().contains("cancelled") => Ok(0),
             Err(e) => Err(e.to_string()),
         };
@@ -417,4 +424,81 @@ fn chrono_date() -> String {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     notter_core::note::format_time(secs * 1000)[..10].to_string()
+}
+
+
+// ---- sync -------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn sync_status(state: State<'_, AppState>) -> CmdResult<crate::sync::SyncStatus> {
+    Ok(state.sync.status())
+}
+
+/// Starts a sync right away (returns immediately).
+#[tauri::command]
+pub async fn sync_now(state: State<'_, AppState>) -> CmdResult<()> {
+    state.sync.kick();
+    Ok(())
+}
+
+/// Runs a sync and waits for it (used when the app goes to the background or closes).
+#[tauri::command]
+pub async fn sync_flush(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    let sync = state.sync.clone();
+    let run = sync.run_once(&app);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(8), run).await;
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+pub struct SecretsSaved {
+    secret: bool,
+    passphrase: bool,
+}
+
+#[tauri::command]
+pub async fn sync_secrets_saved(app: AppHandle) -> CmdResult<SecretsSaved> {
+    let s = crate::sync::secrets_of(&app);
+    Ok(SecretsSaved {
+        secret: s.get(crate::sync::SECRET_KEY).is_some(),
+        passphrase: s.get(crate::sync::PASSPHRASE_KEY).is_some(),
+    })
+}
+
+/// "Test Connection": tries the storage with the values typed in Settings
+/// (falling back to the saved password / passphrase when left empty).
+#[tauri::command]
+pub async fn sync_test(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: crate::settings::SyncSettings,
+    secret: Option<String>,
+    passphrase: Option<String>,
+    device_name: Option<String>,
+) -> CmdResult<String> {
+    let saved = crate::sync::secrets_of(&app);
+    let secret = secret.filter(|s| !s.is_empty()).or_else(|| saved.get(crate::sync::SECRET_KEY));
+    let passphrase = passphrase.filter(|s| !s.is_empty()).or_else(|| saved.get(crate::sync::PASSPHRASE_KEY));
+    let name = device_name.unwrap_or_else(|| state.settings().device_name);
+    let Some(cfg) = crate::sync::build_config(&config, &name, secret, passphrase)? else {
+        return Ok("Sync is off.".into());
+    };
+    let probe_dir = state.data_dir.join("sync-test");
+    let engine = notter_core::sync::SyncEngine::new(cfg, probe_dir.clone()).map_err(err)?;
+    let result = engine.test_connection().await;
+    let _ = std::fs::remove_dir_all(&probe_dir);
+    result.map_err(err)?;
+    Ok("Connected. Your storage is ready to sync.".into())
+}
+
+/// "Save & Sync" in Settings.
+#[tauri::command]
+pub async fn sync_configure(
+    app: AppHandle,
+    config: crate::settings::SyncSettings,
+    secret: Option<String>,
+    passphrase: Option<String>,
+    device_name: Option<String>,
+) -> CmdResult<Settings> {
+    crate::sync::save_settings(&app, config, secret, passphrase, device_name)
 }

@@ -18,6 +18,8 @@ pub struct AppState {
     pub settings: Mutex<Settings>,
     /// Math engine (with the last known exchange rates).
     pub math: RwLock<notter_core::math::MathEngine>,
+    /// Background sync.
+    pub sync: Arc<crate::sync::SyncManager>,
     library: RwLock<Option<SharedLibrary>>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
 }
@@ -35,6 +37,7 @@ impl AppState {
             data_dir,
             settings: Mutex::new(settings),
             math: RwLock::new(math),
+            sync: Arc::new(crate::sync::SyncManager::default()),
             library: RwLock::new(None),
             watcher: Mutex::new(None),
         }
@@ -98,6 +101,8 @@ impl AppState {
 fn emit_changes(app: &AppHandle, changes: notter_core::Changes) {
     if !changes.is_empty() {
         let _ = app.emit(LIBRARY_CHANGED, changes);
+        // Changed by another program: sync it too.
+        app.state::<AppState>().sync.edited();
     }
 }
 

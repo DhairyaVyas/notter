@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { api, isTauri } from './lib/api'
+  import { api, call, isTauri } from './lib/api'
   import { store, type Pane } from './lib/store.svelte'
   import EditorPane from './lib/components/EditorPane.svelte'
   import NoteList from './lib/components/NoteList.svelte'
@@ -34,24 +34,29 @@
         )
       })
 
-    // Save pending edits whenever the app goes to the background or closes.
+    // Save pending edits whenever the app loses focus, and sync when it goes
+    // to the background (minimized, or another app on a phone) or closes.
+    const onBlur = () => void store.flushEditor?.()
     const onHide = () => {
-      if (document.visibilityState === 'hidden') void store.flushEditor?.()
+      if (document.visibilityState === 'hidden') {
+        void (store.flushEditor?.() ?? Promise.resolve()).then(() => call('sync_flush').catch(() => {}))
+      }
     }
     document.addEventListener('visibilitychange', onHide)
-    window.addEventListener('blur', onHide)
+    window.addEventListener('blur', onBlur)
     let unlistenClose: (() => void) | undefined
     if (isTauri) {
       void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
         unlistenClose = await getCurrentWindow().onCloseRequested(async () => {
           await store.flushEditor?.()
+          await call('sync_flush').catch(() => {})
         })
       })
     }
     return () => {
       mq.removeEventListener('change', setNarrow)
       document.removeEventListener('visibilitychange', onHide)
-      window.removeEventListener('blur', onHide)
+      window.removeEventListener('blur', onBlur)
       unlistenClose?.()
     }
   })

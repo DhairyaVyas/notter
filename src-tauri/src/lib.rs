@@ -3,6 +3,7 @@ mod mobile;
 mod secrets;
 mod settings;
 mod state;
+mod sync;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -66,6 +67,7 @@ pub fn run() {
             }
 
             commands::spawn_update_check(app.handle().clone());
+            sync::start(app.handle().clone());
 
             // The window starts hidden and is shown once the UI has drawn.
             // Its title always comes from `productName`, so the app name lives
@@ -113,6 +115,12 @@ pub fn run() {
             commands::math_eval,
             commands::export_zip_share,
             commands::import_folder_android,
+            commands::sync_status,
+            commands::sync_now,
+            commands::sync_flush,
+            commands::sync_secrets_saved,
+            commands::sync_test,
+            commands::sync_configure,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");

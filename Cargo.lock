@@ -2911,6 +2911,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "tokio",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
 ]
