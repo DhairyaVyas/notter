@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { NoteMeta } from '../api'
   import { daysLeft, rowDate } from '../dates'
+  import { store } from '../store.svelte'
   import { highlight } from '../text'
   import Icon from './Icon.svelte'
 
@@ -10,6 +11,7 @@
     selected,
     terms,
     swipeable,
+    showFolder = false,
     onselect,
     onmenu,
     onpin,
@@ -20,6 +22,8 @@
     selected: boolean
     terms: string[]
     swipeable: boolean
+    /** Show the note's folder path on a third line (search results, All Notes). */
+    showFolder?: boolean
     onselect: () => void
     onmenu: (x: number, y: number) => void
     onpin: () => void
@@ -29,8 +33,12 @@
   const title = $derived(note.title || 'New Note')
   const secondLine = $derived(snippet ?? (note.preview || 'No additional text'))
   const date = $derived(
-    note.deleted != null ? `${daysLeft(note.deleted)} days` : rowDate(note.updated),
+    note.deleted != null
+      ? `${daysLeft(note.deleted)} days`
+      : rowDate(store.settings?.sortBy === 'created' ? note.created : note.updated),
   )
+  const folderPath = $derived(note.folder ? note.folder.split('/').join(' › ') : 'Notes')
+  const folderColor = $derived(note.folder ? store.folderColor(note.folder) : null)
 
   // Swipe (touch): right = pin, left = delete.
   let dx = $state(0)
@@ -125,6 +133,12 @@
         {#each highlight(secondLine, terms) as seg, i (i)}{#if seg.match}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
       </span>
     </div>
+    {#if showFolder}
+      <div class="folder" title={folderPath}>
+        <span class="folder-icon" style:color={folderColor}><Icon name="folder" size={13} stroke={1.9} /></span>
+        <span class="folder-path">{folderPath}</span>
+      </div>
+    {/if}
   </div>
 </div>
 
@@ -192,6 +206,27 @@
     color: var(--text-muted);
     white-space: nowrap;
     overflow: hidden;
+  }
+
+  .folder {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .folder-icon {
+    display: inline-flex;
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .folder-path {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .date {

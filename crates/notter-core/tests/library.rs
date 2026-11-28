@@ -54,7 +54,9 @@ fn pin_move_trash_restore_purge() {
     let tmp = tempfile::tempdir().unwrap();
     let mut l = lib(tmp.path());
     let work = l.create_folder("", "Work").unwrap();
-    let m = l.create(&work, "# Plan\n\n![img](../_attachments/a.png)\n").unwrap();
+    let m = l
+        .create(&work, "# Plan\n\n![img](../_attachments/a.png)\n")
+        .unwrap();
     assert_eq!(m.path, "Work/Plan.md");
     assert_eq!(m.folder, "Work");
 
@@ -101,7 +103,9 @@ fn folders_rename_move_delete() {
     let b = l.create_folder(&a, "Garden").unwrap();
     assert_eq!(b, "Projects/Garden");
     assert_eq!(l.create_folder("", "projects").unwrap(), "projects 2");
-    let n = l.create(&b, "# Seeds\n\n![p](../../_attachments/p.png)").unwrap();
+    let n = l
+        .create(&b, "# Seeds\n\n![p](../../_attachments/p.png)")
+        .unwrap();
     assert_eq!(n.path, "Projects/Garden/Seeds.md");
 
     let renamed = l.rename_folder("Projects", "Hobbies").unwrap();
@@ -134,7 +138,11 @@ fn scan_adopts_external_files_and_handles_copies() {
     fs::create_dir_all(root.join("Inbox")).unwrap();
     fs::create_dir_all(root.join("_attachments")).unwrap();
     fs::create_dir_all(root.join(".hidden")).unwrap();
-    fs::write(root.join("Inbox/From editor.md"), "# Written elsewhere\n\nhello\n").unwrap();
+    fs::write(
+        root.join("Inbox/From editor.md"),
+        "# Written elsewhere\n\nhello\n",
+    )
+    .unwrap();
     fs::write(root.join("_attachments/x.md"), "not a note").unwrap();
     fs::write(root.join(".hidden/y.md"), "not a note").unwrap();
     fs::write(root.join("readme.txt"), "not a note").unwrap();
@@ -154,7 +162,11 @@ fn scan_adopts_external_files_and_handles_copies() {
     assert!(l.rescan().unwrap().is_empty());
 
     // A copy of the file (same id) gets its own id.
-    fs::copy(root.join("Inbox/From editor.md"), root.join("Inbox/Copy.md")).unwrap();
+    fs::copy(
+        root.join("Inbox/From editor.md"),
+        root.join("Inbox/Copy.md"),
+    )
+    .unwrap();
     let changes = l.rescan().unwrap();
     assert_eq!(changes.changed.len(), 1);
     assert_eq!(l.len(), 2);
@@ -185,7 +197,11 @@ fn external_edit_is_picked_up_and_updated_bumped() {
     let text = fs::read_to_string(&path).unwrap();
     // Simulate an editor changing the body a bit later.
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    fs::write(&path, text.replace("# Hello\n", "# Hello\n\nedited outside\n")).unwrap();
+    fs::write(
+        &path,
+        text.replace("# Hello\n", "# Hello\n\nedited outside\n"),
+    )
+    .unwrap();
     let changes = l.rescan().unwrap();
     assert_eq!(changes.changed, vec![m.id.clone()]);
     let after = l.get(&m.id).unwrap();
@@ -203,7 +219,10 @@ fn index_survives_reopen_and_search_works() {
     let id;
     {
         let mut l = Library::open(tmp.path().join("notes"), &db).unwrap();
-        id = l.create("", "# Crème brûlée\n\nRecipe with vanilla").unwrap().id;
+        id = l
+            .create("", "# Crème brûlée\n\nRecipe with vanilla")
+            .unwrap()
+            .id;
         l.create("", "# Other\n\nnothing here").unwrap();
     }
     let mut l = Library::open(tmp.path().join("notes"), &db).unwrap();
@@ -254,7 +273,7 @@ fn attachments() {
 
 #[test]
 fn partial_scans_from_the_watcher() {
-    use notter_core::library::{scan_paths, scan};
+    use notter_core::library::{scan, scan_paths};
     let tmp = tempfile::tempdir().unwrap();
     let mut l = lib(tmp.path());
     let root = tmp.path().join("notes");
@@ -267,7 +286,12 @@ fn partial_scans_from_the_watcher() {
 
     // A new file from another program.
     fs::write(root.join("C.md"), "# C\n").unwrap();
-    let r = scan_paths(&root, &[root.join("C.md"), root.join(".notter-x.tmp")], &l.stat_snapshot()).unwrap();
+    let r = scan_paths(
+        &root,
+        &[root.join("C.md"), root.join(".notter-x.tmp")],
+        &l.stat_snapshot(),
+    )
+    .unwrap();
     let ch = l.apply_scan(r).unwrap();
     assert_eq!(ch.changed.len(), 1);
     assert_eq!(l.len(), 3);
@@ -284,4 +308,79 @@ fn partial_scans_from_the_watcher() {
     assert!(scan_paths(&root, &[root.join("New")], &l.stat_snapshot()).is_none());
     let ch = l.apply_scan(scan(&root, &l.stat_snapshot())).unwrap();
     assert!(ch.folders_changed);
+}
+
+#[test]
+fn batched_scan_matches_a_full_scan() {
+    use notter_core::library::plan_scan;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("notes");
+    fs::create_dir_all(root.join("Work/Old")).unwrap();
+    for i in 0..230 {
+        let dir = match i % 3 {
+            0 => "",
+            1 => "Work/",
+            _ => "Work/Old/",
+        };
+        fs::write(root.join(format!("{dir}Note {i}.md")), format!("# Note {i}\n\nbody {i}\n")).unwrap();
+    }
+    // A copy of a note (same id) must still get its own id, as in a full scan.
+    let mut l = lib(tmp.path());
+    l.rescan().unwrap();
+    let first = l.list().into_iter().find(|m| m.title == "Note 7").unwrap();
+    fs::copy(root.join(&first.path), root.join("Note 7 copy.md")).unwrap();
+    // Something deleted while the app was closed.
+    let gone = l.list().into_iter().find(|m| m.title == "Note 8").unwrap();
+    fs::remove_file(root.join(&gone.path)).unwrap();
+
+    // Fresh index, read in batches of 50.
+    let mut b = lib(tmp.path());
+    let mut plan = plan_scan(&root, &b.stat_snapshot());
+    assert_eq!(plan.total(), 230);
+    let mut seen = 0;
+    while let Some(batch) = plan.next_batch(50) {
+        seen += batch.file_count();
+        let changes = b.apply_scan(batch).unwrap();
+        assert!(changes.removed.is_empty());
+        assert_eq!(b.len(), seen.min(230));
+    }
+    assert_eq!(plan.remaining(), 0);
+    b.apply_scan(plan.finish()).unwrap();
+    assert_eq!(b.len(), 230);
+    assert_eq!(b.folders(), vec!["Work".to_string(), "Work/Old".to_string()]);
+    let sevens: Vec<_> = b.list().into_iter().filter(|m| m.title == "Note 7").collect();
+    assert_eq!(sevens.len(), 2);
+    assert_ne!(sevens[0].id, sevens[1].id);
+
+    // And the old index, rescanned in batches, forgets the deleted note at the end.
+    let mut plan = plan_scan(&root, &l.stat_snapshot());
+    while let Some(batch) = plan.next_batch(1) {
+        l.apply_scan(batch).unwrap();
+        assert!(l.get(&gone.id).is_some());
+    }
+    let changes = l.apply_scan(plan.finish()).unwrap();
+    assert_eq!(changes.removed, vec![gone.id.clone()]);
+    assert_eq!(l.len(), 230);
+}
+
+#[test]
+fn duplicate_copies_into_the_same_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut l = lib(tmp.path());
+    l.create_folder("", "Work").unwrap();
+    let m = l.create("Work", "# Plan\n\n- [ ] one\n").unwrap();
+    l.set_pinned(&m.id, true).unwrap();
+    let c = l.duplicate(&m.id).unwrap();
+    assert_ne!(c.id, m.id);
+    assert_eq!(c.folder, "Work");
+    assert_eq!(c.title, "Plan (copy)");
+    assert_eq!(c.path, "Work/Plan (copy).md");
+    assert!(!c.pinned);
+    assert_eq!(l.read(&c.id).unwrap().body, "# Plan (copy)\n\n- [ ] one\n");
+    // Copying again doesn't clash.
+    let c2 = l.duplicate(&m.id).unwrap();
+    assert_eq!(c2.path, "Work/Plan (copy) 2.md");
+    // Deleted notes can't be duplicated.
+    l.trash(&m.id).unwrap();
+    assert!(l.duplicate(&m.id).is_err());
 }

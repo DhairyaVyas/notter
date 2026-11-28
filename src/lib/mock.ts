@@ -26,6 +26,30 @@ const settings: Settings = {
     webdavUsername: '',
     encryption: false,
   },
+  sortBy: 'updated',
+  sortReverse: false,
+  groupByDate: true,
+  folderColors: {},
+  selectAll: 'progressive',
+  outlineVisible: false,
+  outlineSide: 'right',
+  dateFormat: 'D MMM YYYY',
+  timeFormat: 'HH:mm',
+  weekStartsOn: 1,
+  snippets: [{ trigger: 'meeting', text: '## Meeting – {date}\n\n**Attendees:** \n\n**Notes**\n\n- {cursor}\n\n**Action items**\n\n- [ ] ' }],
+  aiAllowEdits: false,
+  showNotePath: true,
+  listFolderLabels: 'auto',
+}
+
+/** Like the Rust side: nested objects merge, null removes a key. */
+function mergePatch(target: Record<string, unknown>, patch: Record<string, unknown>): void {
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete target[k]
+    else if (v && typeof v === 'object' && !Array.isArray(v) && target[k] && typeof target[k] === 'object' && !Array.isArray(target[k]))
+      mergePatch(target[k] as Record<string, unknown>, v as Record<string, unknown>)
+    else target[k] = v
+  }
 }
 
 let folders = ['Personal', 'Recipes', 'Work', 'Work/Meetings']
@@ -117,13 +141,16 @@ type Args = Record<string, unknown>
 const handlers: Record<string, (a: Args) => unknown> = {
   bootstrap: (): Bootstrap => ({
     info: { name: 'Notter (browser)', version: '0.0.0', platform: 'browser', canChooseFolder: true },
-    settings,
+    settings: structuredClone(settings),
     defaultFolder: '/mock/Notes',
     library: snapshot(),
   }),
   frontend_ready: () => undefined,
   set_notes_folder: () => snapshot(),
-  update_settings: (a) => Object.assign(settings, a.patch as Partial<Settings>),
+  update_settings: (a) => {
+    mergePatch(settings as unknown as Record<string, unknown>, a.patch as Record<string, unknown>)
+    return structuredClone(settings)
+  },
   list_notes: () => snapshot(),
   read_note: (a): NoteDoc => {
     const m = get(a.id as string)
@@ -135,6 +162,12 @@ const handlers: Record<string, (a: Args) => unknown> = {
     return update(a.id as string, { ...derive(body), updated: Date.now() })
   },
   create_note: (a) => add(a.folder as string, (a.body as string) ?? '', 0),
+  duplicate_note: (a) => {
+    const m = get(a.id as string)
+    const body = (bodies.get(m.id) ?? '').replace(/^(\s*)(.*?)\s*$/m, '$1$2 (copy)')
+    return add(m.folder, body, 0)
+  },
+  scan_progress: () => ({ done: 0, total: 0, finished: true }),
   set_pinned: (a) => update(a.id as string, { pinned: a.pinned as boolean }),
   set_note_math: (a) => update(a.id as string, { math: a.math as boolean | null }),
   move_note: (a) => update(a.id as string, { folder: a.folder as string }),

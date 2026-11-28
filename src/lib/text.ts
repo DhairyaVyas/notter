@@ -48,3 +48,39 @@ export function highlight(text: string, terms: string[]): Segment[] {
   }
   return out
 }
+
+/** Markdown -> readable plain text (for "Copy as Text" and .txt exports). */
+export function markdownToPlain(md: string): string {
+  let fence = false
+  const out: string[] = []
+  for (const line of md.split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      fence = !fence
+      continue
+    }
+    if (fence) {
+      out.push(line)
+      continue
+    }
+    if (/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line) && line.includes('-')) continue // table rule
+    let l = line
+      .replace(/^(\s*)#{1,6}\s+/, '$1')
+      .replace(/^(\s*)[-*+]\s+\[[xX]\]\s+/, '$1☑ ')
+      .replace(/^(\s*)[-*+]\s+\[ \]\s+/, '$1☐ ')
+      .replace(/^(\s*)[*+]\s+/, '$1• ')
+      .replace(/^(\s*)>\s?/, '$1')
+      .replace(/^\s*([-*_])(\s*\1){2,}\s*$/, '———')
+    l = l
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\(<?([^)\s>]+)>?[^)]*\)/g, (_m, t: string, u: string) => (t === u ? t : `${t} (${u})`))
+      .replace(/<\/?u>/g, '')
+      .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2')
+      .replace(/(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?!\*)/g, '$1')
+      .replace(/(?<![\w_])_(?=\S)(.+?)(?<=\S)_(?![\w_])/g, '$1')
+      .replace(/~~(.+?)~~/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\\([\\`*_{}[\]()#+\-.!|~<>])/g, '$1')
+    out.push(l)
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n'
+}

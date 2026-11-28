@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { store, type FolderNode, type View } from '../store.svelte'
+  import { FOLDER_COLORS, store, type FolderNode, type MenuItem, type View } from '../store.svelte'
   import Icon from './Icon.svelte'
   import SyncStatus from './SyncStatus.svelte'
 
@@ -41,12 +41,26 @@
       items: [
         { label: 'New Folder Inside', icon: 'folder-plus', action: () => void store.newFolder(path) },
         { label: 'Rename', icon: 'compose', action: () => void store.renameFolder(path) },
+        { label: 'Folder Colour…', icon: 'palette', action: () => colorMenu(path, e.clientX, e.clientY) },
         ...(path.includes('/')
           ? [{ label: 'Move to Top Level', icon: 'move', action: () => void store.moveFolder(path, '') }]
           : []),
         { label: 'Delete Folder', icon: 'trash', danger: true, action: () => void store.deleteFolder(path) },
       ],
     }
+  }
+
+  function colorMenu(path: string, x: number, y: number) {
+    const current = store.folderColor(path)
+    const items: MenuItem[] = [
+      { label: current ? 'Default Colour' : '✓ Default Colour', color: 'var(--accent)', action: () => store.setFolderColor(path, null) },
+      ...FOLDER_COLORS.map((c) => ({
+        label: (current === c.value ? '✓ ' : '') + c.name,
+        color: c.value,
+        action: () => store.setFolderColor(path, c.value),
+      })),
+    ]
+    store.menu = { x, y, items }
   }
 
   // Drag and drop: notes onto folders (move), folders onto folders (nest).
@@ -108,7 +122,7 @@
       {:else}
         <span class="disclosure-space"></span>
       {/if}
-      <span class="icon"><Icon name="folder" /></span>
+      <span class="icon" style:color={store.folderColor(node.path)}><Icon name="folder" /></span>
       <span class="label">{node.name}</span>
       <span class="badge">{store.counts.folder.get(node.path) ?? 0}</span>
       {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}

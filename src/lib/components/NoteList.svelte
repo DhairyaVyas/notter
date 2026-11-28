@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../api'
+  import { shareMenu } from '../share'
   import { store, viewTitle, folderName, type ListItem, type MenuItem } from '../store.svelte'
   import { searchTerms } from '../text'
   import Icon from './Icon.svelte'
@@ -10,8 +11,14 @@
   let searchInput: HTMLInputElement | undefined = $state()
 
   const terms = $derived(searchTerms(store.query))
-  const rowHeight = $derived(store.narrow ? 72 : 64)
+  const labels = $derived(store.settings?.listFolderLabels ?? 'auto')
+  // Folder names on rows: in search results and All Notes ("auto"), always, or never.
+  const showFolders = $derived(
+    labels === 'always' || (labels === 'auto' && (!!store.hits || store.view.kind === 'all' || store.view.kind === 'trash')),
+  )
+  const rowHeight = $derived((store.narrow ? 72 : 64) + (showFolders ? 18 : 0))
   const noteCount = $derived(store.orderedIds.length)
+  const sortLabels: Record<string, string> = { updated: 'Date Edited', created: 'Date Created', title: 'Title' }
 
   store.focusSearch = () => {
     searchInput?.focus()
@@ -48,12 +55,46 @@
         : [
             { label: m.pinned ? 'Unpin Note' : 'Pin Note', icon: m.pinned ? 'unpin' : 'pin', action: () => void store.togglePin(id) },
             { label: 'Move to…', icon: 'move', action: () => (store.moveTarget = id) },
+            { label: 'Duplicate', icon: 'copy', action: () => void store.duplicateNote(id) },
+            { label: 'Share…', icon: 'share', action: () => shareMenu(id, x, y) },
             ...(store.info?.canChooseFolder
               ? [{ label: 'Show in File Manager', icon: 'folder-open', action: () => void showInFolder(id) }]
               : []),
             { label: 'Delete', icon: 'trash', danger: true, action: () => void store.deleteNote(id) },
           ]
     store.menu = { x, y, items }
+  }
+
+  function sortMenu(e: MouseEvent) {
+    const s = store.settings
+    if (!s) return
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const check = (on: boolean) => (on ? 'check' : 'blank')
+    const byTitle = s.sortBy === 'title'
+    const items: MenuItem[] = [
+      ...(['updated', 'created', 'title'] as const).map((k) => ({
+        label: `Sort by ${sortLabels[k]}`,
+        icon: check(s.sortBy === k),
+        action: () => void store.updateSettings({ sortBy: k }),
+      })),
+      {
+        label: byTitle ? 'A to Z' : 'Newest First',
+        icon: check(!s.sortReverse),
+        action: () => void store.updateSettings({ sortReverse: false }),
+      },
+      {
+        label: byTitle ? 'Z to A' : 'Oldest First',
+        icon: check(s.sortReverse),
+        action: () => void store.updateSettings({ sortReverse: true }),
+      },
+      {
+        label: 'Group by Date',
+        icon: check(s.groupByDate && !byTitle),
+        disabled: byTitle,
+        action: () => void store.updateSettings({ groupByDate: !s.groupByDate }),
+      },
+    ]
+    store.menu = { x: r.left, y: r.bottom + 4, items }
   }
 
   async function showInFolder(id: string) {
@@ -105,6 +146,11 @@
       <h2>{viewTitle(store.view)}</h2>
       <span class="count">{noteCount} {noteCount === 1 ? 'note' : 'notes'}</span>
     </div>
+    {#if store.view.kind !== 'trash'}
+      <button class="icon-btn" onclick={sortMenu} aria-label="Sort notes" title="Sort: {sortLabels[store.settings?.sortBy ?? 'updated']}">
+        <Icon name="sort" />
+      </button>
+    {/if}
     {#if store.view.kind !== 'trash' && !store.narrow}
       <button class="icon-btn" onclick={() => store.newNote()} aria-label="New note" title="New note (Ctrl+N)">
         <Icon name="compose" />
@@ -130,6 +176,16 @@
     {/if}
   </div>
 
+  {#if store.scan}
+    <div class="loading" role="status" aria-live="polite">
+      <div class="loading-text">
+        <span>Loading notes…</span>
+        <span>{store.scan.done.toLocaleString()} of {store.scan.total.toLocaleString()}</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" style:width="{Math.round((100 * store.scan.done) / Math.max(1, store.scan.total))}%"></div></div>
+    </div>
+  {/if}
+
   {#if store.view.kind === 'trash' && store.counts.trash > 0}
     <div class="trash-note">
       <span>Notes are removed permanently after 30 days.</span>
@@ -145,6 +201,9 @@
           No results for “{store.query}”
         {:else if store.view.kind === 'trash'}
           Nothing here. Deleted notes stay for 30 days.
+        {:else if store.scan}
+          <span class="spinner" aria-hidden="true"></span>
+          Loading your notes…
         {:else}
           No notes yet
           {#if !store.narrow}<button class="primary small" onclick={() => store.newNote()}>New Note</button>{/if}
@@ -162,6 +221,7 @@
               selected={item.note.id === store.selectedId}
               {terms}
               swipeable={store.narrow}
+              showFolder={showFolders}
               onselect={() => store.selectNote(item.note.id)}
               onmenu={(x, y) => noteMenu(item.note.id, x, y)}
               onpin={() => (item.note.deleted == null ? store.togglePin(item.note.id) : store.restoreNote(item.note.id))}
@@ -286,6 +346,55 @@
   .list {
     flex: 1;
     min-height: 0;
+  }
+
+  .loading {
+    margin: 0 16px 8px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    animation: fade-in 200ms ease-out;
+  }
+
+  .loading-text {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 5px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .bar-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--field);
+    overflow: hidden;
+  }
+
+  .bar-fill {
+    height: 100%;
+    border-radius: 2px;
+    background: var(--accent);
+    transition: width 300ms ease;
+  }
+
+  .spinner {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2.5px solid var(--field);
+    border-top-color: var(--accent);
+    animation: spin 800ms linear infinite;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
   }
 
   .group {

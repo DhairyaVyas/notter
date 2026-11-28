@@ -13,7 +13,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             #[cfg(target_os = "android")]
             {
                 use tauri::Manager;
-                let handle = _api.register_android_plugin("io.github.dhairyavyas.notter", "NotterPlugin")?;
+                let handle =
+                    _api.register_android_plugin("io.github.dhairyavyas.notter", "NotterPlugin")?;
                 _app.manage(NotterMobile(handle));
             }
             Ok(())

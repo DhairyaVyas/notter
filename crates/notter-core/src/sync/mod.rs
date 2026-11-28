@@ -31,7 +31,7 @@ mod crypto;
 mod manifest;
 mod merge;
 mod remote;
-pub use remote::http_get_text;
+pub use remote::{http_get_bytes, http_get_text};
 mod state;
 
 use std::collections::{BTreeSet, HashMap, HashSet};

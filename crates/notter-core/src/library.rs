@@ -88,6 +88,29 @@ pub struct ScanResult {
     /// Partial scans (from the file watcher) only look at some paths: these
     /// are the ones that no longer exist. `None` for a full scan.
     missing: Option<HashSet<String>>,
+    /// One batch of a full scan ([`ScanPlan::next_batch`]): index these files
+    /// but don't forget any notes yet (the rest of the folder isn't read yet).
+    batch: bool,
+}
+
+impl ScanResult {
+    /// Number of new or changed files this result will index.
+    pub fn file_count(&self) -> usize {
+        self.files.len()
+    }
+}
+
+/// A walked notes folder whose new/changed files haven't been read yet.
+/// Reading happens in batches so a big first scan can show notes as they come in.
+#[derive(Debug, Default)]
+pub struct ScanPlan {
+    root: PathBuf,
+    root_exists: bool,
+    pending: std::collections::VecDeque<String>,
+    /// Paths known to exist: unchanged ones plus everything read so far.
+    present: HashSet<String>,
+    folders: BTreeSet<String>,
+    total: usize,
 }
 
 #[derive(Debug)]
@@ -134,7 +157,11 @@ fn join(dir: &str, name: &str) -> String {
 }
 
 fn depth(dir: &str) -> usize {
-    if dir.is_empty() { 0 } else { dir.split('/').count() }
+    if dir.is_empty() {
+        0
+    } else {
+        dir.split('/').count()
+    }
 }
 
 fn is_trash_path(rel: &str) -> bool {
@@ -151,6 +178,11 @@ pub fn clean_folder(path: &str) -> String {
         .filter(|s| !crate::names::is_reserved_dir_name(s))
         .collect::<Vec<_>>()
         .join("/")
+}
+
+/// A short, stable hex hash of a string (e.g. to name a file after a path).
+pub fn short_hash(text: &str) -> String {
+    blake3::hash(text.as_bytes()).to_hex()[..16].to_string()
 }
 
 fn content_hash(text: &str) -> String {
@@ -230,12 +262,19 @@ pub fn rewrite_attachment_links(body: &str, from_depth: usize, to_depth: usize) 
 /// Walks the notes folder and reads every note file that is new or changed
 /// compared to `known`. Safe to call from a background thread.
 pub fn scan(root: &Path, known: &StatSnapshot) -> ScanResult {
-    let mut result = ScanResult {
+    plan_scan(root, known).finish()
+}
+
+/// Walks the notes folder (fast: names and sizes only) and works out which
+/// files need reading. Read them with [`ScanPlan::next_batch`] / [`ScanPlan::finish`].
+pub fn plan_scan(root: &Path, known: &StatSnapshot) -> ScanPlan {
+    let mut plan = ScanPlan {
+        root: root.to_path_buf(),
         root_exists: root.is_dir(),
         ..Default::default()
     };
-    if !result.root_exists {
-        return result;
+    if !plan.root_exists {
+        return plan;
     }
     let walker = walkdir::WalkDir::new(root)
         .follow_links(false)
@@ -268,7 +307,7 @@ pub fn scan(root: &Path, known: &StatSnapshot) -> ScanResult {
         let in_trash = is_trash_path(&rel) || rel == TRASH_DIR;
         if entry.file_type().is_dir() {
             if !in_trash {
-                result.folders.insert(rel);
+                plan.folders.insert(rel);
             }
             continue;
         }
@@ -288,20 +327,143 @@ pub fn scan(root: &Path, known: &StatSnapshot) -> ScanResult {
         }
         let stat = (mtime_ms(&md), md.len());
         if known.get(&rel) == Some(&stat) {
-            result.unchanged.insert(rel);
-            continue;
-        }
-        // Not valid UTF-8 -> not a note we can edit safely; skip it.
-        if let Ok(text) = fs::read_to_string(entry.path()) {
-            result.files.push(ScannedFile {
-                path: rel,
-                mtime: stat.0,
-                size: stat.1,
-                text,
-            });
+            plan.present.insert(rel);
+        } else {
+            plan.pending.push_back(rel);
         }
     }
-    result
+    plan.total = plan.pending.len();
+    plan
+}
+
+impl ScanPlan {
+    /// Files that need reading (new or changed since the last scan).
+    pub fn total(&self) -> usize {
+        self.total
+    }
+
+    /// Files not read yet.
+    pub fn remaining(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Reads the next `n` files as a batch that can be applied on its own with
+    /// [`Library::apply_scan`]. `None` when everything has been read.
+    pub fn next_batch(&mut self, n: usize) -> Option<ScanResult> {
+        if self.pending.is_empty() || !self.root_exists {
+            return None;
+        }
+        let n = n.clamp(1, self.pending.len());
+        let paths: Vec<String> = self.pending.drain(..n).collect();
+        let files = read_files(&self.root, paths);
+        let result = ScanResult {
+            root_exists: true,
+            files,
+            unchanged: self.present.clone(),
+            folders: self.folders.clone(),
+            missing: None,
+            batch: true,
+        };
+        self.present
+            .extend(result.files.iter().map(|f| f.path.clone()));
+        Some(result)
+    }
+
+    /// Reads whatever is left and returns the final result, which also forgets
+    /// notes whose files are gone.
+    pub fn finish(mut self) -> ScanResult {
+        let paths: Vec<String> = self.pending.drain(..).collect();
+        let files = read_files(&self.root, paths);
+        ScanResult {
+            root_exists: self.root_exists,
+            files,
+            unchanged: self.present,
+            folders: self.folders,
+            missing: None,
+            batch: false,
+        }
+    }
+}
+
+/// Adds " (copy)" to the first line of a note (its title), unless that line is
+/// something a suffix would break (a table row, a code fence, HTML, an image).
+fn copy_title(body: &str) -> String {
+    let Some(start) = body.find(|c: char| !c.is_whitespace()) else {
+        return body.to_string();
+    };
+    let line_start = body[..start].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = body[line_start..]
+        .find('\n')
+        .map_or(body.len(), |i| line_start + i);
+    let line = body[line_start..line_end].trim_end();
+    let t = line.trim_start();
+    if t.starts_with('|')
+        || t.starts_with("```")
+        || t.starts_with("~~~")
+        || t.starts_with('<')
+        || t.starts_with("![")
+    {
+        return body.to_string();
+    }
+    let line = line.trim_end_matches('\\').trim_end();
+    format!("{}{line} (copy){}", &body[..line_start], &body[line_end..])
+}
+
+/// Reads one note file (stat taken from the open file, so it matches the text).
+fn read_note_file(root: &Path, rel: String) -> Option<ScannedFile> {
+    use std::io::Read;
+    let mut file = fs::File::open(root.join(&rel)).ok()?;
+    let md = file.metadata().ok()?;
+    if !md.is_file() || md.len() > MAX_NOTE_BYTES {
+        return None;
+    }
+    let mut text = String::with_capacity(md.len() as usize);
+    // Not valid UTF-8 -> not a note we can edit safely; skip it.
+    file.read_to_string(&mut text).ok()?;
+    Some(ScannedFile {
+        path: rel,
+        mtime: mtime_ms(&md),
+        size: md.len(),
+        text,
+    })
+}
+
+/// Reads files on several threads (opening thousands of small files one by
+/// one is slow, especially with Windows' virus scanner looking at each one).
+/// Keeps the input order.
+fn read_files(root: &Path, paths: Vec<String>) -> Vec<ScannedFile> {
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 8);
+    if paths.len() < 32 || threads == 1 {
+        return paths
+            .into_iter()
+            .filter_map(|p| read_note_file(root, p))
+            .collect();
+    }
+    let chunk = paths.len().div_ceil(threads);
+    let mut chunks: Vec<Vec<String>> = Vec::new();
+    let mut it = paths.into_iter().peekable();
+    while it.peek().is_some() {
+        chunks.push(it.by_ref().take(chunk).collect());
+    }
+    std::thread::scope(|s| {
+        let handles: Vec<_> = chunks
+            .into_iter()
+            .map(|c| {
+                s.spawn(move || {
+                    c.into_iter()
+                        .filter_map(|p| read_note_file(root, p))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    })
 }
 
 /// Looks only at specific files (from the file watcher). Returns `None` when
@@ -316,7 +478,9 @@ pub fn scan_paths(root: &Path, paths: &[PathBuf], known: &StatSnapshot) -> Optio
         ..Default::default()
     };
     for abs in paths {
-        let Ok(rel) = abs.strip_prefix(root) else { continue };
+        let Ok(rel) = abs.strip_prefix(root) else {
+            continue;
+        };
         let parts: Vec<String> = rel
             .components()
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -330,9 +494,11 @@ pub fn scan_paths(root: &Path, paths: &[PathBuf], known: &StatSnapshot) -> Optio
         if name.starts_with('.') && !(in_trash && parts.len() == 1) {
             continue;
         }
-        if parts.iter().enumerate().any(|(i, p)| {
-            crate::names::is_reserved_dir_name(p) && !(i == 0 && p == TRASH_DIR)
-        }) {
+        if parts
+            .iter()
+            .enumerate()
+            .any(|(i, p)| crate::names::is_reserved_dir_name(p) && !(i == 0 && p == TRASH_DIR))
+        {
             continue;
         }
         let rel = parts.join("/");
@@ -353,7 +519,12 @@ pub fn scan_paths(root: &Path, paths: &[PathBuf], known: &StatSnapshot) -> Optio
                     continue;
                 }
                 if let Ok(text) = fs::read_to_string(abs) {
-                    result.files.push(ScannedFile { path: rel, mtime: stat.0, size: stat.1, text });
+                    result.files.push(ScannedFile {
+                        path: rel,
+                        mtime: stat.0,
+                        size: stat.1,
+                        text,
+                    });
                 }
             }
             Ok(_) => {}
@@ -489,6 +660,7 @@ impl Library {
             return Ok(changes);
         }
         let partial = scan.missing.is_some();
+        let batch = scan.batch;
         let missing = scan.missing.unwrap_or_default();
         let touched: HashSet<String> = scan
             .files
@@ -523,19 +695,24 @@ impl Library {
                     changes.changed.push(id);
                 }
             }
-            let gone: Vec<String> = self
-                .notes
-                .values()
-                .filter(|m| {
-                    let path_gone = if partial {
-                        missing.contains(&m.path)
-                    } else {
-                        !seen.contains(&m.path)
-                    };
-                    path_gone && !claimed.contains(&m.id)
-                })
-                .map(|m| m.id.clone())
-                .collect();
+            // A batch of a bigger scan: the rest of the folder isn't read yet,
+            // so nothing counts as gone until the final part.
+            let gone: Vec<String> = if batch {
+                Vec::new()
+            } else {
+                self.notes
+                    .values()
+                    .filter(|m| {
+                        let path_gone = if partial {
+                            missing.contains(&m.path)
+                        } else {
+                            !seen.contains(&m.path)
+                        };
+                        path_gone && !claimed.contains(&m.id)
+                    })
+                    .map(|m| m.id.clone())
+                    .collect()
+            };
             for id in gone {
                 self.notes.remove(&id);
                 self.index.remove(&id)?;
@@ -543,7 +720,8 @@ impl Library {
             }
             if !partial && scan.folders != self.folders {
                 self.folders = scan.folders;
-                self.index.set_folders(&self.folders.iter().cloned().collect::<Vec<_>>())?;
+                self.index
+                    .set_folders(&self.folders.iter().cloned().collect::<Vec<_>>())?;
                 changes.folders_changed = true;
             }
             Ok(())
@@ -671,12 +849,26 @@ impl Library {
     // -- writing -------------------------------------------------------------
 
     /// Writes a note file and updates the in-memory list and the index.
-    fn write_note(&mut self, id: &str, path: &str, fm: &FrontMatter, lead: &str, body: &str) -> Result<NoteMeta> {
+    fn write_note(
+        &mut self,
+        id: &str,
+        path: &str,
+        fm: &FrontMatter,
+        lead: &str,
+        body: &str,
+    ) -> Result<NoteMeta> {
         let text = note::serialize(fm, lead, body);
         self.write_text(id, path, fm, body, &text)
     }
 
-    fn write_text(&mut self, id: &str, path: &str, fm: &FrontMatter, body: &str, text: &str) -> Result<NoteMeta> {
+    fn write_text(
+        &mut self,
+        id: &str,
+        path: &str,
+        fm: &FrontMatter,
+        body: &str,
+        text: &str,
+    ) -> Result<NoteMeta> {
         let abs = self.abs(path);
         atomic_write(&abs, text.as_bytes())?;
         let md = fs::metadata(&abs)?;
@@ -700,12 +892,13 @@ impl Library {
     fn choose_path(&self, dir: &str, title: &str, current: Option<&str>) -> String {
         let stem = safe_name(if title.is_empty() { "New Note" } else { title });
         if let Some(cur) = current
-            && dir_of(cur) == dir {
-                let cur_stem = stem_of(cur);
-                if cur_stem == stem || strip_dedup_suffix(cur_stem) == stem {
-                    return cur.to_string();
-                }
+            && dir_of(cur) == dir
+        {
+            let cur_stem = stem_of(cur);
+            if cur_stem == stem || strip_dedup_suffix(cur_stem) == stem {
+                return cur.to_string();
             }
+        }
         let name = unique_file_name(&stem, "md", |n| self.path_taken(&join(dir, n), current));
         join(dir, &name)
     }
@@ -772,6 +965,28 @@ impl Library {
         self.write_note(&id, &path, &fm, "", body)
     }
 
+    /// Makes a copy of a note in the same folder, titled "<title> (copy)".
+    /// The copy is a new note (own id and dates, not pinned).
+    pub fn duplicate(&mut self, id: &str) -> Result<NoteMeta> {
+        let meta = self.meta(id)?.clone();
+        if meta.deleted.is_some() {
+            return Err(Error::Invalid(
+                "Restore the note before duplicating it.".into(),
+            ));
+        }
+        let parsed = self.load_parsed(&meta);
+        let body = copy_title(&parsed.body);
+        let now = now_secs_ms();
+        let new_id = ulid::Ulid::generate().to_string();
+        let mut fm = parsed.fm.clone();
+        fm.id = Some(new_id.clone());
+        fm.created = Some(now);
+        fm.updated = Some(now);
+        fm.pinned = false;
+        let path = self.choose_path(dir_of(&meta.path), &note::derive_title(&body), None);
+        self.write_note(&new_id, &path, &fm, &parsed.lead, &body)
+    }
+
     /// Saves new body text (autosave). Renames the file when the title changed.
     pub fn save_body(&mut self, id: &str, body: &str) -> Result<NoteMeta> {
         let meta = self.meta(id)?.clone();
@@ -785,7 +1000,11 @@ impl Library {
         let path = if meta.deleted.is_some() {
             meta.path.clone()
         } else {
-            self.choose_path(dir_of(&meta.path), &note::derive_title(body), Some(&meta.path))
+            self.choose_path(
+                dir_of(&meta.path),
+                &note::derive_title(body),
+                Some(&meta.path),
+            )
         };
         if self.abs(&meta.path).exists() {
             self.move_file(&meta.path, &path)?;
@@ -793,7 +1012,11 @@ impl Library {
         self.write_note(id, &path, &fm, &parsed.lead, body)
     }
 
-    fn update_front_matter(&mut self, id: &str, f: impl FnOnce(&mut FrontMatter)) -> Result<NoteMeta> {
+    fn update_front_matter(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut FrontMatter),
+    ) -> Result<NoteMeta> {
         let meta = self.meta(id)?.clone();
         let parsed = self.load_parsed(&meta);
         let mut fm = parsed.fm;
@@ -827,7 +1050,12 @@ impl Library {
 
     /// Moves the file of `meta` into `dir`, fixing attachment links and
     /// applying `f` to the front matter.
-    fn relocate(&mut self, meta: &NoteMeta, dir: &str, f: impl FnOnce(&mut FrontMatter)) -> Result<NoteMeta> {
+    fn relocate(
+        &mut self,
+        meta: &NoteMeta,
+        dir: &str,
+        f: impl FnOnce(&mut FrontMatter),
+    ) -> Result<NoteMeta> {
         let parsed = self.load_parsed(meta);
         let mut fm = parsed.fm;
         fm.id = Some(meta.id.clone());
@@ -961,7 +1189,9 @@ impl Library {
         if dir_of(&path) == new_parent {
             return Ok(path);
         }
-        let name = unique_dir_name(file_name_of(&path), |n| self.folder_taken(&join(&new_parent, n)));
+        let name = unique_dir_name(file_name_of(&path), |n| {
+            self.folder_taken(&join(&new_parent, n))
+        });
         let new_path = join(&new_parent, &name);
         self.relocate_folder(&path, &new_path)?;
         Ok(new_path)
@@ -1008,10 +1238,18 @@ impl Library {
                     continue;
                 }
                 let new_path = remap(&m.path).unwrap_or_else(|| m.path.clone());
-                let moved = NoteMeta { path: new_path.clone(), folder: new_folder, ..m.clone() };
+                let moved = NoteMeta {
+                    path: new_path.clone(),
+                    folder: new_folder,
+                    ..m.clone()
+                };
                 if depth_change {
                     let parsed = self.load_parsed(&moved);
-                    let body = rewrite_attachment_links(&parsed.body, depth(&m.folder), depth(&moved.folder));
+                    let body = rewrite_attachment_links(
+                        &parsed.body,
+                        depth(&m.folder),
+                        depth(&moved.folder),
+                    );
                     if body != parsed.body {
                         self.notes.insert(m.id.clone(), moved);
                         self.write_note(&m.id, &new_path, &parsed.fm, &parsed.lead, &body)?;
@@ -1019,8 +1257,14 @@ impl Library {
                     }
                 }
                 let abs = self.abs(&new_path);
-                let (mtime, size) = fs::metadata(&abs).map(|md| (mtime_ms(&md), md.len())).unwrap_or((m.mtime, m.size));
-                let moved = NoteMeta { mtime, size, ..moved };
+                let (mtime, size) = fs::metadata(&abs)
+                    .map(|md| (mtime_ms(&md), md.len()))
+                    .unwrap_or((m.mtime, m.size));
+                let moved = NoteMeta {
+                    mtime,
+                    size,
+                    ..moved
+                };
                 self.index.update_meta(&moved)?;
                 self.notes.insert(m.id.clone(), moved);
             }
@@ -1049,7 +1293,8 @@ impl Library {
         }
         remove_empty_dirs(&self.abs(&path));
         let root = self.root.clone();
-        self.folders.retain(|f| !(f == &path || f.starts_with(&prefix)) || root.join(f).is_dir());
+        self.folders
+            .retain(|f| !(f == &path || f.starts_with(&prefix)) || root.join(f).is_dir());
         self.index.set_folders(&self.folders())?;
         Ok(ids)
     }
@@ -1068,10 +1313,20 @@ impl Library {
             .take(8)
             .collect::<String>()
             .to_ascii_lowercase();
-        let ext = if ext.is_empty() { "bin".to_string() } else { ext };
-        let name = format!("{}.{ext}", ulid::Ulid::generate().to_string().to_lowercase());
+        let ext = if ext.is_empty() {
+            "bin".to_string()
+        } else {
+            ext
+        };
+        let name = format!(
+            "{}.{ext}",
+            ulid::Ulid::generate().to_string().to_lowercase()
+        );
         atomic_write(&self.abs(&join(ATTACHMENTS_DIR, &name)), bytes)?;
-        Ok(format!("{}{ATTACHMENTS_DIR}/{name}", "../".repeat(note_depth)))
+        Ok(format!(
+            "{}{ATTACHMENTS_DIR}/{name}",
+            "../".repeat(note_depth)
+        ))
     }
 
     /// File names in `_attachments`.
@@ -1093,11 +1348,17 @@ impl Library {
     }
 
     pub fn read_attachment(&self, name: &str) -> Result<Vec<u8>> {
-        Ok(fs::read(self.abs(&join(ATTACHMENTS_DIR, &safe_attachment_name(name)?)))?)
+        Ok(fs::read(self.abs(&join(
+            ATTACHMENTS_DIR,
+            &safe_attachment_name(name)?,
+        )))?)
     }
 
     pub fn write_attachment(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
-        atomic_write(&self.abs(&join(ATTACHMENTS_DIR, &safe_attachment_name(name)?)), bytes)?;
+        atomic_write(
+            &self.abs(&join(ATTACHMENTS_DIR, &safe_attachment_name(name)?)),
+            bytes,
+        )?;
         Ok(())
     }
 
@@ -1131,9 +1392,10 @@ impl Library {
         let cur_path = current.as_ref().map(|m| m.path.as_str());
         let path = self.choose_path(&dir, &title, cur_path);
         if let Some(cur) = cur_path
-            && self.abs(cur).exists() {
-                self.move_file(cur, &path)?;
-            }
+            && self.abs(cur).exists()
+        {
+            self.move_file(cur, &path)?;
+        }
         self.write_text(&id, &path, &parsed.fm, &parsed.body, text)
     }
 
@@ -1173,4 +1435,25 @@ fn remove_empty_dirs(dir: &Path) -> bool {
         }
     }
     empty && fs::remove_dir(dir).is_ok()
+}
+
+#[cfg(test)]
+mod copy_title_tests {
+    use super::copy_title;
+
+    #[test]
+    fn adds_copy_to_the_title_line() {
+        assert_eq!(
+            copy_title("# Shopping\n\n- milk\n"),
+            "# Shopping (copy)\n\n- milk\n"
+        );
+        assert_eq!(copy_title("\n\nPlan  \nmore"), "\n\nPlan (copy)\nmore");
+        assert_eq!(copy_title("- [ ] Call mum"), "- [ ] Call mum (copy)");
+        assert_eq!(copy_title(""), "");
+        assert_eq!(
+            copy_title("| a | b |\n|---|---|\n"),
+            "| a | b |\n|---|---|\n"
+        );
+        assert_eq!(copy_title("```\ncode\n```"), "```\ncode\n```");
+    }
 }

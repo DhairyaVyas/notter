@@ -1,0 +1,127 @@
+// Everything the app can do, for the Ctrl/Cmd+/ command list: each command has
+// a name, its keyboard shortcut (if any) and what it does.
+
+import { api, call } from './api'
+import { copyNote, exportNote, printNote, canPrint } from './share'
+import { store } from './store.svelte'
+
+export interface Command {
+  id: string
+  label: string
+  group: string
+  /** e.g. "Mod+Shift+F" (Mod = Ctrl, or ⌘ on a Mac). */
+  keys?: string
+  /** Extra words to match when searching. */
+  keywords?: string
+  run?: () => void
+}
+
+const isMac = () => store.info?.platform === 'macos'
+
+/** "Mod+Shift+F" -> "Ctrl+Shift+F" or "⌘⇧F". */
+export function keyLabel(keys: string, mac = isMac()): string {
+  const parts = keys.split('+')
+  if (!mac) return parts.map((p) => (p === 'Mod' ? 'Ctrl' : p)).join('+')
+  const sym: Record<string, string> = { Mod: '⌘', Shift: '⇧', Alt: '⌥', Ctrl: '⌃', Enter: '↩', Delete: '⌫' }
+  return parts.map((p) => sym[p] ?? p).join('')
+}
+
+function editor(fn: (ed: NonNullable<typeof store.activeEditor>) => void): (() => void) | undefined {
+  const ed = store.activeEditor
+  const note = store.selected
+  if (!ed || !note || note.deleted != null) return undefined
+  return () => fn(ed)
+}
+
+function onNote(fn: (id: string) => void): (() => void) | undefined {
+  const id = store.selectedId
+  return id ? () => fn(id) : undefined
+}
+
+export function buildCommands(): Command[] {
+  const s = store.settings
+  const note = store.selected
+  const mac = isMac()
+  const live = note && note.deleted == null
+  const cmds: Command[] = [
+    // Notes
+    { id: 'new-note', group: 'Notes', label: 'New Note', keys: 'Mod+N', run: () => void store.newNote() },
+    { id: 'new-folder', group: 'Notes', label: 'New Folder', keys: 'Mod+Shift+N', run: () => void store.newFolder(store.view.kind === 'folder' ? store.view.path : '') },
+    { id: 'search', group: 'Notes', label: 'Search All Notes', keys: 'Mod+Shift+F', run: () => store.focusSearch?.() },
+    { id: 'find', group: 'Notes', label: 'Find in Note', keys: 'Mod+F', run: onNote(() => (store.findOpen = true)) },
+    ...(live
+      ? [
+          { id: 'pin', group: 'Notes', label: note.pinned ? 'Unpin Note' : 'Pin Note', run: onNote((id) => void store.togglePin(id)) },
+          { id: 'duplicate', group: 'Notes', label: 'Duplicate Note', keywords: 'copy', run: onNote((id) => void store.duplicateNote(id)) },
+          { id: 'move', group: 'Notes', label: 'Move Note to…', keywords: 'folder', run: onNote((id) => (store.moveTarget = id)) },
+          { id: 'copy-text', group: 'Notes', label: 'Copy Note as Text', keywords: 'share clipboard', run: onNote((id) => void copyNote(id, 'text')) },
+          { id: 'copy-md', group: 'Notes', label: 'Copy Note as Markdown', keywords: 'share clipboard', run: onNote((id) => void copyNote(id, 'markdown')) },
+          { id: 'export-md', group: 'Notes', label: 'Save Note as Markdown File…', keywords: 'share export', run: onNote((id) => void exportNote(id, 'md')) },
+          { id: 'export-html', group: 'Notes', label: 'Save Note as Web Page…', keywords: 'share export html', run: onNote((id) => void exportNote(id, 'html')) },
+          ...(canPrint() ? [{ id: 'print', group: 'Notes', label: 'Print or Save as PDF…', keywords: 'share export', keys: undefined, run: onNote((id) => void printNote(id)) }] : []),
+          { id: 'delete', group: 'Notes', label: 'Delete Note', keys: mac ? 'Mod+Delete' : 'Delete', keywords: 'trash remove', run: onNote((id) => void store.deleteNote(id)) },
+        ]
+      : []),
+    // Go
+    { id: 'back', group: 'Go', label: 'Back', keys: mac ? 'Mod+[' : 'Alt+←', keywords: 'previous history mouse', run: () => void store.goBack() },
+    { id: 'forward', group: 'Go', label: 'Forward', keys: mac ? 'Mod+]' : 'Alt+→', keywords: 'next history mouse', run: () => void store.goForward() },
+    { id: 'all', group: 'Go', label: 'Go to All Notes', run: () => void store.selectView({ kind: 'all' }) },
+    { id: 'trash', group: 'Go', label: 'Go to Recently Deleted', keywords: 'trash bin', run: () => void store.selectView({ kind: 'trash' }) },
+    { id: 'settings', group: 'Go', label: 'Settings', keys: 'Mod+,', keywords: 'preferences options', run: () => (store.settingsOpen = true) },
+    // View
+    { id: 'outline', group: 'View', label: s?.outlineVisible ? 'Hide Outline' : 'Show Outline', keys: 'Mod+Shift+O', keywords: 'headings index contents toc', run: () => void store.updateSettings({ outlineVisible: !s?.outlineVisible }) },
+    { id: 'sidebar', group: 'View', label: s?.sidebarCollapsed ? 'Show Folders' : 'Hide Folders', keywords: 'sidebar', run: () => void store.updateSettings({ sidebarCollapsed: !s?.sidebarCollapsed }) },
+    { id: 'list', group: 'View', label: s?.listCollapsed ? 'Show Note List' : 'Hide Note List', run: () => void store.updateSettings({ listCollapsed: !s?.listCollapsed }) },
+    { id: 'sort-updated', group: 'View', label: 'Sort by Date Edited', keywords: 'modified order', run: () => void store.updateSettings({ sortBy: 'updated' }) },
+    { id: 'sort-created', group: 'View', label: 'Sort by Date Created', keywords: 'order', run: () => void store.updateSettings({ sortBy: 'created' }) },
+    { id: 'sort-title', group: 'View', label: 'Sort by Title', keywords: 'name alphabetical order', run: () => void store.updateSettings({ sortBy: 'title' }) },
+    { id: 'theme-light', group: 'View', label: 'Light Appearance', keywords: 'theme', run: () => void store.updateSettings({ theme: 'light' }) },
+    { id: 'theme-dark', group: 'View', label: 'Dark Appearance', keywords: 'theme night', run: () => void store.updateSettings({ theme: 'dark' }) },
+    { id: 'theme-system', group: 'View', label: 'Appearance Like the System', keywords: 'theme auto', run: () => void store.updateSettings({ theme: 'system' }) },
+    // Editing (in a note)
+    { id: 'undo', group: 'Editing', label: 'Undo', keys: 'Mod+Z', run: editor((ed) => ed.undo()) },
+    { id: 'redo', group: 'Editing', label: 'Redo', keys: mac ? 'Mod+Shift+Z' : 'Mod+Y', run: editor((ed) => ed.redo()) },
+    { id: 'select-all', group: 'Editing', label: 'Select Paragraph, Note, Everything', keys: 'Mod+A', keywords: 'select all' },
+    { id: 'slash', group: 'Editing', label: 'Insert Anything (type / in a note)', keys: '/', keywords: 'slash commands date time table code' },
+    { id: 'math', group: 'Editing', label: 'Keep a Math Result', keys: 'Tab', keywords: 'calculate =' },
+    { id: 'today', group: 'Editing', label: "Insert Today's Date", keywords: 'date', run: editor((ed) => ed.insertText(formatToday('date'))) },
+    { id: 'now', group: 'Editing', label: 'Insert Current Time', keywords: 'time clock', run: editor((ed) => ed.insertText(formatToday('time'))) },
+    { id: 'line-break', group: 'Editing', label: 'Line Break in the Same Paragraph', keys: 'Shift+Enter' },
+    // Formatting
+    { id: 'bold', group: 'Formatting', label: 'Bold', keys: 'Mod+B', run: editor((ed) => ed.toggleMark('bold')) },
+    { id: 'italic', group: 'Formatting', label: 'Italic', keys: 'Mod+I', run: editor((ed) => ed.toggleMark('italic')) },
+    { id: 'underline', group: 'Formatting', label: 'Underline', keys: 'Mod+U', run: editor((ed) => ed.toggleMark('underline')) },
+    { id: 'strike', group: 'Formatting', label: 'Strikethrough', keys: 'Mod+Shift+S', run: editor((ed) => ed.toggleMark('strike')) },
+    { id: 'checklist', group: 'Formatting', label: 'Checklist', keys: 'Mod+Shift+L', keywords: 'todo task', run: editor((ed) => ed.toggleList('checklist')) },
+    { id: 'bullets', group: 'Formatting', label: 'Bulleted List', keys: 'Mod+Shift+8', run: editor((ed) => ed.toggleList('bulleted')) },
+    { id: 'numbers', group: 'Formatting', label: 'Numbered List', keys: 'Mod+Shift+7', run: editor((ed) => ed.toggleList('numbered')) },
+    { id: 'title', group: 'Formatting', label: 'Title', keys: 'Mod+Alt+1', keywords: 'heading h1', run: editor((ed) => ed.setBlock('title')) },
+    { id: 'heading', group: 'Formatting', label: 'Heading', keys: 'Mod+Alt+2', keywords: 'h2', run: editor((ed) => ed.setBlock('heading')) },
+    { id: 'subheading', group: 'Formatting', label: 'Subheading', keys: 'Mod+Alt+3', keywords: 'h3', run: editor((ed) => ed.setBlock('subheading')) },
+    { id: 'body', group: 'Formatting', label: 'Body Text', keys: 'Mod+Alt+0', keywords: 'paragraph normal', run: editor((ed) => ed.setBlock('body')) },
+    { id: 'mono', group: 'Formatting', label: 'Monospaced', keywords: 'code', run: editor((ed) => ed.setBlock('mono')) },
+    { id: 'table', group: 'Formatting', label: 'Insert Table', keywords: 'grid', run: editor((ed) => ed.insertTable(3, 3)) },
+    // App
+    { id: 'sync', group: 'App', label: 'Sync Now', keywords: 'cloud', run: s?.sync.provider !== 'none' ? () => void call('sync_now').catch((e) => store.showError(e)) : undefined },
+    ...(store.info?.canChooseFolder
+      ? [
+          { id: 'show-folder', group: 'App', label: 'Show Notes Folder', keywords: 'explorer finder files', run: () => void api.showNotesFolder(store.selectedId ?? undefined).catch((e) => store.showError(e)) },
+          { id: 'updates', group: 'App', label: 'Check for Updates', run: () => void call<string>('check_for_update').then((m) => store.notify(m)).catch((e) => store.showError(e)) },
+        ]
+      : []),
+    { id: 'palette', group: 'App', label: 'Show All Commands and Shortcuts', keys: 'Mod+/', keywords: 'help keyboard' },
+  ]
+  return cmds
+}
+
+/** Today's date or the current time in the user's chosen format. */
+let formatter: ((d: Date, pattern: string) => string) | null = null
+export function setDateFormatter(f: (d: Date, pattern: string) => string): void {
+  formatter = f
+}
+function formatToday(kind: 'date' | 'time'): string {
+  const d = new Date()
+  const pattern = kind === 'date' ? (store.settings?.dateFormat ?? 'D MMM YYYY') : (store.settings?.timeFormat ?? 'HH:mm')
+  if (formatter) return formatter(d, pattern)
+  return kind === 'date' ? d.toLocaleDateString() : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}

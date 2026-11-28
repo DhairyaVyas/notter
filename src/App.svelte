@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { api, call, isTauri } from './lib/api'
   import { store, type Pane } from './lib/store.svelte'
+  import CommandPalette from './lib/components/CommandPalette.svelte'
   import EditorPane from './lib/components/EditorPane.svelte'
   import NoteList from './lib/components/NoteList.svelte'
   import Overlays from './lib/components/Overlays.svelte'
@@ -71,6 +72,23 @@
     root.style.setProperty('--accent', s.accent)
   })
 
+  // Back/Forward history: remember every note, folder and the settings page as they're opened.
+  $effect(() => {
+    if (!store.hasLibrary) return
+    const entry = { view: $state.snapshot(store.view), noteId: store.selectedId, settings: store.settingsOpen }
+    untrack(() => store.recordNav(entry))
+  })
+
+  // Mouse back/forward buttons. Handled here (and the browser's own handling
+  // cancelled) so they work the same on every system.
+  function onMouseButton(e: MouseEvent) {
+    if (e.button !== 3 && e.button !== 4) return
+    e.preventDefault()
+    if (e.type !== 'mouseup' || !store.hasLibrary || store.dialog || store.paletteOpen) return
+    if (e.button === 3) void store.goBack()
+    else void store.goForward()
+  }
+
   // Phone-style navigation: the system back gesture goes up one level.
   $effect(() => {
     if (store.narrow && store.pane !== 'folders' && !history.state?.notter) {
@@ -96,11 +114,32 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!store.hasLibrary || store.dialog || store.settingsOpen) return
+    if (!store.hasLibrary || store.dialog) return
     const mod = isMac ? e.metaKey : e.ctrlKey
+    // Back / Forward: Alt+←/→ (Windows, Linux), ⌘[ / ⌘] (Mac).
+    const back = isMac ? e.metaKey && e.key === '[' : e.altKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowLeft'
+    const fwd = isMac ? e.metaKey && e.key === ']' : e.altKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowRight'
+    if ((back || fwd) && !store.paletteOpen) {
+      e.preventDefault()
+      void (back ? store.goBack() : store.goForward())
+      return
+    }
     if (!mod) return
     const key = e.key.toLowerCase()
-    if (key === 'n' && !e.shiftKey) {
+    if (key === '/' || e.code === 'Slash') {
+      e.preventDefault()
+      store.menu = null
+      store.paletteOpen = !store.paletteOpen
+      return
+    }
+    if (store.settingsOpen || store.paletteOpen) return
+    if (key === 'n' && e.shiftKey) {
+      e.preventDefault()
+      void store.newFolder(store.view.kind === 'folder' ? store.view.path : '')
+    } else if (key === 'o' && e.shiftKey) {
+      e.preventDefault()
+      void store.updateSettings({ outlineVisible: !store.settings?.outlineVisible })
+    } else if (key === 'n' && !e.shiftKey) {
       e.preventDefault()
       void store.newNote()
     } else if (key === 'f' && e.shiftKey) {
@@ -125,7 +164,7 @@
   const listHidden = $derived(!!store.settings?.listCollapsed)
 </script>
 
-<svelte:window onkeydown={onKey} onpopstate={onPopState} />
+<svelte:window onkeydown={onKey} onpopstate={onPopState} onmousedown={onMouseButton} onmouseup={onMouseButton} onauxclick={onMouseButton} />
 
 {#if failed}
   <main class="fatal">
@@ -160,6 +199,7 @@
 
 <Overlays />
 {#if store.settingsOpen}<SettingsPanel />{/if}
+{#if store.paletteOpen}<CommandPalette />{/if}
 
 <style>
   .boot {

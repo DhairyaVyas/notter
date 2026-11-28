@@ -3,6 +3,7 @@
   import { api, call, isTauri, openExternal, type NoteDoc } from '../api'
   import { longDate } from '../dates'
   import { createEditor, type ActiveState, type NotterEditor } from '../editor'
+  import { shareMenu } from '../share'
   import { store, type MenuItem } from '../store.svelte'
   import Icon from './Icon.svelte'
   import Toolbar from './Toolbar.svelte'
@@ -71,6 +72,7 @@
       placeholder: 'Start writing…',
     })
     editor.setEditable(d.deleted == null)
+    store.activeEditor = editor
     unsubSelection = editor.onSelectionUpdate(() => (active = editor?.active() ?? null))
     active = editor.active()
     applyHighlight()
@@ -83,6 +85,7 @@
     clearTimeout(saveTimer)
     unsubSelection?.()
     unsubSelection = null
+    if (store.activeEditor === editor) store.activeEditor = null
     editor?.destroy()
     editor = null
     active = null
@@ -250,6 +253,9 @@
   function moreMenu(e: MouseEvent) {
     if (!meta) return
     const id = meta.id
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const x = r.right - 220
+    const y = r.bottom + 4
     const items: MenuItem[] = readOnly
       ? [
           { label: 'Restore', icon: 'restore', action: () => void store.restoreNote(id) },
@@ -258,6 +264,8 @@
       : [
           { label: meta.pinned ? 'Unpin Note' : 'Pin Note', icon: meta.pinned ? 'unpin' : 'pin', action: () => void store.togglePin(id) },
           { label: 'Move to…', icon: 'move', action: () => (store.moveTarget = id) },
+          { label: 'Duplicate', icon: 'copy', action: () => void store.duplicateNote(id) },
+          { label: 'Share…', icon: 'share', action: () => shareMenu(id, x, y) },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
           {
             label: meta.math === false ? 'Turn Math On for This Note' : 'Turn Math Off for This Note',
@@ -276,9 +284,21 @@
             : []),
           { label: 'Delete Note', icon: 'trash', danger: true, action: () => void store.deleteNote(id) },
         ]
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    store.menu = { x: r.right - 220, y: r.bottom + 4, items }
+    store.menu = { x, y, items }
   }
+
+  // Folder path above the note ("Notes › Work › Meetings"); each part opens that folder.
+  const crumbs = $derived.by(() => {
+    if (!meta) return []
+    if (meta.deleted != null) return [{ label: 'Recently Deleted', go: () => store.selectView({ kind: 'trash' }) }]
+    const out = [{ label: 'Notes', go: () => store.selectView({ kind: 'all' }) }]
+    const parts = meta.folder ? meta.folder.split('/') : []
+    parts.forEach((name, i) => {
+      const path = parts.slice(0, i + 1).join('/')
+      out.push({ label: name, go: () => store.selectView({ kind: 'folder', path }) })
+    })
+    return out
+  })
 </script>
 
 <section class="editor-pane" aria-label="Note">
@@ -348,7 +368,21 @@
 
   <div class="scroller" bind:this={scroller}>
     {#if meta}
-      <div class="date">{longDate(meta.updated)}</div>
+      <div class="date">
+        {#if store.settings?.showNotePath ?? true}
+          <nav class="crumbs" aria-label="Folder">
+            <span class="crumb-icon" style:color={meta.folder && meta.deleted == null ? store.folderColor(meta.folder) : null}>
+              <Icon name={meta.deleted != null ? 'trash' : 'folder'} size={13} stroke={1.9} />
+            </span>
+            {#each crumbs as c, i (i)}
+              {#if i > 0}<span class="sep" aria-hidden="true">›</span>{/if}
+              <button class="crumb" onclick={c.go}>{c.label}</button>
+            {/each}
+          </nav>
+          <span class="dot" aria-hidden="true">·</span>
+        {/if}
+        <span>{longDate(meta.updated)}</span>
+      </div>
     {:else}
       <div class="empty">
         {#if store.orderedIds.length}Select a note{:else}{''}{/if}
@@ -445,10 +479,46 @@
   }
 
   .date {
-    text-align: center;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 2px 6px;
     color: var(--text-muted);
     font-size: 0.78rem;
-    padding: 4px 0 2px;
+    padding: 4px 16px 2px;
+  }
+
+  .crumbs {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .crumb-icon {
+    display: inline-flex;
+    color: var(--accent);
+    margin-right: 2px;
+  }
+
+  .crumb {
+    padding: 1px 3px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .crumb:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  .sep {
+    opacity: 0.7;
   }
 
   .empty {

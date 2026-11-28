@@ -1,10 +1,42 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, call, isTauri, pickFolder, type Settings, type SyncSettings } from '../api'
-  import { store } from '../store.svelte'
+  import { api, call, isTauri, pickFolder, type Settings, type Snippet, type SyncSettings } from '../api'
+  import { DATE_PRESETS, TIME_PRESETS, formatDate } from '../editor'
+  import { store, type SettingsTab } from '../store.svelte'
+  import AiSettings from './AiSettings.svelte'
   import Icon from './Icon.svelte'
+  import LockSettings from './LockSettings.svelte'
+
+  const tabs: { id: SettingsTab; label: string; icon: string }[] = [
+    { id: 'general', label: 'General', icon: 'gear' },
+    { id: 'editor', label: 'Editor', icon: 'text' },
+    { id: 'snippets', label: 'Snippets', icon: 'command' },
+    { id: 'sync', label: 'Sync', icon: 'cloud' },
+    { id: 'lock', label: 'Locked Notes', icon: 'lock' },
+    { id: 'ai', label: 'AI', icon: 'sparkle' },
+    { id: 'backup', label: 'Backup', icon: 'download' },
+    { id: 'about', label: 'About', icon: 'notes' },
+  ]
+  const sample = new Date(2026, 10, 28, 14, 5, 9)
+
+  // ---- snippets (edited locally, saved when a field loses focus) ----
+  let snippets = $state<Snippet[]>(structuredClone($state.snapshot((store.settings as Settings).snippets ?? [])))
+  function saveSnippets() {
+    const clean = snippets
+      .map((x) => ({ trigger: x.trigger.trim().replace(/^\/+/, '').replace(/\s+/g, '-'), text: x.text }))
+      .filter((x) => x.trigger)
+    void store.updateSettings({ snippets: clean })
+  }
+  function addSnippet() {
+    snippets = [...snippets, { trigger: '', text: '' }]
+  }
+  function removeSnippet(i: number) {
+    snippets = snippets.filter((_, k) => k !== i)
+    saveSnippets()
+  }
 
   const s = $derived(store.settings as Settings)
+  const isMac = $derived(store.info?.platform === 'macos')
 
   const swatches = ['#d9772b', '#c2553a', '#c79a2a', '#5b8c5a', '#3f7cac', '#8a63b8', '#cf5a80', '#6f6a63']
 
@@ -28,6 +60,10 @@
 
   function close() {
     store.settingsOpen = false
+  }
+
+  function pickTab(id: SettingsTab) {
+    store.settingsTab = id
   }
 
   async function changeFolder() {
@@ -138,151 +174,282 @@
     <button class="icon-btn" onclick={close} aria-label="Close settings"><Icon name="x" /></button>
   </header>
 
-  <div class="content">
-    {#if store.info?.canChooseFolder}
-      <section>
-        <h3>Notes folder</h3>
-        <p class="muted">Every note is a Markdown file in this folder. Folders in the app are real folders here.</p>
-        <div class="path" title={s.notesFolder ?? ''}>{s.notesFolder}</div>
-        <div class="row">
-          <button class="secondary small" onclick={changeFolder}>Change…</button>
-          <button class="secondary small" onclick={() => api.showNotesFolder().catch((e) => store.showError(e))}>Show Notes Folder</button>
-        </div>
-      </section>
-    {/if}
+  <div class="body">
+    <div class="tabs" role="tablist" aria-label="Settings sections">
+      {#each tabs as t (t.id)}
+        <button role="tab" aria-selected={store.settingsTab === t.id} class:on={store.settingsTab === t.id} onclick={() => pickTab(t.id)}>
+          <Icon name={t.icon} size={16} /><span>{t.label}</span>
+        </button>
+      {/each}
+    </div>
 
-    <section>
-      <h3>Appearance</h3>
-      <div class="field">
-        <span>Theme</span>
-        <div class="segmented" role="radiogroup" aria-label="Theme">
-          {#each [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as [value, label] (value)}
-            <button role="radio" aria-checked={s.theme === value} class:on={s.theme === value} onclick={() => store.updateSettings({ theme: value })}>{label}</button>
-          {/each}
-        </div>
-      </div>
-      <div class="field">
-        <span>Accent colour</span>
-        <div class="swatches" role="radiogroup" aria-label="Accent colour">
-          {#each swatches as c (c)}
-            <button
-              class="swatch"
-              class:on={s.accent.toLowerCase() === c}
-              style:background={c}
-              role="radio"
-              aria-checked={s.accent.toLowerCase() === c}
-              aria-label="Colour {c}"
-              onclick={() => store.updateSettings({ accent: c })}
-            ></button>
-          {/each}
-          <label class="swatch custom" title="Custom colour">
-            <input type="color" value={s.accent} onchange={(e) => store.updateSettings({ accent: e.currentTarget.value })} aria-label="Custom accent colour" />
+    <div class="content" role="tabpanel">
+      {#if store.settingsTab === 'general'}
+        {#if store.info?.canChooseFolder}
+          <section>
+            <h3>Notes folder</h3>
+            <p class="muted">Every note is a Markdown file in this folder. Folders in the app are real folders here.</p>
+            <div class="path" title={s.notesFolder ?? ''}>{s.notesFolder}</div>
+            <div class="row">
+              <button class="secondary small" onclick={changeFolder}>Change…</button>
+              <button class="secondary small" onclick={() => api.showNotesFolder().catch((e) => store.showError(e))}>Show Notes Folder</button>
+            </div>
+          </section>
+        {/if}
+
+        <section>
+          <h3>Appearance</h3>
+          <div class="field">
+            <span>Theme</span>
+            <div class="segmented" role="radiogroup" aria-label="Theme">
+              {#each [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as [value, label] (value)}
+                <button role="radio" aria-checked={s.theme === value} class:on={s.theme === value} onclick={() => store.updateSettings({ theme: value })}>{label}</button>
+              {/each}
+            </div>
+          </div>
+          <div class="field">
+            <span>Accent colour</span>
+            <div class="swatches" role="radiogroup" aria-label="Accent colour">
+              {#each swatches as c (c)}
+                <button
+                  class="swatch"
+                  class:on={s.accent.toLowerCase() === c}
+                  style:background={c}
+                  role="radio"
+                  aria-checked={s.accent.toLowerCase() === c}
+                  aria-label="Colour {c}"
+                  onclick={() => store.updateSettings({ accent: c })}
+                ></button>
+              {/each}
+              <label class="swatch custom" title="Custom colour">
+                <input type="color" value={s.accent} onchange={(e) => store.updateSettings({ accent: e.currentTarget.value })} aria-label="Custom accent colour" />
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <h3>Note list</h3>
+          <div class="field">
+            <span>Sort by</span>
+            <select value={s.sortBy} onchange={(e) => store.updateSettings({ sortBy: e.currentTarget.value })} aria-label="Sort notes by">
+              <option value="updated">Date edited</option>
+              <option value="created">Date created</option>
+              <option value="title">Title</option>
+            </select>
+          </div>
+          <div class="field">
+            <span>Order</span>
+            <select value={s.sortReverse ? 'rev' : 'fwd'} onchange={(e) => store.updateSettings({ sortReverse: e.currentTarget.value === 'rev' })} aria-label="Order">
+              <option value="fwd">{s.sortBy === 'title' ? 'A to Z' : 'Newest first'}</option>
+              <option value="rev">{s.sortBy === 'title' ? 'Z to A' : 'Oldest first'}</option>
+            </select>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" checked={s.groupByDate} disabled={s.sortBy === 'title'} onchange={(e) => store.updateSettings({ groupByDate: e.currentTarget.checked })} />
+            <span>Group notes by date (Today, Previous 7 Days, …)</span>
           </label>
-        </div>
-      </div>
-    </section>
+          <div class="field">
+            <span>Show each note's folder</span>
+            <select value={s.listFolderLabels} onchange={(e) => store.updateSettings({ listFolderLabels: e.currentTarget.value })} aria-label="Show each note's folder">
+              <option value="auto">In search results and All Notes</option>
+              <option value="always">Always</option>
+              <option value="never">Never</option>
+            </select>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" checked={s.showNotePath} onchange={(e) => store.updateSettings({ showNotePath: e.currentTarget.checked })} />
+            <span>Show the folder path above the open note</span>
+          </label>
+        </section>
+      {:else if store.settingsTab === 'editor'}
+        <section>
+          <h3>Editing</h3>
+          <div class="field">
+            <span>{isMac ? '⌘A' : 'Ctrl+A'} selects</span>
+            <select value={s.selectAll} onchange={(e) => store.updateSettings({ selectAll: e.currentTarget.value })} aria-label="Select all">
+              <option value="progressive">Paragraph, then note, then everything</option>
+              <option value="all">Everything at once</option>
+            </select>
+          </div>
+          <p class="muted">Step by step: the first press selects the paragraph, the second the whole note without its title, the third everything.</p>
+        </section>
 
-    <section>
-      <h3>Math</h3>
-      <label class="toggle">
-        <input type="checkbox" checked={s.mathEnabled} onchange={(e) => store.updateSettings({ mathEnabled: e.currentTarget.checked })} />
-        <span>Show results for lines ending in “=”</span>
-      </label>
-      <label class="toggle">
-        <input type="checkbox" checked={s.currencyEnabled} disabled={!s.mathEnabled} onchange={(e) => store.updateSettings({ currencyEnabled: e.currentTarget.checked })} />
-        <span>Currency conversion (downloads daily exchange rates)</span>
-      </label>
-      <p class="muted">Try “rent = 1450”, then “rent * 12 =”, “15% of 80 =”, or “5 km to miles =”. Press Tab to write a result into the note. Each note can turn math off from its ••• menu.</p>
-    </section>
+        <section>
+          <h3>Outline</h3>
+          <label class="toggle">
+            <input type="checkbox" checked={s.outlineVisible} onchange={(e) => store.updateSettings({ outlineVisible: e.currentTarget.checked })} />
+            <span>Show an outline of the note's headings ({isMac ? '⌘⇧O' : 'Ctrl+Shift+O'})</span>
+          </label>
+          <div class="field">
+            <span>Position</span>
+            <div class="segmented" role="radiogroup" aria-label="Outline position">
+              {#each [['left', 'Left'], ['right', 'Right']] as [value, label] (value)}
+                <button role="radio" aria-checked={s.outlineSide === value} class:on={s.outlineSide === value} onclick={() => store.updateSettings({ outlineSide: value })}>{label}</button>
+              {/each}
+            </div>
+          </div>
+        </section>
 
-    <section>
-      <h3>Sync</h3>
-      <p class="muted">Keep notes in sync between your devices using your own free storage. Your notes are never sent anywhere else.</p>
-      <div class="segmented wide" role="radiogroup" aria-label="Sync method">
-        {#each [['none', 'Off'], ['s3', 'Cloudflare R2 / S3'], ['webdav', 'WebDAV']] as [value, label] (value)}
-          <button role="radio" aria-checked={sync.provider === value} class:on={sync.provider === value} onclick={() => (sync.provider = value as SyncSettings['provider'])}>{label}</button>
-        {/each}
-      </div>
+        <section>
+          <h3>Dates and times</h3>
+          <p class="muted">Used by /today, /date, /time and /datetime in a note.</p>
+          <div class="field">
+            <span>Date</span>
+            <select value={DATE_PRESETS.some((p) => p === s.dateFormat) ? s.dateFormat : 'custom'} onchange={(e) => e.currentTarget.value !== 'custom' && store.updateSettings({ dateFormat: e.currentTarget.value })} aria-label="Date format">
+              {#each DATE_PRESETS as p (p)}<option value={p}>{formatDate(sample, p)}</option>{/each}
+              <option value="custom">Custom…</option>
+            </select>
+          </div>
+          <div class="field">
+            <span>Time</span>
+            <select value={TIME_PRESETS.some((p) => p === s.timeFormat) ? s.timeFormat : 'custom'} onchange={(e) => e.currentTarget.value !== 'custom' && store.updateSettings({ timeFormat: e.currentTarget.value })} aria-label="Time format">
+              {#each TIME_PRESETS as p (p)}<option value={p}>{formatDate(sample, p)}</option>{/each}
+              <option value="custom">Custom…</option>
+            </select>
+          </div>
+          <label class="form-line"><span>Date pattern</span><input type="text" value={s.dateFormat} onchange={(e) => store.updateSettings({ dateFormat: e.currentTarget.value || 'D MMM YYYY' })} spellcheck="false" /></label>
+          <label class="form-line"><span>Time pattern</span><input type="text" value={s.timeFormat} onchange={(e) => store.updateSettings({ timeFormat: e.currentTarget.value || 'HH:mm' })} spellcheck="false" /></label>
+          <p class="muted">Today looks like <b>{formatDate(new Date(), s.dateFormat)} {formatDate(new Date(), s.timeFormat)}</b>. Patterns: YYYY year, MMMM/MMM/MM month, DD/D day, dddd weekday, HH/hh hours, mm minutes, A AM/PM, [text] as is.</p>
+          <div class="field">
+            <span>Weeks start on</span>
+            <div class="segmented" role="radiogroup" aria-label="Weeks start on">
+              {#each [[1, 'Monday'], [0, 'Sunday']] as [value, label] (value)}
+                <button role="radio" aria-checked={s.weekStartsOn === value} class:on={s.weekStartsOn === value} onclick={() => store.updateSettings({ weekStartsOn: value })}>{label}</button>
+              {/each}
+            </div>
+          </div>
+        </section>
 
-      {#if sync.provider === 's3'}
-        <div class="form">
-          <label><span>Endpoint</span><input type="url" bind:value={sync.s3Endpoint} placeholder="https://ACCOUNT_ID.r2.cloudflarestorage.com" spellcheck="false" /></label>
-          <label><span>Bucket</span><input type="text" bind:value={sync.s3Bucket} placeholder="my-notes" spellcheck="false" /></label>
-          <label><span>Access Key ID</span><input type="text" bind:value={sync.s3AccessKey} spellcheck="false" autocomplete="off" /></label>
-          <label><span>Secret Access Key</span><input type="password" bind:value={secret} placeholder={saved.secret ? 'Saved securely — leave empty to keep' : ''} autocomplete="off" /></label>
-          {#if showAdvanced}
-            <label><span>Region</span><input type="text" bind:value={sync.s3Region} placeholder="auto" spellcheck="false" /></label>
-            <label><span>Folder in bucket</span><input type="text" bind:value={sync.s3Prefix} placeholder="(optional)" spellcheck="false" /></label>
-          {:else}
-            <button class="link-btn small-link" onclick={() => (showAdvanced = true)}>Advanced options</button>
-          {/if}
-        </div>
-        <button class="link-btn small-link" onclick={() => (showHelp = !showHelp)}>{showHelp ? 'Hide' : 'How do I get these? (free Cloudflare R2 bucket)'}</button>
-        {#if showHelp}
-          <ol class="help">
-            <li>Go to <b>dash.cloudflare.com</b> and create a free account (or sign in).</li>
-            <li>In the left menu, open <b>R2 Object Storage</b>. The first time, Cloudflare asks you to activate R2 and add a payment method. The free plan includes 10&nbsp;GB, far more than notes need, so you won't be charged.</li>
-            <li>Click <b>Create bucket</b>. Name it e.g. <code>my-notes</code>, keep the default location, and click <b>Create bucket</b>.</li>
-            <li>Go back to <b>R2 Object Storage</b> and click <b>Manage API tokens</b> (top right) → <b>Create API token</b> (or <b>Create Account API token</b>).</li>
-            <li>Give it a name, choose permission <b>Object Read &amp; Write</b>, and under <b>Specify bucket(s)</b> pick only your notes bucket. Click <b>Create</b>.</li>
-            <li>Copy the <b>Access Key ID</b>, the <b>Secret Access Key</b> (shown only once!) and the endpoint that looks like <code>https://…r2.cloudflarestorage.com</code> into the fields above.</li>
-            <li>Click <b>Test Connection</b>, then <b>Save &amp; Sync</b>. Do the same on your other devices with the same details.</li>
-          </ol>
-        {/if}
-      {:else if sync.provider === 'webdav'}
-        <div class="form">
-          <label><span>Server URL</span><input type="url" bind:value={sync.webdavUrl} placeholder="https://example.com/remote.php/dav/files/me/Notes" spellcheck="false" /></label>
-          <label><span>Username</span><input type="text" bind:value={sync.webdavUsername} spellcheck="false" autocomplete="off" /></label>
-          <label><span>Password</span><input type="password" bind:value={secret} placeholder={saved.secret ? 'Saved securely — leave empty to keep' : ''} autocomplete="off" /></label>
-        </div>
-      {/if}
-
-      {#if sync.provider !== 'none'}
-        <label class="toggle">
-          <input type="checkbox" bind:checked={sync.encryption} />
-          <span>End-to-end encryption</span>
-        </label>
-        {#if sync.encryption}
-          <p class="warn">
-            With encryption on, the copy in your storage is scrambled with your passphrase. You (and anyone else) can
-            no longer read or download the notes from the bucket directly: only this app, with the same passphrase on
-            every device, can read them. If you forget the passphrase, the synced copy can't be recovered (your local
-            notes are not affected).
+        <section>
+          <h3>Math</h3>
+          <label class="toggle">
+            <input type="checkbox" checked={s.mathEnabled} onchange={(e) => store.updateSettings({ mathEnabled: e.currentTarget.checked })} />
+            <span>Show results for lines ending in “=”</span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" checked={s.currencyEnabled} disabled={!s.mathEnabled} onchange={(e) => store.updateSettings({ currencyEnabled: e.currentTarget.checked })} />
+            <span>Currency conversion (downloads daily exchange rates)</span>
+          </label>
+          <p class="muted">Try “rent = 1450”, then “rent * 12 =”, “15% of 80 =”, or “5 km to miles =”. Press Tab to write a result into the note. Each note can turn math off from its ••• menu.</p>
+        </section>
+      {:else if store.settingsTab === 'snippets'}
+        <section>
+          <h3>Snippets</h3>
+          <p class="muted">
+            Your own slash commands. Type <b>/</b> and the name in a note to insert the text. Markdown works (lists,
+            checklists, headings). Placeholders: <code>{'{date}'}</code>, <code>{'{time}'}</code>, <code>{'{datetime}'}</code>, and <code>{'{cursor}'}</code> for where the cursor ends up.
           </p>
-          <label class="form-line"><span>Passphrase</span><input type="password" bind:value={passphrase} placeholder={saved.passphrase ? 'Saved securely — leave empty to keep' : 'At least 8 characters'} autocomplete="new-password" /></label>
-        {/if}
-        <label class="form-line"><span>This device's name</span><input type="text" bind:value={deviceName} placeholder="Laptop" /></label>
+          {#each snippets as sn, i (i)}
+            <div class="snippet">
+              <div class="snippet-head">
+                <span class="slash">/</span>
+                <input type="text" bind:value={sn.trigger} onblur={saveSnippets} placeholder="name" aria-label="Snippet name" spellcheck="false" />
+                <button class="icon-btn small" onclick={() => removeSnippet(i)} aria-label="Remove snippet" title="Remove"><Icon name="trash" size={15} /></button>
+              </div>
+              <textarea bind:value={sn.text} onblur={saveSnippets} rows="4" placeholder="Text to insert" aria-label="Snippet text" spellcheck="false"></textarea>
+            </div>
+          {/each}
+          <div class="row"><button class="secondary small" onclick={addSnippet}><Icon name="plus" size={15} /> Add Snippet</button></div>
+          <p class="muted">Built-in commands: /today, /date (calendar), /time, /datetime, /tomorrow, /yesterday, /checklist, /table, /code, /quote, /divider, /heading and more.</p>
+        </section>
+      {:else if store.settingsTab === 'sync'}
+        <section>
+          <h3>Sync</h3>
+          <p class="muted">Keep notes in sync between your devices using your own free storage. Your notes are never sent anywhere else.</p>
+          <div class="segmented wide" role="radiogroup" aria-label="Sync method">
+            {#each [['none', 'Off'], ['s3', 'Cloudflare R2 / S3'], ['webdav', 'WebDAV']] as [value, label] (value)}
+              <button role="radio" aria-checked={sync.provider === value} class:on={sync.provider === value} onclick={() => (sync.provider = value as SyncSettings['provider'])}>{label}</button>
+            {/each}
+          </div>
+
+          {#if sync.provider === 's3'}
+            <div class="form">
+              <label><span>Endpoint</span><input type="url" bind:value={sync.s3Endpoint} placeholder="https://ACCOUNT_ID.r2.cloudflarestorage.com" spellcheck="false" /></label>
+              <label><span>Bucket</span><input type="text" bind:value={sync.s3Bucket} placeholder="my-notes" spellcheck="false" /></label>
+              <label><span>Access Key ID</span><input type="text" bind:value={sync.s3AccessKey} spellcheck="false" autocomplete="off" /></label>
+              <label><span>Secret Access Key</span><input type="password" bind:value={secret} placeholder={saved.secret ? 'Saved securely — leave empty to keep' : ''} autocomplete="off" /></label>
+              {#if showAdvanced}
+                <label><span>Region</span><input type="text" bind:value={sync.s3Region} placeholder="auto" spellcheck="false" /></label>
+                <label><span>Folder in bucket</span><input type="text" bind:value={sync.s3Prefix} placeholder="(optional)" spellcheck="false" /></label>
+              {:else}
+                <button class="link-btn small-link" onclick={() => (showAdvanced = true)}>Advanced options</button>
+              {/if}
+            </div>
+            <button class="link-btn small-link" onclick={() => (showHelp = !showHelp)}>{showHelp ? 'Hide' : 'How do I get these? (free Cloudflare R2 bucket)'}</button>
+            {#if showHelp}
+              <ol class="help">
+                <li>Go to <b>dash.cloudflare.com</b> and create a free account (or sign in).</li>
+                <li>In the left menu, open <b>R2 Object Storage</b>. The first time, Cloudflare asks you to activate R2 and add a payment method. The free plan includes 10&nbsp;GB, far more than notes need, so you won't be charged.</li>
+                <li>Click <b>Create bucket</b>. Name it e.g. <code>my-notes</code>, keep the default location, and click <b>Create bucket</b>.</li>
+                <li>Go back to <b>R2 Object Storage</b> and click <b>Manage API tokens</b> (top right) → <b>Create API token</b> (or <b>Create Account API token</b>).</li>
+                <li>Give it a name, choose permission <b>Object Read &amp; Write</b>, and under <b>Specify bucket(s)</b> pick only your notes bucket. Click <b>Create</b>.</li>
+                <li>Copy the <b>Access Key ID</b>, the <b>Secret Access Key</b> (shown only once!) and the endpoint that looks like <code>https://…r2.cloudflarestorage.com</code> into the fields above.</li>
+                <li>Click <b>Test Connection</b>, then <b>Save &amp; Sync</b>. Do the same on your other devices with the same details.</li>
+              </ol>
+            {/if}
+          {:else if sync.provider === 'webdav'}
+            <div class="form">
+              <label><span>Server URL</span><input type="url" bind:value={sync.webdavUrl} placeholder="https://example.com/remote.php/dav/files/me/Notes" spellcheck="false" /></label>
+              <label><span>Username</span><input type="text" bind:value={sync.webdavUsername} spellcheck="false" autocomplete="off" /></label>
+              <label><span>Password</span><input type="password" bind:value={secret} placeholder={saved.secret ? 'Saved securely — leave empty to keep' : ''} autocomplete="off" /></label>
+            </div>
+          {/if}
+
+          {#if sync.provider !== 'none'}
+            <label class="toggle">
+              <input type="checkbox" bind:checked={sync.encryption} />
+              <span>End-to-end encryption</span>
+            </label>
+            {#if sync.encryption}
+              <p class="warn">
+                With encryption on, the copy in your storage is scrambled with your passphrase. You (and anyone else) can
+                no longer read or download the notes from the bucket directly: only this app, with the same passphrase on
+                every device, can read them. If you forget the passphrase, the synced copy can't be recovered (your local
+                notes are not affected).
+              </p>
+              <label class="form-line"><span>Passphrase</span><input type="password" bind:value={passphrase} placeholder={saved.passphrase ? 'Saved securely — leave empty to keep' : 'At least 8 characters'} autocomplete="new-password" /></label>
+            {/if}
+            <label class="form-line"><span>This device's name</span><input type="text" bind:value={deviceName} placeholder="Laptop" /></label>
+          {/if}
+
+          <div class="row">
+            {#if sync.provider !== 'none'}
+              <button class="secondary small" onclick={testConnection} disabled={busy}>Test Connection</button>
+            {/if}
+            <button class="primary small" onclick={saveSync} disabled={busy}>{sync.provider === 'none' ? 'Save' : 'Save & Sync'}</button>
+          </div>
+          {#if syncMsg}<p class={syncMsg.ok ? 'ok' : 'err'} role="status">{syncMsg.text}</p>{/if}
+        </section>
+      {:else if store.settingsTab === 'lock'}
+        <LockSettings />
+      {:else if store.settingsTab === 'ai'}
+        <AiSettings />
+      {:else if store.settingsTab === 'backup'}
+        <section>
+          <h3>Import &amp; export</h3>
+          <p class="muted">Your notes are already plain files in your notes folder, so any backup tool works. These make a copy in one step.</p>
+          <div class="row">
+            <button class="secondary small" onclick={exportZip}><Icon name="download" size={15} /> Export Everything as .zip</button>
+            <button class="secondary small" onclick={importFolder}><Icon name="upload" size={15} /> Import a Folder of .md Files</button>
+          </div>
+        </section>
+      {:else}
+        <section>
+          <h3>About</h3>
+          <p class="muted">
+            {store.info?.name} {store.info?.version}{#if store.startupMs} · started in {store.startupMs} ms{/if}
+          </p>
+          {#if store.info?.canChooseFolder}
+            <div class="row">
+              <button class="secondary small" onclick={checkUpdates}>Check for Updates</button>
+              {#if updateMsg}<span class="muted">{updateMsg}</span>{/if}
+            </div>
+          {/if}
+          <p class="muted spaced">Press <b>{isMac ? '⌘/' : 'Ctrl+/'}</b> anywhere to see every command and keyboard shortcut.</p>
+        </section>
       {/if}
-
-      <div class="row">
-        {#if sync.provider !== 'none'}
-          <button class="secondary small" onclick={testConnection} disabled={busy}>Test Connection</button>
-        {/if}
-        <button class="primary small" onclick={saveSync} disabled={busy}>{sync.provider === 'none' ? 'Save' : 'Save & Sync'}</button>
-      </div>
-      {#if syncMsg}<p class={syncMsg.ok ? 'ok' : 'err'} role="status">{syncMsg.text}</p>{/if}
-    </section>
-
-    <section>
-      <h3>Import &amp; export</h3>
-      <div class="row">
-        <button class="secondary small" onclick={exportZip}><Icon name="download" size={15} /> Export Everything as .zip</button>
-        <button class="secondary small" onclick={importFolder}><Icon name="upload" size={15} /> Import a Folder of .md Files</button>
-      </div>
-    </section>
-
-    <section>
-      <h3>About</h3>
-      <p class="muted">
-        {store.info?.name} {store.info?.version}{#if store.startupMs} · started in {store.startupMs} ms{/if}
-      </p>
-      {#if store.info?.canChooseFolder}
-        <div class="row">
-          <button class="secondary small" onclick={checkUpdates}>Check for Updates</button>
-          {#if updateMsg}<span class="muted">{updateMsg}</span>{/if}
-        </div>
-      {/if}
-    </section>
+    </div>
   </div>
 </div>
 
@@ -301,8 +468,8 @@
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
-    width: min(560px, calc(100vw - 24px));
-    max-height: min(760px, calc(100vh - 40px));
+    width: min(760px, calc(100vw - 24px));
+    height: min(680px, calc(100vh - 40px));
     display: flex;
     flex-direction: column;
     border-radius: 16px;
@@ -324,9 +491,110 @@
     font-size: 1.15rem;
   }
 
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 170px minmax(0, 1fr);
+  }
+
+  .tabs {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 8px 16px 12px;
+    overflow-y: auto;
+  }
+
+  .tabs button {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.88rem;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .tabs button :global(svg) {
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .tabs button:hover {
+    background: var(--hover);
+  }
+
+  .tabs button.on {
+    background: var(--selected);
+    font-weight: 600;
+  }
+
+  .tabs button.on :global(svg) {
+    color: var(--accent);
+  }
+
   .content {
     overflow-y: auto;
-    padding: 0 22px 22px;
+    padding: 0 22px 22px 10px;
+  }
+
+  .spaced {
+    margin-top: 16px;
+  }
+
+  select {
+    max-width: 60%;
+    padding: 5px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--field);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.85rem;
+  }
+
+  .snippet {
+    display: grid;
+    gap: 6px;
+    margin: 10px 0;
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--field);
+  }
+
+  .snippet-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .slash {
+    color: var(--text-muted);
+    font-weight: 700;
+  }
+
+  .snippet-head input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .snippet textarea {
+    width: 100%;
+    resize: vertical;
+    min-height: 70px;
+    padding: 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font: 0.85rem/1.45 ui-monospace, 'Cascadia Mono', Consolas, monospace;
   }
 
   section {
@@ -538,6 +806,24 @@
   .err {
     color: var(--danger);
     user-select: text;
+  }
+
+  @media (max-width: 640px) {
+    .body {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto 1fr;
+    }
+
+    .tabs {
+      flex-direction: row;
+      overflow-x: auto;
+      padding: 0 12px 8px;
+      scrollbar-width: none;
+    }
+
+    .content {
+      padding: 0 16px 22px;
+    }
   }
 
   @media (max-width: 520px) {

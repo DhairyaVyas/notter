@@ -113,7 +113,7 @@
           item.action()
         }}
       >
-        {#if item.icon}<Icon name={item.icon} size={16} />{/if}
+        {#if item.color}<span class="dot" style:background={item.color}></span>{:else if item.icon}<Icon name={item.icon} size={16} />{/if}
         <span>{item.label}</span>
       </button>
     {/each}
@@ -342,5 +342,14 @@
     .scrim {
       animation: none;
     }
+  }
+
+  .dot {
+    width: 14px;
+    height: 14px;
+    margin: 1px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
   }
 </style>

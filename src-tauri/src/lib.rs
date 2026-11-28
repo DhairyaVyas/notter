@@ -1,3 +1,4 @@
+mod addons;
 mod commands;
 mod mobile;
 mod secrets;
@@ -31,11 +32,11 @@ pub fn run() {
             .plugin(tauri_plugin_updater::Builder::new().build())
             .plugin(tauri_plugin_process::init())
             .plugin(
-            tauri_plugin_window_state::Builder::default()
-                // We decide when the window becomes visible (after the UI drew).
-                .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
-                .build(),
-        );
+                tauri_plugin_window_state::Builder::default()
+                    // We decide when the window becomes visible (after the UI drew).
+                    .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
+                    .build(),
+            );
     }
 
     builder
@@ -96,6 +97,14 @@ pub fn run() {
             commands::read_note,
             commands::save_note,
             commands::create_note,
+            commands::duplicate_note,
+            commands::export_note,
+            commands::print_page,
+            commands::ai_status,
+            commands::ai_install,
+            commands::ai_remove,
+            commands::ai_connect_claude_desktop,
+            commands::scan_progress,
             commands::set_pinned,
             commands::set_note_math,
             commands::move_note,

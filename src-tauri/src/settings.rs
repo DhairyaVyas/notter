@@ -23,6 +23,42 @@ pub struct Settings {
     pub list_collapsed: bool,
     /// Non-secret sync settings (secrets live in the OS keychain).
     pub sync: SyncSettings,
+    /// Note list order: "updated", "created" or "title".
+    pub sort_by: String,
+    /// Oldest first / Z to A.
+    pub sort_reverse: bool,
+    /// Today / Previous 7 Days / … headers (date sorting only).
+    pub group_by_date: bool,
+    /// Folder path -> icon colour (CSS hex). Missing = accent colour.
+    pub folder_colors: std::collections::BTreeMap<String, String>,
+    /// Ctrl/Cmd+A: "progressive" (paragraph, then note, then everything) or "all".
+    pub select_all: String,
+    /// Heading outline next to the note.
+    pub outline_visible: bool,
+    /// "left" or "right".
+    pub outline_side: String,
+    /// Patterns for /today, /time etc. (tokens like D MMM YYYY, HH:mm).
+    pub date_format: String,
+    pub time_format: String,
+    /// 1 = Monday, 0 = Sunday (date picker).
+    pub week_starts_on: u8,
+    /// User-made slash commands.
+    pub snippets: Vec<Snippet>,
+    /// AI add-on: let AI apps create and edit notes (not just read).
+    pub ai_allow_edits: bool,
+    /// Folder path ("Work › Meetings") above the open note.
+    pub show_note_path: bool,
+    /// Folder name on note list rows: "auto" (search results and All Notes), "always" or "never".
+    pub list_folder_labels: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Snippet {
+    /// What you type after "/", e.g. "sig".
+    pub trigger: String,
+    /// Markdown to insert. May contain {date}, {time}, {datetime}, {cursor}.
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -56,6 +92,23 @@ impl Default for Settings {
                 s3_region: "auto".into(),
                 ..Default::default()
             },
+            sort_by: "updated".into(),
+            sort_reverse: false,
+            group_by_date: true,
+            folder_colors: Default::default(),
+            select_all: "progressive".into(),
+            outline_visible: false,
+            outline_side: "right".into(),
+            date_format: "D MMM YYYY".into(),
+            time_format: "HH:mm".into(),
+            week_starts_on: 1,
+            snippets: vec![Snippet {
+                trigger: "meeting".into(),
+                text: "## Meeting – {date}\n\n**Attendees:** \n\n**Notes**\n\n- {cursor}\n\n**Action items**\n\n- [ ] ".into(),
+            }],
+            ai_allow_edits: false,
+            show_note_path: true,
+            list_folder_labels: "auto".into(),
         }
     }
 }
@@ -103,8 +156,15 @@ fn merge_json(target: &mut serde_json::Value, patch: serde_json::Value) {
     match (target, patch) {
         (serde_json::Value::Object(t), serde_json::Value::Object(p)) => {
             for (k, v) in p {
+                // null removes a key (e.g. a folder colour); missing fields fall back to defaults.
+                if v.is_null() {
+                    t.remove(&k);
+                    continue;
+                }
                 match t.get_mut(&k) {
-                    Some(existing) if existing.is_object() && v.is_object() => merge_json(existing, v),
+                    Some(existing) if existing.is_object() && v.is_object() => {
+                        merge_json(existing, v)
+                    }
                     _ => {
                         t.insert(k, v);
                     }
@@ -129,5 +189,10 @@ mod tests {
         assert_eq!(s2.sync.provider, "s3");
         assert_eq!(s2.sync.s3_region, "auto");
         assert_eq!(s2.theme, "system");
+        let s3 = s2.merged(serde_json::json!({ "folderColors": { "Work": "#ff0000", "Home": "#00ff00" } })).unwrap();
+        let s4 = s3.merged(serde_json::json!({ "folderColors": { "Work": null }, "notesFolder": null })).unwrap();
+        assert_eq!(s4.folder_colors.len(), 1);
+        assert_eq!(s4.folder_colors.get("Home").map(String::as_str), Some("#00ff00"));
+        assert_eq!(s4.notes_folder, None);
     }
 }

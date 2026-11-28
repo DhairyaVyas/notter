@@ -8,17 +8,23 @@ use crate::library::{Library, clean_folder};
 use crate::names::{is_reserved_dir_name, safe_name, unique_file_name};
 use crate::{Error, Result, TRASH_DIR};
 
-const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "heic"];
+const IMAGE_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "heic",
+];
 
 fn ext_of(name: &str) -> String {
-    name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
+    name.rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 /// Zips the notes folder (notes, folders and attachments; not Recently Deleted
 /// or hidden files). Returns the number of notes written.
 pub fn export_zip(root: &Path, dest: &Path) -> Result<usize> {
     if dest.starts_with(root) {
-        return Err(Error::Invalid("Choose a place outside the notes folder for the export.".into()));
+        return Err(Error::Invalid(
+            "Choose a place outside the notes folder for the export.".into(),
+        ));
     }
     let tmp = dest.with_extension("zip.partial");
     let file = fs::File::create(&tmp)?;
@@ -28,9 +34,9 @@ pub fn export_zip(root: &Path, dest: &Path) -> Result<usize> {
         .unix_permissions(0o644);
     let dir_opts = opts.unix_permissions(0o755);
     let mut notes = 0;
-    let walker = walkdir::WalkDir::new(root).into_iter().filter_entry(|e| {
-        e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.')
-    });
+    let walker = walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
     for entry in walker {
         let entry = entry.map_err(|e| Error::Other(e.to_string()))?;
         if entry.depth() == 0 {
@@ -48,7 +54,8 @@ pub fn export_zip(root: &Path, dest: &Path) -> Result<usize> {
             zip.add_directory(format!("{rel}/"), dir_opts)
                 .map_err(|e| Error::Other(e.to_string()))?;
         } else if entry.file_type().is_file() {
-            zip.start_file(&rel, opts).map_err(|e| Error::Other(e.to_string()))?;
+            zip.start_file(&rel, opts)
+                .map_err(|e| Error::Other(e.to_string()))?;
             zip.write_all(&fs::read(entry.path())?)?;
             if ext_of(&rel) == "md" {
                 notes += 1;
@@ -67,9 +74,12 @@ pub fn import_folder(lib: &mut Library, src: &Path) -> Result<usize> {
     let root = lib.root().to_path_buf();
     let src = src.canonicalize()?;
     if let Ok(r) = root.canonicalize()
-        && (src.starts_with(&r) || r.starts_with(&src)) {
-            return Err(Error::Invalid("That folder is (or contains) the notes folder itself.".into()));
-        }
+        && (src.starts_with(&r) || r.starts_with(&src))
+    {
+        return Err(Error::Invalid(
+            "That folder is (or contains) the notes folder itself.".into(),
+        ));
+    }
     let mut count = 0;
     let walker = walkdir::WalkDir::new(&src).into_iter().filter_entry(|e| {
         e.depth() == 0 || {
@@ -90,16 +100,32 @@ pub fn import_folder(lib: &mut Library, src: &Path) -> Result<usize> {
         }
         let dir: Vec<String> = rel
             .parent()
-            .map(|p| p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect())
+            .map(|p| {
+                p.components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect()
+            })
             .unwrap_or_default();
         // Keep the attachments folder name so image links keep working.
         let folder = dir
             .iter()
-            .map(|d| if d.eq_ignore_ascii_case(crate::ATTACHMENTS_DIR) { d.clone() } else { safe_name(d) })
-            .filter(|d| d != TRASH_DIR && (!is_reserved_dir_name(d) || d.eq_ignore_ascii_case(crate::ATTACHMENTS_DIR)))
+            .map(|d| {
+                if d.eq_ignore_ascii_case(crate::ATTACHMENTS_DIR) {
+                    d.clone()
+                } else {
+                    safe_name(d)
+                }
+            })
+            .filter(|d| {
+                d != TRASH_DIR
+                    && (!is_reserved_dir_name(d) || d.eq_ignore_ascii_case(crate::ATTACHMENTS_DIR))
+            })
             .collect::<Vec<_>>()
             .join("/");
-        let folder = if folder.split('/').any(|d| d.eq_ignore_ascii_case(crate::ATTACHMENTS_DIR)) {
+        let folder = if folder
+            .split('/')
+            .any(|d| d.eq_ignore_ascii_case(crate::ATTACHMENTS_DIR))
+        {
             folder
         } else {
             clean_folder(&folder)
@@ -107,7 +133,11 @@ pub fn import_folder(lib: &mut Library, src: &Path) -> Result<usize> {
         let target_dir = lib.abs(&folder);
         fs::create_dir_all(&target_dir)?;
         let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&name);
-        let out_ext = if is_note { "md".to_string() } else { ext.clone() };
+        let out_ext = if is_note {
+            "md".to_string()
+        } else {
+            ext.clone()
+        };
         let file = unique_file_name(&safe_name(stem), &out_ext, |n| target_dir.join(n).exists());
         fs::copy(entry.path(), target_dir.join(&file))?;
         if is_note {

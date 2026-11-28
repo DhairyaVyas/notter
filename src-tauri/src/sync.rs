@@ -41,7 +41,11 @@ impl Default for SyncManager {
     fn default() -> Self {
         Self {
             engine: Mutex::new(None),
-            status: Mutex::new(SyncStatus { state: "off", message: None, last_sync: None }),
+            status: Mutex::new(SyncStatus {
+                state: "off",
+                message: None,
+                last_sync: None,
+            }),
             wake: Notify::new(),
             edited: Notify::new(),
             running: tokio::sync::Mutex::new(()),
@@ -63,13 +67,21 @@ pub fn build_config(
 ) -> Result<Option<SyncConfig>, String> {
     let need = |v: &str, what: &str| -> Result<String, String> {
         let v = v.trim();
-        if v.is_empty() { Err(format!("Please enter the {what}.")) } else { Ok(v.to_string()) }
+        if v.is_empty() {
+            Err(format!("Please enter the {what}."))
+        } else {
+            Ok(v.to_string())
+        }
     };
     let backend = match s.provider.as_str() {
         "s3" => BackendConfig::S3 {
             endpoint: need(&s.s3_endpoint, "endpoint")?,
             bucket: need(&s.s3_bucket, "bucket name")?,
-            region: if s.s3_region.trim().is_empty() { "auto".into() } else { s.s3_region.trim().into() },
+            region: if s.s3_region.trim().is_empty() {
+                "auto".into()
+            } else {
+                s.s3_region.trim().into()
+            },
             access_key: need(&s.s3_access_key, "Access Key ID")?,
             secret_key: need(secret.as_deref().unwrap_or(""), "Secret Access Key")?,
             prefix: s.s3_prefix.trim().trim_matches('/').to_string(),
@@ -90,13 +102,24 @@ pub fn build_config(
     } else {
         None
     };
-    let device_name = if device_name.trim().is_empty() { "Device".to_string() } else { device_name.trim().to_string() };
-    Ok(Some(SyncConfig { backend, device_name, passphrase }))
+    let device_name = if device_name.trim().is_empty() {
+        "Device".to_string()
+    } else {
+        device_name.trim().to_string()
+    };
+    Ok(Some(SyncConfig {
+        backend,
+        device_name,
+        passphrase,
+    }))
 }
 
 fn describe(e: &notter_core::Error) -> (&'static str, String) {
     match e {
-        notter_core::Error::Offline(m) => ("offline", format!("Offline: changes will sync when you're back online. ({m})")),
+        notter_core::Error::Offline(m) => (
+            "offline",
+            format!("Offline: changes will sync when you're back online. ({m})"),
+        ),
         notter_core::Error::Auth(m) => ("error", format!("Sign-in failed: {m}")),
         other => ("error", other.to_string()),
     }
@@ -107,7 +130,13 @@ impl SyncManager {
         self.status.lock().expect("sync status").clone()
     }
 
-    fn set_status(&self, app: &AppHandle, state: &'static str, message: Option<String>, synced_now: bool) {
+    fn set_status(
+        &self,
+        app: &AppHandle,
+        state: &'static str,
+        message: Option<String>,
+        synced_now: bool,
+    ) {
         let status = {
             let mut s = self.status.lock().expect("sync status");
             s.state = state;

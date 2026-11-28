@@ -57,7 +57,10 @@ pub struct Bootstrap {
 fn snapshot(state: &AppState) -> CmdResult<Snapshot> {
     let lib = state.library()?;
     let lib = lib.lock().map_err(err)?;
-    Ok(Snapshot { notes: lib.list(), folders: lib.folders() })
+    Ok(Snapshot {
+        notes: lib.list(),
+        folders: lib.folders(),
+    })
 }
 
 /// The suggested place for notes: Documents/<App name>.
@@ -76,7 +79,11 @@ pub fn default_notes_folder(app: &AppHandle) -> PathBuf {
 /// Everything the UI needs to draw its first screen, in one call.
 #[tauri::command]
 pub async fn bootstrap(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Bootstrap> {
-    let library = if state.has_library() { Some(snapshot(&state)?) } else { None };
+    let library = if state.has_library() {
+        Some(snapshot(&state)?)
+    } else {
+        None
+    };
     Ok(Bootstrap {
         info: app_info_of(&app),
         settings: state.settings(),
@@ -89,7 +96,10 @@ pub async fn bootstrap(app: AppHandle, state: State<'_, AppState>) -> CmdResult<
 /// Returns how long start-up took, in milliseconds.
 #[tauri::command]
 pub async fn frontend_ready(app: AppHandle) -> CmdResult<u64> {
-    let elapsed = crate::STARTED.get().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
+    let elapsed = crate::STARTED
+        .get()
+        .map(|t| t.elapsed().as_millis() as u64)
+        .unwrap_or(0);
     log::info!("ready {elapsed} ms after start");
     #[cfg(desktop)]
     if let Some(w) = app.get_webview_window("main") {
@@ -103,7 +113,11 @@ pub async fn frontend_ready(app: AppHandle) -> CmdResult<u64> {
 }
 
 #[tauri::command]
-pub async fn set_notes_folder(app: AppHandle, state: State<'_, AppState>, path: String) -> CmdResult<Snapshot> {
+pub async fn set_notes_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> CmdResult<Snapshot> {
     let folder = PathBuf::from(path.trim());
     if folder.as_os_str().is_empty() {
         return Err("Please choose a folder.".into());
@@ -116,7 +130,10 @@ pub async fn set_notes_folder(app: AppHandle, state: State<'_, AppState>, path: 
 }
 
 #[tauri::command]
-pub async fn update_settings(state: State<'_, AppState>, patch: serde_json::Value) -> CmdResult<Settings> {
+pub async fn update_settings(
+    state: State<'_, AppState>,
+    patch: serde_json::Value,
+) -> CmdResult<Settings> {
     let next = state.settings().merged(patch)?;
     state.set_settings(next.clone())?;
     Ok(next)
@@ -128,14 +145,20 @@ pub async fn list_notes(state: State<'_, AppState>) -> CmdResult<Snapshot> {
 }
 
 /// Runs `f` with the library locked, for changes: also schedules a sync.
-fn mutate<T>(state: &AppState, f: impl FnOnce(&mut notter_core::Library) -> notter_core::Result<T>) -> CmdResult<T> {
+fn mutate<T>(
+    state: &AppState,
+    f: impl FnOnce(&mut notter_core::Library) -> notter_core::Result<T>,
+) -> CmdResult<T> {
     let out = with_lib(state, f)?;
     state.sync.edited();
     Ok(out)
 }
 
 /// Runs `f` with the library locked.
-fn with_lib<T>(state: &AppState, f: impl FnOnce(&mut notter_core::Library) -> notter_core::Result<T>) -> CmdResult<T> {
+fn with_lib<T>(
+    state: &AppState,
+    f: impl FnOnce(&mut notter_core::Library) -> notter_core::Result<T>,
+) -> CmdResult<T> {
     let lib = state.library()?;
     let mut lib = lib.lock().map_err(err)?;
     f(&mut lib).map_err(err)
@@ -147,27 +170,58 @@ pub async fn read_note(state: State<'_, AppState>, id: String) -> CmdResult<Note
 }
 
 #[tauri::command]
-pub async fn save_note(state: State<'_, AppState>, id: String, body: String) -> CmdResult<NoteMeta> {
+pub async fn save_note(
+    state: State<'_, AppState>,
+    id: String,
+    body: String,
+) -> CmdResult<NoteMeta> {
     mutate(&state, |l| l.save_body(&id, &body))
 }
 
 #[tauri::command]
-pub async fn create_note(state: State<'_, AppState>, folder: String, body: Option<String>) -> CmdResult<NoteMeta> {
+pub async fn create_note(
+    state: State<'_, AppState>,
+    folder: String,
+    body: Option<String>,
+) -> CmdResult<NoteMeta> {
     mutate(&state, |l| l.create(&folder, body.as_deref().unwrap_or("")))
 }
 
 #[tauri::command]
-pub async fn set_pinned(state: State<'_, AppState>, id: String, pinned: bool) -> CmdResult<NoteMeta> {
+pub async fn duplicate_note(state: State<'_, AppState>, id: String) -> CmdResult<NoteMeta> {
+    mutate(&state, |l| l.duplicate(&id))
+}
+
+/// Progress of a big scan (the UI also gets `scan-progress` events).
+#[tauri::command]
+pub async fn scan_progress(state: State<'_, AppState>) -> CmdResult<crate::state::ScanProgress> {
+    Ok(state.progress())
+}
+
+#[tauri::command]
+pub async fn set_pinned(
+    state: State<'_, AppState>,
+    id: String,
+    pinned: bool,
+) -> CmdResult<NoteMeta> {
     mutate(&state, |l| l.set_pinned(&id, pinned))
 }
 
 #[tauri::command]
-pub async fn set_note_math(state: State<'_, AppState>, id: String, math: Option<bool>) -> CmdResult<NoteMeta> {
+pub async fn set_note_math(
+    state: State<'_, AppState>,
+    id: String,
+    math: Option<bool>,
+) -> CmdResult<NoteMeta> {
     mutate(&state, |l| l.set_math(&id, math))
 }
 
 #[tauri::command]
-pub async fn move_note(state: State<'_, AppState>, id: String, folder: String) -> CmdResult<NoteMeta> {
+pub async fn move_note(
+    state: State<'_, AppState>,
+    id: String,
+    folder: String,
+) -> CmdResult<NoteMeta> {
     mutate(&state, |l| l.move_note(&id, &folder))
 }
 
@@ -192,19 +246,31 @@ pub async fn empty_trash(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
 }
 
 #[tauri::command]
-pub async fn create_folder(state: State<'_, AppState>, parent: String, name: String) -> CmdResult<Snapshot> {
+pub async fn create_folder(
+    state: State<'_, AppState>,
+    parent: String,
+    name: String,
+) -> CmdResult<Snapshot> {
     mutate(&state, |l| l.create_folder(&parent, &name))?;
     snapshot(&state)
 }
 
 #[tauri::command]
-pub async fn rename_folder(state: State<'_, AppState>, path: String, name: String) -> CmdResult<Snapshot> {
+pub async fn rename_folder(
+    state: State<'_, AppState>,
+    path: String,
+    name: String,
+) -> CmdResult<Snapshot> {
     mutate(&state, |l| l.rename_folder(&path, &name))?;
     snapshot(&state)
 }
 
 #[tauri::command]
-pub async fn move_folder(state: State<'_, AppState>, path: String, parent: String) -> CmdResult<Snapshot> {
+pub async fn move_folder(
+    state: State<'_, AppState>,
+    path: String,
+    parent: String,
+) -> CmdResult<Snapshot> {
     mutate(&state, |l| l.move_folder(&path, &parent))?;
     snapshot(&state)
 }
@@ -223,7 +289,10 @@ pub async fn search(state: State<'_, AppState>, query: String) -> CmdResult<Vec<
 /// Saves a pasted/dropped image. The image bytes are sent as the raw request
 /// body (fast), with the note id and file extension in headers.
 #[tauri::command]
-pub async fn save_attachment(state: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> CmdResult<String> {
+pub async fn save_attachment(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> CmdResult<String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected raw image bytes".into());
     };
@@ -242,7 +311,11 @@ pub async fn save_attachment(state: State<'_, AppState>, request: tauri::ipc::Re
 
 /// Opens the notes folder (or a note's file) in the system file manager.
 #[tauri::command]
-pub async fn show_notes_folder(app: AppHandle, state: State<'_, AppState>, id: Option<String>) -> CmdResult<()> {
+pub async fn show_notes_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: Option<String>,
+) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
     let lib = state.library()?;
     let (root, file) = {
@@ -269,7 +342,9 @@ pub async fn export_zip(state: State<'_, AppState>, path: String) -> CmdResult<u
 /// Copies a folder of Markdown files into the notes folder. Returns the number of notes.
 #[tauri::command]
 pub async fn import_folder(state: State<'_, AppState>, path: String) -> CmdResult<usize> {
-    mutate(&state, |l| notter_core::archive::import_folder(l, std::path::Path::new(&path)))
+    mutate(&state, |l| {
+        notter_core::archive::import_folder(l, std::path::Path::new(&path))
+    })
 }
 
 /// Is this the development flavour ("… Dev")? It never updates itself.
@@ -343,7 +418,10 @@ async fn tokio_sleep(d: std::time::Duration) {
 
 /// Evaluates the math lines of a note (lines ending in "="). Runs off the UI thread.
 #[tauri::command]
-pub async fn math_eval(app: AppHandle, lines: Vec<String>) -> CmdResult<Vec<notter_core::math::LineResult>> {
+pub async fn math_eval(
+    app: AppHandle,
+    lines: Vec<String>,
+) -> CmdResult<Vec<notter_core::math::LineResult>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let use_currency = state.settings().currency_enabled;
@@ -372,14 +450,121 @@ pub async fn export_zip_share(app: AppHandle, state: State<'_, AppState>) -> Cmd
     let n = notter_core::archive::export_zip(&root, &path).map_err(err)?;
     #[cfg(target_os = "android")]
     {
-        let handle = app.state::<crate::mobile::NotterMobile<tauri::Wry>>().0.clone();
+        let handle = app
+            .state::<crate::mobile::NotterMobile<tauri::Wry>>()
+            .0
+            .clone();
         let args = serde_json::json!({ "path": path.to_string_lossy(), "mime": "application/zip", "title": "Export notes" });
+        tauri::async_runtime::spawn_blocking(move || {
+            handle.run_mobile_plugin::<()>("shareFile", args)
+        })
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+    }
+    Ok(n)
+}
+
+/// Saves one note as a file (Markdown, text or HTML made by the UI). Desktop:
+/// asks where to save it. Android: opens the share sheet instead.
+/// Returns false if the user cancelled.
+#[tauri::command]
+pub async fn export_note(app: AppHandle, name: String, ext: String, contents: String) -> CmdResult<bool> {
+    let ext = match ext.as_str() {
+        "md" | "txt" | "html" => ext,
+        _ => return Err("Unsupported format".into()),
+    };
+    let base = notter_core::names::safe_name(&name);
+    let file_name = format!("{base}.{ext}");
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let label = match ext.as_str() {
+            "md" => "Markdown",
+            "txt" => "Text",
+            _ => "Web page",
+        };
+        let dialog = app.dialog().file().set_file_name(&file_name).add_filter(label, &[ext.as_str()]);
+        let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file())
+            .await
+            .map_err(err)?;
+        let Some(path) = picked else { return Ok(false) };
+        let path = path.into_path().map_err(err)?;
+        notter_core::library::atomic_write(&path, contents.as_bytes()).map_err(err)?;
+        Ok(true)
+    }
+    #[cfg(target_os = "android")]
+    {
+        let dir = app.path().app_cache_dir().map_err(err)?.join("share");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        let path = dir.join(&file_name);
+        std::fs::write(&path, contents.as_bytes()).map_err(err)?;
+        let mime = match ext.as_str() {
+            "md" => "text/markdown",
+            "txt" => "text/plain",
+            _ => "text/html",
+        };
+        let handle = app.state::<crate::mobile::NotterMobile<tauri::Wry>>().0.clone();
+        let args = serde_json::json!({ "path": path.to_string_lossy(), "mime": mime, "title": base });
         tauri::async_runtime::spawn_blocking(move || handle.run_mobile_plugin::<()>("shareFile", args))
             .await
             .map_err(err)?
             .map_err(err)?;
+        Ok(true)
     }
-    Ok(n)
+    #[cfg(not(any(desktop, target_os = "android")))]
+    {
+        let _ = (app, contents);
+        Err("Not available on this device".into())
+    }
+}
+
+/// Opens the system print dialog for the window (the UI shows only the note
+/// while printing). "Save as PDF" lives in that dialog.
+#[tauri::command]
+pub async fn print_page(app: AppHandle) -> CmdResult<()> {
+    #[cfg(desktop)]
+    {
+        let w = app.get_webview_window("main").ok_or("No window")?;
+        w.print().map_err(err)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("Printing isn't available on this device. Use Share instead.".into())
+    }
+}
+
+// ---- AI add-on ------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn ai_status(app: AppHandle) -> CmdResult<crate::addons::AiStatus> {
+    Ok(crate::addons::status(&app))
+}
+
+#[tauri::command]
+pub async fn ai_install(app: AppHandle) -> CmdResult<crate::addons::AiStatus> {
+    crate::addons::install(&app).await?;
+    // Already connected to Claude? Keep it pointing at the new copy.
+    let _ = crate::addons::connect_claude_desktop_if_connected(&app);
+    Ok(crate::addons::status(&app))
+}
+
+#[tauri::command]
+pub async fn ai_remove(app: AppHandle) -> CmdResult<crate::addons::AiStatus> {
+    crate::addons::remove(&app)?;
+    Ok(crate::addons::status(&app))
+}
+
+#[tauri::command]
+pub async fn ai_connect_claude_desktop(app: AppHandle, connect: bool) -> CmdResult<crate::addons::AiStatus> {
+    if connect {
+        crate::addons::connect_claude_desktop(&app)?;
+    } else {
+        crate::addons::disconnect_claude_desktop()?;
+    }
+    Ok(crate::addons::status(&app))
 }
 
 /// Android: lets the user pick a folder (system picker) and imports its .md files.
@@ -399,12 +584,16 @@ pub async fn import_folder_android(app: AppHandle, state: State<'_, AppState>) -
             .join(format!("import-{}", chrono_date()));
         let _ = std::fs::remove_dir_all(&staging);
         std::fs::create_dir_all(&staging).map_err(err)?;
-        let handle = app.state::<crate::mobile::NotterMobile<tauri::Wry>>().0.clone();
+        let handle = app
+            .state::<crate::mobile::NotterMobile<tauri::Wry>>()
+            .0
+            .clone();
         let args = serde_json::json!({ "dest": staging.to_string_lossy() });
-        let picked: Result<Picked, _> =
-            tauri::async_runtime::spawn_blocking(move || handle.run_mobile_plugin::<Picked>("importFolder", args))
-                .await
-                .map_err(err)?;
+        let picked: Result<Picked, _> = tauri::async_runtime::spawn_blocking(move || {
+            handle.run_mobile_plugin::<Picked>("importFolder", args)
+        })
+        .await
+        .map_err(err)?;
         let result = match picked {
             Ok(_) => mutate(&state, |l| notter_core::archive::import_folder(l, &staging)),
             Err(e) if e.to_string().contains("cancelled") => Ok(0),
@@ -427,7 +616,6 @@ fn chrono_date() -> String {
         .unwrap_or(0);
     notter_core::note::format_time(secs * 1000)[..10].to_string()
 }
-
 
 // ---- sync -------------------------------------------------------------------------
 
@@ -479,8 +667,12 @@ pub async fn sync_test(
     device_name: Option<String>,
 ) -> CmdResult<String> {
     let saved = crate::sync::secrets_of(&app);
-    let secret = secret.filter(|s| !s.is_empty()).or_else(|| saved.get(crate::sync::SECRET_KEY));
-    let passphrase = passphrase.filter(|s| !s.is_empty()).or_else(|| saved.get(crate::sync::PASSPHRASE_KEY));
+    let secret = secret
+        .filter(|s| !s.is_empty())
+        .or_else(|| saved.get(crate::sync::SECRET_KEY));
+    let passphrase = passphrase
+        .filter(|s| !s.is_empty())
+        .or_else(|| saved.get(crate::sync::PASSPHRASE_KEY));
     let name = device_name.unwrap_or_else(|| state.settings().device_name);
     let Some(cfg) = crate::sync::build_config(&config, &name, secret, passphrase)? else {
         return Ok("Sync is off.".into());

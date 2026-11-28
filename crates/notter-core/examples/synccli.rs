@@ -33,7 +33,11 @@ async fn main() {
             &args[7..],
         ),
         Some("webdav") => (
-            BackendConfig::WebDav { url: args[3].clone(), username: args[4].clone(), password: args[5].clone() },
+            BackendConfig::WebDav {
+                url: args[3].clone(),
+                username: args[4].clone(),
+                password: args[5].clone(),
+            },
             &args[6..],
         ),
         _ => panic!("{usage}"),
@@ -43,7 +47,11 @@ async fn main() {
     lib.rescan().expect("scan");
     let lib = Mutex::new(lib);
     let engine = SyncEngine::new(
-        SyncConfig { backend, device_name: "CLI".into(), passphrase: None },
+        SyncConfig {
+            backend,
+            device_name: "CLI".into(),
+            passphrase: None,
+        },
         state,
     )
     .expect("engine");
@@ -51,39 +59,69 @@ async fn main() {
     engine.test_connection().await.expect("connection test");
     println!("connection ok");
     let r = engine.sync(&lib).await.expect("sync");
-    println!("sync: up {} down {} merged {} conflicts {:?}", r.uploaded, r.downloaded, r.merged, r.conflicts);
+    println!(
+        "sync: up {} down {} merged {} conflicts {:?}",
+        r.uploaded, r.downloaded, r.merged, r.conflicts
+    );
 
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
             "--create" => {
-                lib.lock().unwrap().create("", &rest[i + 1]).expect("create");
+                lib.lock()
+                    .unwrap()
+                    .create("", &rest[i + 1])
+                    .expect("create");
                 i += 2;
             }
             "--append" => {
                 let mut l = lib.lock().unwrap();
-                let id = l.list().into_iter().find(|m| m.title == rest[i + 1]).expect("no such note").id;
+                let id = l
+                    .list()
+                    .into_iter()
+                    .find(|m| m.title == rest[i + 1])
+                    .expect("no such note")
+                    .id;
                 let body = l.read(&id).unwrap().body;
-                l.save_body(&id, &format!("{}\n{}\n", body.trim_end(), rest[i + 2])).expect("save");
+                l.save_body(&id, &format!("{}\n{}\n", body.trim_end(), rest[i + 2]))
+                    .expect("save");
                 i += 3;
             }
             "--trash" => {
                 let mut l = lib.lock().unwrap();
-                let id = l.list().into_iter().find(|m| m.title == rest[i + 1]).expect("no such note").id;
+                let id = l
+                    .list()
+                    .into_iter()
+                    .find(|m| m.title == rest[i + 1])
+                    .expect("no such note")
+                    .id;
                 l.trash(&id).expect("trash");
                 i += 2;
             }
             other => panic!("unknown action {other}"),
         }
         let r = engine.sync(&lib).await.expect("sync");
-        println!("sync: up {} down {} merged {} conflicts {:?}", r.uploaded, r.downloaded, r.merged, r.conflicts);
+        println!(
+            "sync: up {} down {} merged {} conflicts {:?}",
+            r.uploaded, r.downloaded, r.merged, r.conflicts
+        );
     }
     let mut titles: Vec<String> = lib
         .lock()
         .unwrap()
         .list()
         .into_iter()
-        .map(|m| format!("{}{}", m.title, if m.deleted.is_some() { " (deleted)" } else { "" }))
+        .map(|m| {
+            format!(
+                "{}{}",
+                m.title,
+                if m.deleted.is_some() {
+                    " (deleted)"
+                } else {
+                    ""
+                }
+            )
+        })
         .collect();
     titles.sort();
     println!("notes: {titles:?}");

@@ -29,13 +29,72 @@ impl Rng {
 }
 
 const WORDS: &[&str] = &[
-    "meeting", "project", "garden", "recipe", "budget", "travel", "idea", "reading", "music", "coffee",
-    "weekend", "family", "doctor", "invoice", "design", "kitchen", "bicycle", "holiday", "café", "naïve",
-    "résumé", "Zürich", "København", "plan", "draft", "review", "launch", "groceries", "workout", "lecture",
-    "chapter", "summary", "question", "answer", "deadline", "morning", "evening", "letter", "photo", "museum",
-    "the", "and", "with", "for", "about", "from", "into", "over", "after", "before", "under", "between",
+    "meeting",
+    "project",
+    "garden",
+    "recipe",
+    "budget",
+    "travel",
+    "idea",
+    "reading",
+    "music",
+    "coffee",
+    "weekend",
+    "family",
+    "doctor",
+    "invoice",
+    "design",
+    "kitchen",
+    "bicycle",
+    "holiday",
+    "café",
+    "naïve",
+    "résumé",
+    "Zürich",
+    "København",
+    "plan",
+    "draft",
+    "review",
+    "launch",
+    "groceries",
+    "workout",
+    "lecture",
+    "chapter",
+    "summary",
+    "question",
+    "answer",
+    "deadline",
+    "morning",
+    "evening",
+    "letter",
+    "photo",
+    "museum",
+    "the",
+    "and",
+    "with",
+    "for",
+    "about",
+    "from",
+    "into",
+    "over",
+    "after",
+    "before",
+    "under",
+    "between",
 ];
-const FOLDERS: &[&str] = &["", "", "", "Work", "Work/Meetings", "Personal", "Recipes", "Travel", "Ideas", "Archive/2024", "Archive/2025"];
+const FOLDERS: &[&str] = &[
+    "",
+    "",
+    "",
+    "Work",
+    "Work/Meetings",
+    "Personal",
+    "Recipes",
+    "Travel",
+    "Ideas",
+    "Archive/2024",
+    "Archive/2025",
+];
 
 fn sentence(r: &mut Rng, words: usize) -> String {
     let mut s = String::new();
@@ -55,7 +114,11 @@ fn fake_note(r: &mut Rng, i: usize) -> String {
         match r.below(6) {
             0 => {
                 for _ in 0..(1 + r.below(5)) {
-                    body.push_str(&format!("- [{}] {}\n", if r.below(2) == 0 { " " } else { "x" }, sentence(r, 4)));
+                    body.push_str(&format!(
+                        "- [{}] {}\n",
+                        if r.below(2) == 0 { " " } else { "x" },
+                        sentence(r, 4)
+                    ));
                 }
                 body.push('\n');
             }
@@ -66,7 +129,11 @@ fn fake_note(r: &mut Rng, i: usize) -> String {
                 body.push('\n');
             }
             2 => body.push_str(&format!("## {}\n\n", sentence(r, 3))),
-            3 => body.push_str(&format!("rent = {}\nfood = {}\nrent + food =\n\n", r.below(3000), r.below(900))),
+            3 => body.push_str(&format!(
+                "rent = {}\nfood = {}\nrent + food =\n\n",
+                r.below(3000),
+                r.below(900)
+            )),
             _ => {
                 let n = 12 + r.below(60);
                 body.push_str(&format!("{}.\n\n", sentence(r, n)))
@@ -82,7 +149,10 @@ fn ms(d: Duration) -> String {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let dir = PathBuf::from(args.next().expect("usage: bench <empty-folder> [count] [--generate-only]"));
+    let dir = PathBuf::from(
+        args.next()
+            .expect("usage: bench <empty-folder> [count] [--generate-only]"),
+    );
     let count: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(10_000);
     let generate_only = std::env::args().any(|a| a == "--generate-only");
     let notes_dir = dir.join("notes");
@@ -116,20 +186,36 @@ fn main() {
     // 2. First start: build the index from scratch.
     let t = Instant::now();
     let mut lib = Library::open(&notes_dir, &index_path).unwrap();
-    let ch = lib.apply_scan(scan(&notes_dir, &lib.stat_snapshot())).unwrap();
-    println!("first index build: {} ({} notes)", ms(t.elapsed()), ch.changed.len());
+    let ch = lib
+        .apply_scan(scan(&notes_dir, &lib.stat_snapshot()))
+        .unwrap();
+    println!(
+        "first index build: {} ({} notes)",
+        ms(t.elapsed()),
+        ch.changed.len()
+    );
     drop(lib);
 
     // 3. Cold start: open from the index (what the app does before showing the window).
     let t = Instant::now();
     let mut lib = Library::open(&notes_dir, &index_path).unwrap();
     let list = lib.list();
-    println!("cold open from index + list: {} ({} notes)", ms(t.elapsed()), list.len());
+    println!(
+        "cold open from index + list: {} ({} notes)",
+        ms(t.elapsed()),
+        list.len()
+    );
 
     // 4. Background rescan with nothing changed.
     let t = Instant::now();
-    let ch = lib.apply_scan(scan(&notes_dir, &lib.stat_snapshot())).unwrap();
-    println!("rescan, no changes: {} (changes: {})", ms(t.elapsed()), ch.changed.len() + ch.removed.len());
+    let ch = lib
+        .apply_scan(scan(&notes_dir, &lib.stat_snapshot()))
+        .unwrap();
+    println!(
+        "rescan, no changes: {} (changes: {})",
+        ms(t.elapsed()),
+        ch.changed.len() + ch.removed.len()
+    );
 
     // 5. Open notes.
     let mut worst = Duration::ZERO;
@@ -139,10 +225,24 @@ fn main() {
         let _ = lib.read(&m.id).unwrap();
         worst = worst.max(t1.elapsed());
     }
-    println!("open note: avg {} / worst {}", ms(t.elapsed() / 500), ms(worst));
+    println!(
+        "open note: avg {} / worst {}",
+        ms(t.elapsed() / 500),
+        ms(worst)
+    );
 
     // 6. Search.
-    for q in ["meeting", "cafe", "zur", "groceries workout", "garden 12", "x", "ab", "nothing-matches-this", "résumé"] {
+    for q in [
+        "meeting",
+        "cafe",
+        "zur",
+        "groceries workout",
+        "garden 12",
+        "x",
+        "ab",
+        "nothing-matches-this",
+        "résumé",
+    ] {
         let mut worst = Duration::ZERO;
         let mut total = Duration::ZERO;
         let mut hits = 0;
@@ -153,7 +253,11 @@ fn main() {
             total += e;
             worst = worst.max(e);
         }
-        println!("search {q:>22}: avg {} / worst {} ({hits} hits)", ms(total / 20), ms(worst));
+        println!(
+            "search {q:>22}: avg {} / worst {} ({hits} hits)",
+            ms(total / 20),
+            ms(worst)
+        );
     }
 
     // 7. Autosave.

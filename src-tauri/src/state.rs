@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use notify::{RecursiveMode, Watcher};
 use notter_core::Library;
-use notter_core::library::{scan, scan_paths};
+use notter_core::library::{plan_scan, scan_paths};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::settings::Settings;
@@ -22,6 +22,7 @@ pub struct AppState {
     pub sync: Arc<crate::sync::SyncManager>,
     library: RwLock<Option<SharedLibrary>>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    progress: Mutex<ScanProgress>,
 }
 
 /// Event sent to the UI when notes changed outside the UI's own actions
@@ -40,6 +41,10 @@ impl AppState {
             sync: Arc::new(crate::sync::SyncManager::default()),
             library: RwLock::new(None),
             watcher: Mutex::new(None),
+            progress: Mutex::new(ScanProgress {
+                finished: true,
+                ..Default::default()
+            }),
         }
     }
 
@@ -62,6 +67,16 @@ impl AppState {
             .ok_or_else(|| "No notes folder is open yet.".to_string())
     }
 
+    /// Progress of the current (or last) big scan.
+    pub fn progress(&self) -> ScanProgress {
+        *self.progress.lock().expect("progress lock")
+    }
+
+    fn set_progress(&self, app: &AppHandle, p: ScanProgress) {
+        *self.progress.lock().expect("progress lock") = p;
+        let _ = app.emit(SCAN_PROGRESS, p);
+    }
+
     pub fn has_library(&self) -> bool {
         self.library.read().expect("library lock").is_some()
     }
@@ -69,9 +84,11 @@ impl AppState {
     /// Opens the notes folder: loads the cached index immediately (fast start),
     /// then rescans the folder and starts watching it in the background.
     pub fn open_library(&self, app: &AppHandle, folder: &Path) -> Result<(), String> {
-        std::fs::create_dir_all(folder).map_err(|e| format!("Can't create the notes folder: {e}"))?;
-        let index_path = self.data_dir.join("index.sqlite");
+        std::fs::create_dir_all(folder)
+            .map_err(|e| format!("Can't create the notes folder: {e}"))?;
+        let index_path = index_path_for(&self.data_dir, folder);
         let lib = Library::open(folder, &index_path).map_err(|e| e.to_string())?;
+        prune_indexes(&self.data_dir, &index_path);
         let shared: SharedLibrary = Arc::new(Mutex::new(lib));
 
         // Images in notes are shown through the asset protocol; allow this folder only.
@@ -88,7 +105,13 @@ impl AppState {
                 full_rescan(&app, &shared, &root);
                 if let Ok(purged) = shared.lock().expect("library").purge_expired(30) {
                     if !purged.is_empty() {
-                        emit_changes(&app, notter_core::Changes { removed: purged, ..Default::default() });
+                        emit_changes(
+                            &app,
+                            notter_core::Changes {
+                                removed: purged,
+                                ..Default::default()
+                            },
+                        );
                     }
                 }
                 start_watcher(&app, shared, root);
@@ -106,15 +129,113 @@ fn emit_changes(app: &AppHandle, changes: notter_core::Changes) {
     }
 }
 
-/// Walks the whole folder without holding the lock, then applies the result.
+/// Event with the progress of a big scan (first time a folder is opened).
+pub const SCAN_PROGRESS: &str = "scan-progress";
+/// Scans with at least this many files to read show progress and fill the list in batches.
+const BATCH: usize = 400;
+
+#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanProgress {
+    pub done: usize,
+    pub total: usize,
+    pub finished: bool,
+}
+
+/// Walks the whole folder, then reads and indexes new/changed files. The lock
+/// is only held while applying each batch, so the app stays usable, and big
+/// scans (a newly opened folder) fill the note list as they go.
 pub fn full_rescan(app: &AppHandle, lib: &SharedLibrary, root: &Path) {
+    let started = std::time::Instant::now();
     let snapshot = lib.lock().expect("library").stat_snapshot();
-    let result = scan(root, &snapshot);
-    let applied = lib.lock().expect("library").apply_scan(result);
+    let mut plan = plan_scan(root, &snapshot);
+    let total = plan.total();
+    let state = app.state::<AppState>();
+    if total >= BATCH {
+        state.set_progress(
+            app,
+            ScanProgress {
+                done: 0,
+                total,
+                finished: false,
+            },
+        );
+        let mut done = 0;
+        while let Some(batch) = plan.next_batch(BATCH) {
+            done += batch.file_count();
+            let applied = lib.lock().expect("library").apply_scan(batch);
+            match applied {
+                Ok(changes) => emit_changes(app, changes),
+                Err(e) => log::warn!("scan failed: {e}"),
+            }
+            state.set_progress(
+                app,
+                ScanProgress {
+                    done,
+                    total,
+                    finished: false,
+                },
+            );
+        }
+    }
+    let applied = lib.lock().expect("library").apply_scan(plan.finish());
     match applied {
         Ok(changes) => emit_changes(app, changes),
         Err(e) => log::warn!("scan failed: {e}"),
     }
+    if total >= BATCH {
+        state.set_progress(
+            app,
+            ScanProgress {
+                done: total,
+                total,
+                finished: true,
+            },
+        );
+        log::info!(
+            "indexed {total} notes in {} ms",
+            started.elapsed().as_millis()
+        );
+    }
+}
+
+/// Each notes folder gets its own index, so switching back and forth is instant.
+fn index_path_for(data_dir: &Path, folder: &Path) -> PathBuf {
+    let key = folder.to_string_lossy();
+    let hash = notter_core::library::short_hash(&key);
+    data_dir.join("indexes").join(format!("{hash}.sqlite"))
+}
+
+/// Keeps the indexes of the three most recently used folders (and removes the
+/// single index file older versions used).
+fn prune_indexes(data_dir: &Path, current: &Path) {
+    for old in ["index.sqlite", "index.sqlite-wal", "index.sqlite-shm"] {
+        let _ = std::fs::remove_file(data_dir.join(old));
+    }
+    let _ = filetime_touch(current);
+    let Ok(entries) = std::fs::read_dir(data_dir.join("indexes")) else {
+        return;
+    };
+    let mut dbs: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sqlite") && p != current)
+        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+        .collect();
+    dbs.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in dbs.into_iter().skip(2) {
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = p.clone().into_os_string();
+            name.push(suffix);
+            let _ = std::fs::remove_file(PathBuf::from(name));
+        }
+    }
+}
+
+/// Marks an index as recently used.
+fn filetime_touch(path: &Path) -> std::io::Result<()> {
+    let f = std::fs::OpenOptions::new().append(true).open(path)?;
+    f.set_modified(std::time::SystemTime::now())
 }
 
 fn start_watcher(app: &AppHandle, lib: SharedLibrary, root: PathBuf) {

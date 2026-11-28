@@ -42,7 +42,9 @@ pub fn parse_time(s: &str) -> Option<Millis> {
         return Some(t.and_utc().timestamp_millis());
     }
     if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-        return d.and_hms_opt(0, 0, 0).map(|t| t.and_utc().timestamp_millis());
+        return d
+            .and_hms_opt(0, 0, 0)
+            .map(|t| t.and_utc().timestamp_millis());
     }
     None
 }
@@ -74,7 +76,9 @@ pub struct ParsedNote {
     pub body: String,
 }
 
-const MANAGED_KEYS: &[&str] = &["id", "created", "updated", "pinned", "deleted", "folder", "math"];
+const MANAGED_KEYS: &[&str] = &[
+    "id", "created", "updated", "pinned", "deleted", "folder", "math",
+];
 
 fn unquote(v: &str) -> &str {
     let v = v.trim();
@@ -114,7 +118,9 @@ fn yaml_string(s: &str) -> String {
 fn unescape_double_quoted(raw: &str) -> String {
     let v = raw.trim();
     if v.len() >= 2 && v.starts_with('"') && v.ends_with('"') {
-        v[1..v.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\")
+        v[1..v.len() - 1]
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\")
     } else {
         unquote(v).to_string()
     }
@@ -180,9 +186,15 @@ pub fn parse(text: &str) -> ParsedNote {
                     true
                 }
             }
-            "created" => parse_time(unquote(value)).map(|t| fm.created = Some(t)).is_some(),
-            "updated" => parse_time(unquote(value)).map(|t| fm.updated = Some(t)).is_some(),
-            "deleted" => parse_time(unquote(value)).map(|t| fm.deleted = Some(t)).is_some(),
+            "created" => parse_time(unquote(value))
+                .map(|t| fm.created = Some(t))
+                .is_some(),
+            "updated" => parse_time(unquote(value))
+                .map(|t| fm.updated = Some(t))
+                .is_some(),
+            "deleted" => parse_time(unquote(value))
+                .map(|t| fm.deleted = Some(t))
+                .is_some(),
             "pinned" => parse_bool(value).map(|b| fm.pinned = b).is_some(),
             "math" => parse_bool(value).map(|b| fm.math = Some(b)).is_some(),
             "folder" => {
@@ -306,11 +318,12 @@ pub fn strip_inline(s: &str) -> String {
                 // [text](url) -> text
                 if let Some(close) = find_from(&chars, i + 1, ']')
                     && chars.get(close + 1) == Some(&'(')
-                        && let Some(end) = find_from(&chars, close + 2, ')') {
-                            out.extend(&chars[i + 1..close]);
-                            i = end + 1;
-                            continue;
-                        }
+                    && let Some(end) = find_from(&chars, close + 2, ')')
+                {
+                    out.extend(&chars[i + 1..close]);
+                    i = end + 1;
+                    continue;
+                }
                 out.push(c);
                 i += 1;
             }
@@ -420,7 +433,11 @@ fn text_lines(body: &str) -> impl Iterator<Item = String> + '_ {
             in_fence = !in_fence;
             return None;
         }
-        let s = if in_fence { line.trim().to_string() } else { strip_line(line) };
+        let s = if in_fence {
+            line.trim().to_string()
+        } else {
+            strip_line(line)
+        };
         (!s.is_empty()).then_some(s)
     })
 }
@@ -505,7 +522,15 @@ mod tests {
 
     #[test]
     fn folder_roundtrips_with_quotes() {
-        for f in ["Work", "a: b", "true", "123", " spaced", "#tag", "Quote \"x\""] {
+        for f in [
+            "Work",
+            "a: b",
+            "true",
+            "123",
+            " spaced",
+            "#tag",
+            "Quote \"x\"",
+        ] {
             let fm = FrontMatter {
                 id: Some("A".into()),
                 folder: Some(f.into()),
@@ -527,9 +552,18 @@ mod tests {
 
     #[test]
     fn titles_and_previews() {
-        assert_eq!(derive_title("# Shopping list\n\n* Milk\n* Eggs"), "Shopping list");
-        assert_eq!(derive_preview("# Shopping list\n\n* Milk\n* Eggs"), "Milk Eggs");
-        assert_eq!(derive_title("\n\n  **Bold** _title_ here\nnext"), "Bold title here");
+        assert_eq!(
+            derive_title("# Shopping list\n\n* Milk\n* Eggs"),
+            "Shopping list"
+        );
+        assert_eq!(
+            derive_preview("# Shopping list\n\n* Milk\n* Eggs"),
+            "Milk Eggs"
+        );
+        assert_eq!(
+            derive_title("\n\n  **Bold** _title_ here\nnext"),
+            "Bold title here"
+        );
         assert_eq!(derive_title("- [ ] Buy [milk](http://x)"), "Buy milk");
         assert_eq!(derive_title(""), "");
         assert_eq!(derive_title("#hashtag start"), "#hashtag start");
@@ -541,7 +575,9 @@ mod tests {
 
     #[test]
     fn plain_text_strips_syntax() {
-        let t = plain_text("# Title\n\n* **one**\n- two\n1. three\n> quote\n\n![cat](_attachments/c.png)");
+        let t = plain_text(
+            "# Title\n\n* **one**\n- two\n1. three\n> quote\n\n![cat](_attachments/c.png)",
+        );
         assert_eq!(t, "Title\none\ntwo\nthree\nquote\ncat\n");
     }
 }

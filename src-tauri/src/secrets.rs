@@ -14,19 +14,30 @@ static SECURE: OnceLock<bool> = OnceLock::new();
 fn init_store() -> bool {
     *SECURE.get_or_init(|| {
         #[cfg(target_os = "windows")]
-        let store = windows_native_keyring_store::Store::new().map(|s| keyring_core::set_default_store(s));
+        let store =
+            windows_native_keyring_store::Store::new().map(|s| keyring_core::set_default_store(s));
         #[cfg(target_os = "macos")]
-        let store = apple_native_keyring_store::keychain::Store::new().map(|s| keyring_core::set_default_store(s));
+        let store = apple_native_keyring_store::keychain::Store::new()
+            .map(|s| keyring_core::set_default_store(s));
         #[cfg(target_os = "linux")]
-        let store = zbus_secret_service_keyring_store::Store::new().map(|s| keyring_core::set_default_store(s));
+        let store = zbus_secret_service_keyring_store::Store::new()
+            .map(|s| keyring_core::set_default_store(s));
         #[cfg(target_os = "android")]
-        let store = android_native_keyring_store::Store::new().map(|s| keyring_core::set_default_store(s));
-        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android")))]
+        let store =
+            android_native_keyring_store::Store::new().map(|s| keyring_core::set_default_store(s));
+        #[cfg(not(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android"
+        )))]
         let store: Result<(), String> = Err("no secure store on this platform".into());
         match store {
             Ok(()) => true,
             Err(e) => {
-                log::warn!("secure credential store unavailable ({e}); using a private file instead");
+                log::warn!(
+                    "secure credential store unavailable ({e}); using a private file instead"
+                );
                 false
             }
         }
@@ -40,7 +51,10 @@ pub struct Secrets {
 
 impl Secrets {
     pub fn new(service: &str, data_dir: &Path) -> Self {
-        Self { service: service.to_string(), fallback: data_dir.join("secrets.json") }
+        Self {
+            service: service.to_string(),
+            fallback: data_dir.join("secrets.json"),
+        }
     }
 
     fn entry(&self, key: &str) -> Option<keyring_core::Entry> {
@@ -59,11 +73,13 @@ impl Secrets {
 
     fn write_file(&self, map: &HashMap<String, String>) -> Result<(), String> {
         let json = serde_json::to_string(map).map_err(|e| e.to_string())?;
-        notter_core::library::atomic_write(&self.fallback, json.as_bytes()).map_err(|e| e.to_string())?;
+        notter_core::library::atomic_write(&self.fallback, json.as_bytes())
+            .map_err(|e| e.to_string())?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&self.fallback, std::fs::Permissions::from_mode(0o600));
+            let _ =
+                std::fs::set_permissions(&self.fallback, std::fs::Permissions::from_mode(0o600));
         }
         Ok(())
     }

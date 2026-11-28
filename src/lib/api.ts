@@ -33,6 +33,31 @@ export interface Settings {
   sidebarCollapsed: boolean
   listCollapsed: boolean
   sync: SyncSettings
+  sortBy: 'updated' | 'created' | 'title'
+  sortReverse: boolean
+  groupByDate: boolean
+  folderColors: Record<string, string>
+  selectAll: 'progressive' | 'all'
+  outlineVisible: boolean
+  outlineSide: 'left' | 'right'
+  dateFormat: string
+  timeFormat: string
+  weekStartsOn: 0 | 1
+  snippets: Snippet[]
+  aiAllowEdits: boolean
+  showNotePath: boolean
+  listFolderLabels: 'auto' | 'always' | 'never'
+}
+
+export interface Snippet {
+  trigger: string
+  text: string
+}
+
+export interface ScanProgress {
+  done: number
+  total: number
+  finished: boolean
 }
 
 export interface NoteMeta {
@@ -124,6 +149,8 @@ export const api = {
   readNote: (id: string) => call<NoteDoc>('read_note', { id }),
   saveNote: (id: string, body: string) => call<NoteMeta>('save_note', { id, body }),
   createNote: (folder: string, body?: string) => call<NoteMeta>('create_note', { folder, body }),
+  duplicateNote: (id: string) => call<NoteMeta>('duplicate_note', { id }),
+  scanProgress: () => call<ScanProgress>('scan_progress'),
   setPinned: (id: string, pinned: boolean) => call<NoteMeta>('set_pinned', { id, pinned }),
   setNoteMath: (id: string, math: boolean | null) => call<NoteMeta>('set_note_math', { id, math }),
   moveNote: (id: string, folder: string) => call<NoteMeta>('move_note', { id, folder }),

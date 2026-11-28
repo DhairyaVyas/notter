@@ -1,16 +1,19 @@
 // Central app state (Svelte 5 runes) and the actions the UI performs.
 
+import { tick } from 'svelte'
 import {
   api,
   listen,
   type AppInfo,
   type Changes,
   type NoteMeta,
+  type ScanProgress,
   type SearchHit,
   type Settings,
   type Snapshot,
 } from './api'
 import { groupLabel } from './dates'
+import type { NotterEditor } from './editor'
 
 export type View = { kind: 'all' } | { kind: 'folder'; path: string } | { kind: 'trash' }
 
@@ -21,6 +24,8 @@ export type ListItem =
 export interface MenuItem {
   label: string
   icon?: string
+  /** Shows a colour dot instead of an icon (folder colours). */
+  color?: string
   danger?: boolean
   disabled?: boolean
   action: () => void
@@ -44,6 +49,38 @@ export interface FolderNode {
 }
 
 export type Pane = 'folders' | 'list' | 'editor'
+
+export type SettingsTab = 'general' | 'editor' | 'snippets' | 'sync' | 'lock' | 'ai' | 'backup' | 'about'
+
+/** One step of Back/Forward history: what was on screen. */
+export interface NavEntry {
+  view: View
+  noteId: string | null
+  settings: boolean
+}
+
+function sameView(a: View, b: View): boolean {
+  return a.kind === b.kind && (a.kind !== 'folder' || (b.kind === 'folder' && a.path === b.path))
+}
+
+function sameEntry(a: NavEntry, b: NavEntry): boolean {
+  return a.noteId === b.noteId && a.settings === b.settings && sameView(a.view, b.view)
+}
+
+const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+
+/** Folder icon colours offered in the folder menu. */
+export const FOLDER_COLORS: { name: string; value: string }[] = [
+  { name: 'Red', value: '#e5484d' },
+  { name: 'Orange', value: '#f76b15' },
+  { name: 'Yellow', value: '#e2a400' },
+  { name: 'Green', value: '#30a46c' },
+  { name: 'Teal', value: '#12a594' },
+  { name: 'Blue', value: '#0090ff' },
+  { name: 'Purple', value: '#8e4ec6' },
+  { name: 'Pink', value: '#d6409f' },
+  { name: 'Grey', value: '#8b8d98' },
+]
 
 function inView(m: NoteMeta, view: View): boolean {
   if (view.kind === 'trash') return m.deleted != null
@@ -96,16 +133,29 @@ class Store {
   dialog = $state<DialogRequest | null>(null)
   moveTarget = $state<string | null>(null)
   settingsOpen = $state(false)
+  settingsTab = $state<SettingsTab>('general')
   /** Milliseconds from launch until the first screen was ready. */
   startupMs = $state<number | null>(null)
   findOpen = $state(false)
+  /** The Ctrl+/ command list. */
+  paletteOpen = $state(false)
+  /** Progress of a big scan (a newly opened notes folder); null when idle. */
+  scan = $state<ScanProgress | null>(null)
   /** Set by the search box so shortcuts can focus it. */
   focusSearch: (() => void) | null = null
   /** Set by the editor pane: saves pending edits now. */
   flushEditor: (() => Promise<void>) | null = null
+  /** The open note's editor (set by the editor pane), for commands like "Insert date". */
+  activeEditor: NotterEditor | null = null
 
   private searchSeq = 0
   private createdHere = new Set<string>()
+  private nav: NavEntry[] = []
+  private navIndex = -1
+  private navigating = false
+  private refreshing: Promise<void> | null = null
+  private refreshAgain = false
+  private changedIds = new Set<string>()
 
   selected = $derived(this.selectedId ? (this.notes.get(this.selectedId) ?? null) : null)
 
@@ -148,24 +198,39 @@ class Store {
       return out
     }
     const list = [...this.notes.values()].filter((m) => inView(m, view))
+    const sortBy = this.settings?.sortBy ?? 'updated'
+    const sign = this.settings?.sortReverse ? -1 : 1
+    let grouped = this.settings?.groupByDate ?? true
+    let dateOf = (m: NoteMeta) => m.updated
     if (view.kind === 'trash') {
-      list.sort((a, b) => (b.deleted ?? 0) - (a.deleted ?? 0))
+      dateOf = (m) => m.deleted ?? m.updated
+      list.sort((a, b) => dateOf(b) - dateOf(a))
+      grouped = true
     } else {
-      list.sort((a, b) => b.updated - a.updated)
+      if (sortBy === 'title') {
+        grouped = false
+        list.sort((a, b) => sign * collator.compare(a.title || 'New Note', b.title || 'New Note') || b.updated - a.updated)
+      } else {
+        if (sortBy === 'created') dateOf = (m) => m.created
+        list.sort((a, b) => sign * (dateOf(b) - dateOf(a)))
+      }
       const pinned = list.filter((m) => m.pinned)
       if (pinned.length) {
         out.push({ kind: 'header', key: 'h-pinned', label: 'Pinned' })
         for (const note of pinned) out.push({ kind: 'note', key: note.id, note, snippet: null })
+        if (!grouped) out.push({ kind: 'header', key: 'h-notes', label: 'Notes' })
       }
     }
     let last = ''
     const now = Date.now()
     for (const note of list) {
       if (view.kind !== 'trash' && note.pinned) continue
-      const label = groupLabel(view.kind === 'trash' ? (note.deleted ?? note.updated) : note.updated, now)
-      if (label !== last) {
-        out.push({ kind: 'header', key: `h-${label}`, label })
-        last = label
+      if (grouped) {
+        const label = groupLabel(dateOf(note), now)
+        if (label !== last) {
+          out.push({ kind: 'header', key: `h-${label}`, label })
+          last = label
+        }
       }
       out.push({ kind: 'note', key: note.id, note, snippet: null })
     }
@@ -186,6 +251,9 @@ class Store {
     this.hasLibrary = !!b.library
     this.loaded = true
     await listen<Changes>('library-changed', (c) => void this.onExternalChange(c))
+    await listen<ScanProgress>('scan-progress', (p) => (this.scan = p.finished ? null : p))
+    const p = await api.scanProgress().catch(() => null)
+    if (p && !p.finished) this.scan = p
   }
 
   applySnapshot(s: Snapshot): void {
@@ -195,11 +263,31 @@ class Store {
     if (this.selectedId && !this.notes.has(this.selectedId)) this.selectedId = null
   }
 
-  private async onExternalChange(c: Changes): Promise<void> {
-    const snap = await api.listNotes()
-    this.applySnapshot(snap)
-    this.externalChanges = { ids: new Set(c.changed), seq: this.externalChanges.seq + 1 }
-    if (this.query) void this.runSearch(this.query)
+  /** Notes changed outside this window. Refreshes are coalesced, so a big scan
+   * sending many batches doesn't queue up many reloads of the whole list. */
+  private onExternalChange(c: Changes): Promise<void> {
+    c.changed.forEach((id) => this.changedIds.add(id))
+    if (this.refreshing) {
+      this.refreshAgain = true
+      return this.refreshing
+    }
+    this.refreshing = (async () => {
+      do {
+        this.refreshAgain = false
+        const ids = this.changedIds
+        this.changedIds = new Set()
+        try {
+          const snap = await api.listNotes()
+          this.applySnapshot(snap)
+          this.externalChanges = { ids, seq: this.externalChanges.seq + 1 }
+          if (this.query) void this.runSearch(this.query)
+        } catch (e) {
+          this.showError(e)
+        }
+      } while (this.refreshAgain)
+      this.refreshing = null
+    })()
+    return this.refreshing
   }
 
   async chooseFolder(path: string): Promise<void> {
@@ -249,6 +337,65 @@ class Store {
   }
 
   // -- navigation ----------------------------------------------------------------
+
+  /** Remembers what's on screen for Back/Forward (called whenever it changes). */
+  recordNav(entry: NavEntry): void {
+    const cur = this.nav[this.navIndex]
+    if (cur && sameEntry(cur, entry)) return
+    if (this.navigating && cur) {
+      this.nav[this.navIndex] = entry
+      return
+    }
+    this.nav = this.nav.slice(0, this.navIndex + 1)
+    // Opening a note in the folder you just picked replaces the "folder, no note" step.
+    if (cur && cur.noteId === null && !cur.settings && !entry.settings && sameView(cur.view, entry.view)) {
+      this.nav[this.navIndex] = entry
+      return
+    }
+    this.nav.push(entry)
+    if (this.nav.length > 100) this.nav.shift()
+    this.navIndex = this.nav.length - 1
+  }
+
+  get canGoBack(): boolean {
+    return this.navIndex > 0
+  }
+
+  get canGoForward(): boolean {
+    return this.navIndex < this.nav.length - 1
+  }
+
+  async goBack(): Promise<void> {
+    if (this.navIndex > 0) await this.applyNav(this.navIndex - 1)
+  }
+
+  async goForward(): Promise<void> {
+    if (this.navIndex < this.nav.length - 1) await this.applyNav(this.navIndex + 1)
+  }
+
+  private async applyNav(index: number): Promise<void> {
+    const e = this.nav[index]
+    if (!e || this.navigating) return
+    this.navigating = true
+    try {
+      await this.leaveCurrentNote()
+      this.navIndex = index
+      let view = e.view
+      if (view.kind === 'folder' && !this.folders.includes(view.path)) view = { kind: 'all' }
+      const note = e.noteId ? this.notes.get(e.noteId) : undefined
+      if (note && !inView(note, view)) view = note.deleted != null ? { kind: 'trash' } : { kind: 'all' }
+      this.view = view
+      this.selectedId = note ? note.id : null
+      this.findOpen = false
+      this.settingsOpen = e.settings
+      // A note that isn't among the search results: show the whole list again.
+      if (note && this.hits && !this.hits.some((h) => h.id === note.id)) this.setQuery('')
+      if (this.narrow) this.pane = note ? 'editor' : 'list'
+      await tick()
+    } finally {
+      this.navigating = false
+    }
+  }
 
   async selectView(view: View): Promise<void> {
     await this.leaveCurrentNote()
@@ -318,6 +465,15 @@ class Store {
     this.upsert(meta)
     this.selectedId = meta.id
     if (this.narrow) this.pane = 'editor'
+  }
+
+  async duplicateNote(id: string): Promise<void> {
+    await this.flushEditor?.()
+    const meta = await this.guard(api.duplicateNote(id))
+    if (!meta) return
+    this.upsert(meta)
+    await this.selectNote(meta.id)
+    this.notify('Duplicated')
   }
 
   async togglePin(id: string): Promise<void> {
@@ -416,6 +572,27 @@ class Store {
     if (created) void this.selectView({ kind: 'folder', path: created })
   }
 
+  folderColor(path: string): string | null {
+    return this.settings?.folderColors?.[path] ?? null
+  }
+
+  setFolderColor(path: string, color: string | null): void {
+    void this.updateSettings({ folderColors: { [path]: color } })
+  }
+
+  /** Folder colours follow a folder (and its subfolders) when it's renamed or moved. */
+  private moveFolderColors(from: string, to: string | null): void {
+    const colors = this.settings?.folderColors ?? {}
+    const patch: Record<string, string | null> = {}
+    for (const [path, color] of Object.entries(colors)) {
+      if (path === from || path.startsWith(from + '/')) {
+        patch[path] = null
+        if (to !== null) patch[to + path.slice(from.length)] = color
+      }
+    }
+    if (Object.keys(patch).length) void this.updateSettings({ folderColors: patch })
+  }
+
   async renameFolder(path: string): Promise<void> {
     const name = await this.ask({
       title: 'Rename Folder',
@@ -431,13 +608,19 @@ class Store {
     const renamed = snap.folders.find((f) => !before.has(f) && f.split('/').length === path.split('/').length)
     const wasViewing = this.view.kind === 'folder' && this.view.path === path
     this.applySnapshot(snap)
+    if (renamed) this.moveFolderColors(path, renamed)
     if (wasViewing && renamed) this.view = { kind: 'folder', path: renamed }
   }
 
   async moveFolder(path: string, parent: string): Promise<void> {
     await this.flushEditor?.()
+    const before = new Set(this.folders)
     const snap = await this.guard(api.moveFolder(path, parent))
-    if (snap) this.applySnapshot(snap)
+    if (!snap) return
+    const depth = (parent ? parent.split('/').length : 0) + 1
+    const moved = snap.folders.find((f) => !before.has(f) && f.split('/').length === depth)
+    this.applySnapshot(snap)
+    if (moved) this.moveFolderColors(path, moved)
   }
 
   async deleteFolder(path: string): Promise<void> {
@@ -456,6 +639,7 @@ class Store {
     await this.flushEditor?.()
     const snap = await this.guard(api.deleteFolder(path))
     if (snap) {
+      this.moveFolderColors(path, null)
       if (this.view.kind === 'folder' && (this.view.path === path || this.view.path.startsWith(path + '/')))
         this.view = { kind: 'all' }
       this.applySnapshot(snap)

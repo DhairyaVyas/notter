@@ -258,3 +258,61 @@ select:focus {
     height: 40px;
   }
 }
+
+/* Printing (and "Save as PDF"): only the open note, black on white. */
+@media print {
+  :root,
+  :root[data-theme='dark'] {
+    --bg: #fff;
+    --surface: #fff;
+    --editor-bg: #fff;
+    --list-bg: #fff;
+    --text: #000;
+    --text-muted: #555;
+    --border: #ccc;
+    --field: #f2f2f2;
+    color-scheme: light;
+  }
+  html,
+  body,
+  #app {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  .sidebar-col,
+  .list-col,
+  .editor-pane > .bar,
+  .editor-pane > .find,
+  .editor-pane > .banner,
+  .editor-pane > .bottom-bar,
+  .outline-panel,
+  .scrim,
+  .menu,
+  .toast,
+  .page:not(.current) {
+    display: none !important;
+  }
+  .shell,
+  .stack,
+  .page {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    transform: none !important;
+    box-shadow: none !important;
+  }
+  .col,
+  .editor-pane,
+  .editor-body,
+  .scroller {
+    height: auto !important;
+    overflow: visible !important;
+    padding-bottom: 0 !important;
+  }
+  .math-ghost,
+  .find-match,
+  .find-match-current {
+    background: none !important;
+  }
+}

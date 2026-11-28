@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { groupLabel, rowDate } from './dates'
-import { fold, highlight, searchTerms } from './text'
+import { fold, highlight, markdownToPlain, searchTerms } from './text'
 
 describe('search highlighting', () => {
   it('folds case and accents', () => {
@@ -38,5 +38,51 @@ describe('date groups', () => {
   })
   it('shows a time for today', () => {
     expect(rowDate(now - 60_000, now)).toMatch(/\d/)
+  })
+})
+
+
+describe('markdownToPlain', () => {
+  it('drops Markdown syntax but keeps the meaning', () => {
+    const md = [
+      '# Shopping',
+      '',
+      '- [ ] Milk',
+      '- [x] Coffee',
+      '* bullet',
+      '- dash',
+      '1. first',
+      '> quoted',
+      '**bold**, *italic*, _under_, snake_case_name, ~~gone~~, `code`, <u>u</u>',
+      '[site](https://example.com) and [https://a.b](https://a.b) ![pic](x.png)',
+      '',
+      '| a | b |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+      '```',
+      '**not touched**',
+      '```',
+      '1\\. escaped',
+    ].join('\n')
+    expect(markdownToPlain(md)).toBe(
+      [
+        'Shopping',
+        '',
+        '☐ Milk',
+        '☑ Coffee',
+        '• bullet',
+        '- dash',
+        '1. first',
+        'quoted',
+        'bold, italic, under, snake_case_name, gone, code, u',
+        'site (https://example.com) and https://a.b pic',
+        '',
+        '| a | b |',
+        '| 1 | 2 |',
+        '**not touched**',
+        '1. escaped',
+        '',
+      ].join('\n'),
+    )
   })
 })

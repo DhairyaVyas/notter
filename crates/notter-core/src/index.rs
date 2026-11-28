@@ -151,7 +151,9 @@ impl Index {
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let mut stmt = self.conn.prepare("SELECT path FROM folders ORDER BY path")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path FROM folders ORDER BY path")?;
         let folders = stmt
             .query_map([], |r| r.get(0))?
             .collect::<std::result::Result<Vec<String>, _>>()?;
@@ -239,8 +241,16 @@ impl Index {
         if terms.is_empty() {
             return Ok(Vec::new());
         }
-        let long: Vec<&str> = terms.iter().copied().filter(|t| t.chars().count() >= 3).collect();
-        let short: Vec<&str> = terms.iter().copied().filter(|t| t.chars().count() < 3).collect();
+        let long: Vec<&str> = terms
+            .iter()
+            .copied()
+            .filter(|t| t.chars().count() >= 3)
+            .collect();
+        let short: Vec<&str> = terms
+            .iter()
+            .copied()
+            .filter(|t| t.chars().count() < 3)
+            .collect();
 
         let mut args: Vec<String> = Vec::new();
         let mut conds: Vec<String> = Vec::new();
@@ -279,10 +289,16 @@ impl Index {
 
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
         })?;
         let mut hits = Vec::new();
-        let mut body_stmt = self.conn.prepare_cached("SELECT body FROM notes WHERE rowid=?1")?;
+        let mut body_stmt = self
+            .conn
+            .prepare_cached("SELECT body FROM notes WHERE rowid=?1")?;
         for (i, row) in rows.enumerate() {
             let (rowid, id, title_match) = row?;
             // Only the first results need a snippet (the list shows previews otherwise).
@@ -292,19 +308,27 @@ impl Index {
             } else {
                 None
             };
-            hits.push(SearchHit { id, title_match, snippet });
+            hits.push(SearchHit {
+                id,
+                title_match,
+                snippet,
+            });
         }
         Ok(hits)
     }
 
     /// Number of indexed notes (for diagnostics).
     pub fn count(&self) -> Result<i64> {
-        Ok(self.conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0))?)
+        Ok(self
+            .conn
+            .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))?)
     }
 }
 
 fn escape_like(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 /// Picks the body line containing the first match and trims it around the match.
@@ -365,13 +389,24 @@ mod tests {
     #[test]
     fn search_ranks_title_matches_first_then_recent() {
         let idx = Index::open_in_memory("x").unwrap();
-        idx.upsert(&meta("a", "Groceries", 1), "Groceries\nmilk eggs").unwrap();
-        idx.upsert(&meta("b", "Weekend", 3), "Weekend\nbuy groceries and coffee").unwrap();
-        idx.upsert(&meta("c", "Café ideas", 2), "Café ideas\nespresso").unwrap();
-        idx.upsert(&meta("d", "Old groceries", 0), "Old groceries\n").unwrap();
+        idx.upsert(&meta("a", "Groceries", 1), "Groceries\nmilk eggs")
+            .unwrap();
+        idx.upsert(
+            &meta("b", "Weekend", 3),
+            "Weekend\nbuy groceries and coffee",
+        )
+        .unwrap();
+        idx.upsert(&meta("c", "Café ideas", 2), "Café ideas\nespresso")
+            .unwrap();
+        idx.upsert(&meta("d", "Old groceries", 0), "Old groceries\n")
+            .unwrap();
 
         let ids = |q: &str| -> Vec<String> {
-            idx.search(q, 100, 10).unwrap().into_iter().map(|h| h.id).collect()
+            idx.search(q, 100, 10)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.id)
+                .collect()
         };
         assert_eq!(ids("grocer"), vec!["a", "d", "b"]);
         assert_eq!(ids("CAFE"), vec!["c"]); // accent + case insensitive
@@ -392,7 +427,10 @@ mod tests {
         )
         .unwrap();
         let hits = idx.search("musee", 10, 10).unwrap();
-        assert_eq!(hits[0].snippet.as_deref(), Some("We should visit the Musée d'Orsay on Sunday"));
+        assert_eq!(
+            hits[0].snippet.as_deref(),
+            Some("We should visit the Musée d'Orsay on Sunday")
+        );
         assert!(!hits[0].title_match);
     }
 

@@ -32,7 +32,12 @@ pub fn safe_name(title: &str) -> String {
     if s.is_empty() {
         return "Untitled".to_string();
     }
-    let base = s.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+    let base = s
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
     if WINDOWS_RESERVED.contains(&base.as_str()) {
         return format!("{s}_");
     }
@@ -72,9 +77,12 @@ pub fn unique_dir_name(stem: &str, taken: impl Fn(&str) -> bool) -> String {
 /// Strips a " 2"/" 3" de-duplication suffix: "Groceries 2" -> "Groceries".
 pub fn strip_dedup_suffix(stem: &str) -> &str {
     if let Some((base, n)) = stem.rsplit_once(' ')
-        && !base.is_empty() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) {
-            return base;
-        }
+        && !base.is_empty()
+        && !n.is_empty()
+        && n.chars().all(|c| c.is_ascii_digit())
+    {
+        return base;
+    }
     stem
 }
 
