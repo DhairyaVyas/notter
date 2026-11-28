@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Orange background of the adaptive launcher icon (same colours as assets/icon.svg). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:angle="270" android:startColor="#F0A04B" android:endColor="#D4672A" />
+</shape>
