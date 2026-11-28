@@ -2951,6 +2951,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "notter-mcp"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "chrono",
+ "notter-core",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "num"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
