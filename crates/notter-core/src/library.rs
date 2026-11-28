@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::history::{HistoryStore, Reason, Seen};
 use crate::index::{Index, SearchHit};
 use crate::lock::{self, KeyInfo, KeySource, LockKey};
 use crate::names::{safe_name, strip_dedup_suffix, unique_dir_name, unique_file_name};
@@ -143,13 +144,17 @@ pub struct Library {
     index: Index,
     notes: HashMap<String, NoteMeta>,
     folders: BTreeSet<String>,
+    /// Version history (see crate::history), if attached.
+    pub(crate) history: Option<HistoryStore>,
+    /// Changes the current scan found, recorded in history once it's applied.
+    pub(crate) history_scan: Vec<Seen>,
 }
 
 // ---------------------------------------------------------------------------
 // Path helpers
 // ---------------------------------------------------------------------------
 
-fn dir_of(rel: &str) -> &str {
+pub(crate) fn dir_of(rel: &str) -> &str {
     rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
 }
 
@@ -170,7 +175,7 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-fn depth(dir: &str) -> usize {
+pub(crate) fn depth(dir: &str) -> usize {
     if dir.is_empty() {
         0
     } else {
@@ -199,7 +204,7 @@ pub fn short_hash(text: &str) -> String {
     blake3::hash(text.as_bytes()).to_hex()[..16].to_string()
 }
 
-fn content_hash(text: &str) -> String {
+pub(crate) fn content_hash(text: &str) -> String {
     let h = blake3::hash(text.as_bytes());
     h.to_hex()[..32].to_string()
 }
@@ -212,7 +217,7 @@ fn mtime_ms(md: &fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-fn now_secs_ms() -> Millis {
+pub(crate) fn now_secs_ms() -> Millis {
     note::now_ms() / 1000 * 1000
 }
 
@@ -593,7 +598,19 @@ impl Library {
             index,
             notes: notes.into_iter().map(|m| (m.id.clone(), m)).collect(),
             folders: folders.into_iter().collect(),
+            history: None,
+            history_scan: Vec::new(),
         })
+    }
+
+    /// Attaches a version history: from then on the library saves versions
+    /// by itself (see crate::history). `None` turns it off.
+    pub fn set_history(&mut self, history: Option<HistoryStore>) {
+        self.history = history;
+    }
+
+    pub fn history(&self) -> Option<&HistoryStore> {
+        self.history.as_ref()
     }
 
     /// Convenience: full scan + apply in one call (tests, first start).
@@ -756,9 +773,11 @@ impl Library {
             Ok(()) => self.index.commit()?,
             Err(e) => {
                 let _ = self.index.commit();
+                self.history_scan.clear();
                 return Err(e);
             }
         }
+        self.history_scan_done(&changes.removed);
         Ok(changes)
     }
 
@@ -834,6 +853,12 @@ impl Library {
         if known.as_ref() == Some(&meta) {
             return Ok(None);
         }
+        if let Some(k) = &known
+            && k.hash != meta.hash
+        {
+            // Changed by another program: keep the version it wrote.
+            self.history_seen(&id, &f.path, &k.hash, text);
+        }
         self.index.upsert(&meta, &index_text(&fm, &parsed.body))?;
         self.notes.insert(id.clone(), meta);
         Ok(Some(id))
@@ -880,7 +905,7 @@ impl Library {
     // -- writing -------------------------------------------------------------
 
     /// Writes a note file and updates the in-memory list and the index.
-    fn write_note(
+    pub(crate) fn write_note(
         &mut self,
         id: &str,
         path: &str,
@@ -920,7 +945,7 @@ impl Library {
 
     /// Chooses the file path for a note with `title` in `dir`, keeping the
     /// current path when its name already matches the title.
-    fn choose_path(&self, dir: &str, title: &str, current: Option<&str>) -> String {
+    pub(crate) fn choose_path(&self, dir: &str, title: &str, current: Option<&str>) -> String {
         let stem = safe_name(if title.is_empty() { "New Note" } else { title });
         if let Some(cur) = current
             && dir_of(cur) == dir
@@ -934,14 +959,14 @@ impl Library {
         join(dir, &name)
     }
 
-    fn move_file(&self, from: &str, to: &str) -> Result<()> {
+    pub(crate) fn move_file(&self, from: &str, to: &str) -> Result<()> {
         if from != to {
             rename_with_retry(&self.abs(from), &self.abs(to))?;
         }
         Ok(())
     }
 
-    fn ensure_folder(&mut self, folder: &str) -> Result<()> {
+    pub(crate) fn ensure_folder(&mut self, folder: &str) -> Result<()> {
         if folder.is_empty() {
             return Ok(());
         }
@@ -978,6 +1003,17 @@ impl Library {
                 lead: String::new(),
                 body: String::new(),
             },
+        }
+    }
+
+    /// [`Library::load_parsed`], plus the file text (`None` if the file vanished).
+    pub(crate) fn load_with_text(&self, meta: &NoteMeta) -> (Option<String>, note::ParsedNote) {
+        match fs::read_to_string(self.abs(&meta.path)) {
+            Ok(text) => {
+                let parsed = note::parse(&text);
+                (Some(text), parsed)
+            }
+            Err(_) => (None, self.load_parsed(meta)),
         }
     }
 
@@ -1023,7 +1059,7 @@ impl Library {
     /// Refuses locked notes (they are saved with [`Library::save_locked`]).
     pub fn save_body(&mut self, id: &str, body: &str) -> Result<NoteMeta> {
         let meta = self.meta(id)?.clone();
-        let parsed = self.load_parsed(&meta);
+        let (old, parsed) = self.load_with_text(&meta);
         if meta.locked || parsed.fm.locked {
             return Err(Error::Invalid(
                 "This note is locked. Open it with its password to edit it.".into(),
@@ -1047,7 +1083,22 @@ impl Library {
         if self.abs(&meta.path).exists() {
             self.move_file(&meta.path, &path)?;
         }
-        self.write_note(id, &path, &fm, &parsed.lead, body)
+        self.write_edit(id, &path, &fm, &parsed.lead, body, old.as_deref())
+    }
+
+    /// Writes a note the user (or the AI add-on) edited, keeping a version.
+    fn write_edit(
+        &mut self,
+        id: &str,
+        path: &str,
+        fm: &FrontMatter,
+        lead: &str,
+        body: &str,
+        old: Option<&str>,
+    ) -> Result<NoteMeta> {
+        let text = note::serialize(fm, lead, body);
+        self.history_edit(id, path, old, &text);
+        self.write_text(id, path, fm, body, &text)
     }
 
     fn update_front_matter(
@@ -1137,6 +1188,7 @@ impl Library {
     /// Deletes a note permanently.
     pub fn purge(&mut self, id: &str) -> Result<()> {
         let meta = self.meta(id)?.clone();
+        self.history_purge(&meta);
         match fs::remove_file(self.abs(&meta.path)) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1428,6 +1480,11 @@ impl Library {
         }
         let title = lock::title_of(&parsed.fm, &parsed.body);
         let cur_path = current.as_ref().map(|m| m.path.as_str());
+        if let Some(cur) = cur_path {
+            // Sync is about to replace this text: keep it in history.
+            let old = fs::read_to_string(self.abs(cur)).ok();
+            self.history_before(&id, cur, old.as_deref(), Some(text), Reason::Sync);
+        }
         let path = self.choose_path(&dir, &title, cur_path);
         if let Some(cur) = cur_path
             && self.abs(cur).exists()
@@ -1520,7 +1577,10 @@ impl Library {
         let body = self.seal_body(id, &meta.path, &parsed.body, &key)?;
         let path = self.path_for_title(&meta, &lock::title_of(&fm, &body));
         self.move_file(&meta.path, &path)?;
-        self.write_note(id, &path, &fm, &parsed.lead, &body)
+        let meta = self.write_note(id, &path, &fm, &parsed.lead, &body)?;
+        // No readable copy of a locked note stays behind in history.
+        self.history_locked(id);
+        Ok(meta)
     }
 
     /// Decrypts a locked note for the editor (`body` is the plain Markdown).
@@ -1546,6 +1606,7 @@ impl Library {
     ) -> Result<NoteMeta> {
         let (meta, parsed, locked) = self.locked_parts(id)?;
         let key = keys.key_for(&locked.sealed.key)?;
+        let old = fs::read_to_string(self.abs(&meta.path)).ok();
         match self.unseal(&meta, &locked, &key) {
             Ok(current) if current == plain => return Ok(meta),
             // Damaged on disk: the editor's text is the best copy left.
@@ -1558,7 +1619,7 @@ impl Library {
         let body = self.seal_body(id, &meta.path, plain, &key)?;
         let path = self.path_for_title(&meta, &lock::title_of(&fm, &body));
         self.move_file(&meta.path, &path)?;
-        self.write_note(id, &path, &fm, &parsed.lead, &body)
+        self.write_edit(id, &path, &fm, &parsed.lead, &body, old.as_deref())
     }
 
     /// Turns a locked note back into a normal one.

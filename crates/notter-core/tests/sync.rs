@@ -1469,3 +1469,68 @@ async fn local_folder_backend_and_lots_of_notes() {
     assert!(tmp.path().join("bucket/Work/Note 0.md").is_file());
     assert_eq!(b.files(), a.files());
 }
+
+// ---------------------------------------------------------------------------
+// Version history
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn sync_keeps_the_text_it_replaces_in_history() {
+    use notter_core::HistoryStore;
+    use notter_core::history::Reason;
+
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("", PLAN);
+    let gone = a.create("", "# Old list\n\n- tea\n");
+    converge(&[&a, &b]).await;
+
+    // Edited on both devices; B's edit isn't in its history yet (history is
+    // turned on afterwards), so only sync can keep it.
+    a.edit(&id, "# Plan\n\nline ONE\n\nline two\n\nline three\n");
+    let local = "# Plan\n\nline one\n\nline two\n\nline THREE\n";
+    b.edit(&id, local);
+    b.l()
+        .set_history(Some(HistoryStore::open_in_memory().unwrap()));
+    a.sync().await;
+    assert_eq!(b.sync().await.merged, 1);
+    let merged = "# Plan\n\nline ONE\n\nline two\n\nline THREE\n";
+    assert_eq!(b.body(&id), merged);
+    {
+        let l = b.l();
+        let v = l.versions(&id).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].reason, Reason::Sync);
+        assert!(!v[0].current);
+        assert_eq!(l.read_version(&id, v[0].ts).unwrap().body, local);
+    }
+
+    // A plain download (no local edit) keeps the text it replaced too.
+    a.sync().await;
+    a.edit(&id, "# Plan\n\nrewritten on the laptop\n");
+    a.sync().await;
+    assert_eq!(b.sync().await.downloaded, 1);
+    {
+        let l = b.l();
+        let v = l.versions(&id).unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!(l.read_version(&id, v[0].ts).unwrap().body, merged);
+    }
+
+    // B can restore its own text; the restore syncs like an edit.
+    let ts = b.l().versions(&id).unwrap()[1].ts;
+    b.l().restore_version(&id, ts).unwrap();
+    converge(&[&a, &b]).await;
+    assert_eq!(a.body(&id), local);
+
+    // Deleted permanently on the laptop: the phone keeps the last text.
+    a.l().trash(&gone).unwrap();
+    converge(&[&a, &b]).await;
+    a.l().purge(&gone).unwrap();
+    converge(&[&a, &b]).await;
+    assert!(b.l().get(&gone).is_none());
+    let d = b.l().deleted_notes_with_history().unwrap();
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].id, gone);
+    assert_eq!(d[0].title, "Old list");
+}

@@ -1,7 +1,7 @@
 //! Notter core library.
 //!
 //! Everything that is not UI lives here: note storage (plain Markdown files),
-//! the search index, sync and math. It has no dependency on Tauri, so it can be
+//! the search index, version history, sync and math. It has no dependency on Tauri, so it can be
 //! tested on its own with `cargo test -p notter-core`.
 //!
 //! Cargo features (both on by default): `sync` (remote sync and its network /
@@ -10,6 +10,7 @@
 
 pub mod archive;
 pub mod fold;
+pub mod history;
 pub mod index;
 pub mod library;
 pub mod lock;
@@ -20,6 +21,7 @@ pub mod note;
 #[cfg(feature = "sync")]
 pub mod sync;
 
+pub use history::HistoryStore;
 pub use index::SearchHit;
 pub use library::{Changes, Library, NoteDoc, NoteMeta};
 
