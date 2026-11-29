@@ -226,18 +226,21 @@ pub fn extract(md: &str) -> NoteLinks {
 /// Every link and tag in a Markdown body, in order, with byte ranges.
 pub fn scan(md: &str) -> Vec<Found> {
     let mut out = Vec::new();
+    text_chunks(md, |r| scan_inline(md, r, &mut out));
+    out
+}
+
+/// Calls `f` with the byte range of every piece of inline text in a Markdown
+/// body, in order: paragraphs (lines without blank lines between them) and
+/// headings. Code blocks (fenced and indented) are left out. Also used for
+/// reminders (crate::reminders).
+pub(crate) fn text_chunks(md: &str, mut f: impl FnMut(Range<usize>)) {
     let mut fence: Option<(u8, usize)> = None;
     let mut chunk: Option<Range<usize>> = None;
     let mut para_open = false;
     let mut prev_blank = true;
     let mut in_list = false;
     let mut pos = 0;
-
-    let flush = |chunk: &mut Option<Range<usize>>, out: &mut Vec<Found>| {
-        if let Some(r) = chunk.take() {
-            scan_inline(md, r, out);
-        }
-    };
 
     for line in md.split_inclusive('\n') {
         let start = pos;
@@ -252,15 +255,19 @@ pub fn scan(md: &str) -> Vec<Found> {
             continue;
         }
         let t = strip_quote(content);
-        if let Some(f) = fence_open(t) {
-            flush(&mut chunk, &mut out);
-            fence = Some(f);
+        if let Some(open) = fence_open(t) {
+            if let Some(r) = chunk.take() {
+                f(r);
+            }
+            fence = Some(open);
             para_open = false;
             prev_blank = false;
             continue;
         }
         if content.trim().is_empty() {
-            flush(&mut chunk, &mut out);
+            if let Some(r) = chunk.take() {
+                f(r);
+            }
             para_open = false;
             prev_blank = true;
             continue;
@@ -268,7 +275,9 @@ pub fn scan(md: &str) -> Vec<Found> {
         let indent = indent_columns(content);
         if indent >= 4 && !para_open && !in_list {
             // Indented code block.
-            flush(&mut chunk, &mut out);
+            if let Some(r) = chunk.take() {
+                f(r);
+            }
             continue;
         }
         let trimmed = content.trim_start();
@@ -280,8 +289,10 @@ pub fn scan(md: &str) -> Vec<Found> {
         prev_blank = false;
         if indent < 4 && is_atx_heading(t) {
             // A heading is a line of its own (code spans can't cross it).
-            flush(&mut chunk, &mut out);
-            scan_inline(md, start..end, &mut out);
+            if let Some(r) = chunk.take() {
+                f(r);
+            }
+            f(start..end);
             para_open = false;
             continue;
         }
@@ -291,8 +302,9 @@ pub fn scan(md: &str) -> Vec<Found> {
             None => chunk = Some(start..end),
         }
     }
-    flush(&mut chunk, &mut out);
-    out
+    if let Some(r) = chunk.take() {
+        f(r);
+    }
 }
 
 /// Scans the inline text in `range` (a paragraph: lines without blank lines).
@@ -444,7 +456,7 @@ fn parse_tag(md: &str, i: usize, end: usize) -> Option<TagRef> {
 
 /// End of the Markdown link or image text + destination starting with the
 /// `[` at `i`: `[text](url)`. `None` if it isn't one.
-fn markdown_link_end(md: &str, i: usize, end: usize) -> Option<usize> {
+pub(crate) fn markdown_link_end(md: &str, i: usize, end: usize) -> Option<usize> {
     let b = md.as_bytes();
     let mut depth = 0usize;
     let mut j = i;
@@ -493,7 +505,7 @@ fn markdown_link_end(md: &str, i: usize, end: usize) -> Option<usize> {
 }
 
 /// End of an inline HTML tag or `<autolink>` starting at `i`.
-fn html_end(md: &str, i: usize, end: usize) -> Option<usize> {
+pub(crate) fn html_end(md: &str, i: usize, end: usize) -> Option<usize> {
     let b = md.as_bytes();
     let next = *b.get(i + 1)?;
     if !(next.is_ascii_alphabetic() || matches!(next, b'/' | b'!' | b'?')) {
@@ -532,12 +544,12 @@ fn url_end(md: &str, i: usize, end: usize) -> Option<usize> {
     Some(i + len)
 }
 
-fn run_length(b: &[u8], i: usize, end: usize, c: u8) -> usize {
+pub(crate) fn run_length(b: &[u8], i: usize, end: usize, c: u8) -> usize {
     b[i..end].iter().take_while(|&&x| x == c).count()
 }
 
 /// Start of the next run of exactly `n` backticks at or after `from`.
-fn closing_backticks(b: &[u8], from: usize, end: usize, n: usize) -> Option<usize> {
+pub(crate) fn closing_backticks(b: &[u8], from: usize, end: usize, n: usize) -> Option<usize> {
     let mut j = from;
     while j < end {
         if b[j] == b'`' {
@@ -558,7 +570,7 @@ fn closing_backticks(b: &[u8], from: usize, end: usize, n: usize) -> Option<usiz
 // ---------------------------------------------------------------------------
 
 /// The line without its indentation and blockquote markers.
-fn strip_quote(line: &str) -> &str {
+pub(crate) fn strip_quote(line: &str) -> &str {
     let mut t = line.trim_start();
     while let Some(rest) = t.strip_prefix('>') {
         t = rest.trim_start();
@@ -597,7 +609,7 @@ fn indent_columns(line: &str) -> usize {
     col
 }
 
-fn is_list_item(t: &str) -> bool {
+pub(crate) fn is_list_item(t: &str) -> bool {
     let b = t.as_bytes();
     let spaced = |i: usize| b.get(i).is_none_or(|c| *c == b' ' || *c == b'\t');
     match b.first() {

@@ -151,7 +151,12 @@ pub struct Library {
     pub(crate) history: Option<HistoryStore>,
     /// Changes the current scan found, recorded in history once it's applied.
     pub(crate) history_scan: Vec<Seen>,
+    /// Called when the reminders change (see [`Library::set_reminders_hook`]).
+    reminders_hook: Option<RemindersHook>,
 }
+
+/// See [`Library::set_reminders_hook`].
+pub type RemindersHook = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -607,7 +612,38 @@ impl Library {
             folders: folders.into_iter().collect(),
             history: None,
             history_scan: Vec::new(),
+            reminders_hook: None,
         })
+    }
+
+    /// `hook` is called (with the library locked: keep it quick, e.g. wake a
+    /// thread) whenever a reminder is added, removed or changed, or a note
+    /// with reminders gets another title: by an edit, a scan or sync.
+    pub fn set_reminders_hook(&mut self, hook: Option<RemindersHook>) {
+        self.reminders_hook = hook;
+    }
+
+    fn reminders_changed(&self) {
+        if let Some(hook) = &self.reminders_hook {
+            hook();
+        }
+    }
+
+    /// Stores the reminders of a note just indexed (`old_title`: its title before).
+    fn index_reminders(
+        &self,
+        meta: &NoteMeta,
+        old_title: Option<&str>,
+        fm: &FrontMatter,
+        body: &str,
+    ) -> Result<()> {
+        let found = crate::reminders::of_note(fm, body);
+        let changed = self.index.set_reminders(meta, &found)?;
+        let renamed = !found.is_empty() && old_title != Some(meta.title.as_str());
+        if changed || renamed {
+            self.reminders_changed();
+        }
+        Ok(())
     }
 
     /// Attaches a version history: from then on the library saves versions
@@ -763,6 +799,10 @@ impl Library {
                     .map(|m| m.id.clone())
                     .collect()
             };
+            if !gone.is_empty() {
+                // Their reminders go with them.
+                self.reminders_changed();
+            }
             for id in gone {
                 self.notes.remove(&id);
                 self.index.remove(&id)?;
@@ -874,6 +914,8 @@ impl Library {
         self.index_note(&meta, &fm, &parsed.body)?;
         self.index
             .set_links(&meta, &crate::links::of_note(&fm, &parsed.body))?;
+        let old_title = known.as_ref().map(|k| k.title.as_str());
+        self.index_reminders(&meta, old_title, &fm, &parsed.body)?;
         self.notes.insert(id.clone(), meta);
         Ok(Some(id))
     }
@@ -990,6 +1032,8 @@ impl Library {
         self.index_note(&meta, fm, body)?;
         self.index
             .set_links(&meta, &crate::links::of_note(fm, body))?;
+        let old_title = self.notes.get(id).map(|k| k.title.clone());
+        self.index_reminders(&meta, old_title.as_deref(), fm, body)?;
         self.notes.insert(id.to_string(), meta.clone());
         Ok(meta)
     }
@@ -1256,6 +1300,9 @@ impl Library {
         }
         self.notes.remove(id);
         self.index.remove(id)?;
+        if meta.deleted.is_none() {
+            self.reminders_changed();
+        }
         Ok(())
     }
 

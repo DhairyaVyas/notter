@@ -21,6 +21,7 @@ pub mod lock;
 pub mod math;
 pub mod names;
 pub mod note;
+pub mod reminders;
 #[cfg(feature = "semantic")]
 pub mod semantic;
 #[cfg(feature = "sync")]
@@ -30,6 +31,7 @@ pub use history::HistoryStore;
 pub use index::SearchHit;
 pub use library::{Changes, Library, NoteDoc, NoteMeta};
 pub use links::{Backlink, OutgoingLink, TagCount};
+pub use reminders::Reminder;
 
 /// Version of the core library (same as the app version).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

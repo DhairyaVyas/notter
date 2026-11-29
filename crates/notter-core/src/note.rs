@@ -614,6 +614,8 @@ pub const HAS_IMAGE: u8 = 4;
 pub const HAS_LINK: u8 = 8;
 /// [`flags`]: has an attached file (other than an image).
 pub const HAS_ATTACHMENT: u8 = 16;
+/// [`flags`]: has a reminder that isn't ticked off (see crate::reminders).
+pub const HAS_REMINDER: u8 = 32;
 
 /// Cheap content markers of a Markdown body (for `has:` search filters).
 /// Code blocks are skipped.
@@ -663,6 +665,11 @@ pub fn flags(body: &str) -> u8 {
             rest = &after[end..];
         }
     }
+    if body.contains(crate::reminders::REMINDER)
+        && crate::reminders::extract(body).iter().any(|r| !r.done)
+    {
+        f |= HAS_REMINDER;
+    }
     f
 }
 
@@ -681,6 +688,9 @@ mod flag_tests {
         assert_eq!(flags("[report.pdf](_attachments/b.pdf)"), HAS_ATTACHMENT);
         assert_eq!(flags("see https://example.com"), HAS_LINK);
         assert_eq!(flags("```\n- [ ] not a todo\n```"), 0);
+        assert_eq!(flags("Bins ⏰ 2026-12-01 07:00"), HAS_REMINDER);
+        assert_eq!(flags("- [x] Bins ⏰ 2026-12-01 07:00"), HAS_CHECKLIST);
+        assert_eq!(flags("`⏰ 2026-12-01 07:00`"), 0);
         assert_eq!(flags("plain"), 0);
     }
 }
