@@ -1,4 +1,5 @@
 mod addons;
+mod background;
 mod capture;
 mod commands;
 mod history;
@@ -21,25 +22,35 @@ use crate::state::AppState;
 /// When the process started (for measuring start-up time).
 pub static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
+/// What is remembered about the main window: everything but whether it's
+/// visible (we decide when it becomes visible, after the UI drew).
+#[cfg(desktop)]
+const WINDOW_STATE: tauri_plugin_window_state::StateFlags =
+    tauri_plugin_window_state::StateFlags::all()
+        .difference(tauri_plugin_window_state::StateFlags::VISIBLE);
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     STARTED.get_or_init(std::time::Instant::now);
-    #[allow(unused_mut)] // only reassigned on desktop
-    let mut builder = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // First of all: a second copy of the app hands over to the running one and quits.
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(background::single_instance());
+    }
+    builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(mobile::init());
 
     #[cfg(desktop)]
     {
-        use tauri_plugin_window_state::StateFlags;
         builder = builder
             .plugin(tauri_plugin_updater::Builder::new().build())
             .plugin(tauri_plugin_process::init())
             .plugin(
                 tauri_plugin_window_state::Builder::default()
-                    // We decide when the window becomes visible (after the UI drew).
-                    .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
+                    .with_state_flags(WINDOW_STATE)
                     // The Quick Note window places itself.
                     .with_denylist(&[capture::LABEL])
                     .build(),
@@ -75,6 +86,10 @@ pub fn run() {
                 }
             }
 
+            // The tray icon, and starting hidden at sign-in (before Quick Note,
+            // which waits for the main window unless it stays hidden).
+            #[cfg(desktop)]
+            background::setup(app.handle());
             // Quick Note: the system-wide shortcut and its window.
             #[cfg(desktop)]
             capture::setup(app.handle());
@@ -84,7 +99,8 @@ pub fn run() {
             smart::start(app.handle().clone());
             lock::start(app.handle().clone());
 
-            // The window starts hidden and is shown once the UI has drawn.
+            // The window starts hidden and is shown once the UI has drawn
+            // (unless Notter started at sign-in: then it waits in the tray).
             // Its title always comes from `productName`, so the app name lives
             // in exactly one place (src-tauri/tauri.conf.json).
             #[cfg(desktop)]
@@ -92,9 +108,10 @@ pub fn run() {
                 window.set_title(&app.package_info().name)?;
                 // Safety net: show the window even if the UI never says it's ready.
                 let w = window.clone();
+                let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(2500));
-                    if !w.is_visible().unwrap_or(true) {
+                    if !w.is_visible().unwrap_or(true) && !background::starts_hidden(&handle) {
                         let _ = w.show();
                     }
                 });
@@ -176,7 +193,17 @@ pub fn run() {
             capture::capture_ready,
             capture::capture_close,
             capture::take_share,
+            background::background_status,
+            background::close_main_window,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the app");
+        .build(tauri::generate_context!())
+        .expect("error while starting the app")
+        .run(|app, event| {
+            // Mac: clicking the Dock icon brings back the window closed into the menu bar.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                background::show_main(app);
+            }
+            let _ = (app, event);
+        });
 }

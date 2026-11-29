@@ -101,12 +101,14 @@ pub async fn frontend_ready(app: AppHandle) -> CmdResult<u64> {
         .map(|t| t.elapsed().as_millis() as u64)
         .unwrap_or(0);
     log::info!("ready {elapsed} ms after start");
+    // Started at sign-in: the window waits in the tray until it's opened.
     #[cfg(desktop)]
-    if let Some(w) = app.get_webview_window("main") {
-        if !w.is_visible().unwrap_or(true) {
-            w.show().map_err(err)?;
-            let _ = w.set_focus();
-        }
+    if let Some(w) = app.get_webview_window("main")
+        && !w.is_visible().unwrap_or(true)
+        && !crate::background::starts_hidden(&app)
+    {
+        w.show().map_err(err)?;
+        let _ = w.set_focus();
     }
     let _ = app;
     Ok(elapsed)
@@ -131,11 +133,19 @@ pub async fn set_notes_folder(
 
 #[tauri::command]
 pub async fn update_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     patch: serde_json::Value,
 ) -> CmdResult<Settings> {
-    let next = state.settings().merged(patch)?;
+    let before = state.settings();
+    let next = before.merged(patch)?;
     state.set_settings(next.clone())?;
+    // The tray icon and the sign-in entry follow the settings right away.
+    #[cfg(desktop)]
+    if (before.keep_running, before.open_at_login) != (next.keep_running, next.open_at_login) {
+        crate::background::apply(&app, before.open_at_login != next.open_at_login);
+    }
+    let _ = app;
     Ok(next)
 }
 
@@ -374,6 +384,7 @@ pub async fn check_for_update(app: AppHandle) -> CmdResult<String> {
                 u.download_and_install(|_, _| {}, || {})
                     .await
                     .map_err(|e| format!("Couldn't install the update: {e}"))?;
+                crate::background::before_restart(&app);
                 app.restart();
             }
             None => Ok("You have the latest version.".into()),

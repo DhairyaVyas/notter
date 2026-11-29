@@ -66,6 +66,12 @@ pub struct Settings {
     pub capture_enabled: bool,
     /// Folder for quick notes and for text shared from other apps ("" = top level).
     pub capture_folder: String,
+    /// Desktop: closing the main window only hides it, and Notter stays in the
+    /// system tray (menu bar on a Mac), so the Quick Note shortcut keeps working.
+    pub keep_running: bool,
+    /// Desktop: start Notter, hidden in the tray, when the user signs in to the
+    /// computer. Only together with `keep_running`.
+    pub open_at_login: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -133,6 +139,8 @@ impl Default for Settings {
             capture_shortcut: crate::capture::DEFAULT_SHORTCUT.into(),
             capture_enabled: true,
             capture_folder: String::new(),
+            keep_running: true,
+            open_at_login: false,
         }
     }
 }
@@ -172,7 +180,12 @@ impl Settings {
     pub fn merged(&self, patch: serde_json::Value) -> Result<Self, String> {
         let mut current = serde_json::to_value(self).map_err(|e| e.to_string())?;
         merge_json(&mut current, patch);
-        serde_json::from_value(current).map_err(|e| e.to_string())
+        let mut next: Self = serde_json::from_value(current).map_err(|e| e.to_string())?;
+        // Opening at sign-in starts Notter in the tray, which needs `keep_running`.
+        if !next.keep_running {
+            next.open_at_login = false;
+        }
+        Ok(next)
     }
 }
 
@@ -238,5 +251,26 @@ mod tests {
             .unwrap();
         assert!(!s2.capture_enabled);
         assert_eq!(s2.capture_folder, "Inbox");
+    }
+
+    #[test]
+    fn open_at_login_needs_keep_running() {
+        let s: Settings = serde_json::from_str(r##"{ "accent": "#ff0000" }"##).unwrap();
+        assert!(s.keep_running);
+        assert!(!s.open_at_login);
+        let on = s
+            .merged(serde_json::json!({ "openAtLogin": true }))
+            .unwrap();
+        assert!(on.keep_running && on.open_at_login);
+        // Turning "keep running" off turns "open at sign-in" off too…
+        let off = on
+            .merged(serde_json::json!({ "keepRunning": false }))
+            .unwrap();
+        assert!(!off.keep_running && !off.open_at_login);
+        // …and it can't be turned on alone.
+        let still_off = off
+            .merged(serde_json::json!({ "openAtLogin": true }))
+            .unwrap();
+        assert!(!still_off.open_at_login);
     }
 }

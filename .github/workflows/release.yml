@@ -79,11 +79,15 @@ jobs:
           workspaces: '. -> target'
           key: ${{ matrix.platform }}
 
+      # libayatana-appindicator3-dev: the tray icon. The bundler finds it with
+      # pkg-config and makes the .deb/.rpm depend on libayatana-appindicator3-1,
+      # which current Debian/Ubuntu/Fedora have (the older libappindicator3-1 isn't
+      # in newer Debian and Ubuntu any more, so the .deb couldn't be installed there).
       - name: Install Linux build libraries
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
 
       - run: npm ci
 

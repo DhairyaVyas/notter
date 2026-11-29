@@ -2,6 +2,7 @@
 // normal browser (development and UI tests). Never shipped in the real app.
 
 import type {
+  BackgroundStatus,
   Bootstrap,
   CaptureInit,
   CaptureStatus,
@@ -66,6 +67,8 @@ const settings: Settings = {
   captureShortcut: 'CmdOrCtrl+Alt+N',
   captureEnabled: true,
   captureFolder: '',
+  keepRunning: true,
+  openAtLogin: false,
 }
 
 /** Like the Rust side: nested objects merge, null removes a key. */
@@ -392,6 +395,8 @@ const handlers: Record<string, (a: Args) => unknown> = {
   set_notes_folder: () => snapshot(),
   update_settings: (a) => {
     mergePatch(settings as unknown as Record<string, unknown>, a.patch as Record<string, unknown>)
+    // Like the Rust side: opening at sign-in needs "keep running".
+    if (!settings.keepRunning) settings.openAtLogin = false
     return structuredClone(settings)
   },
   list_notes: () => snapshot(),
@@ -657,6 +662,8 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (a.savedId) mockEmit('library-changed', { changed: [a.savedId], removed: [], foldersChanged: true })
   },
   take_share: (): NoteMeta[] => [],
+  background_status: (): BackgroundStatus => ({ supported: true, tray: settings.keepRunning, trayError: null, loginError: null }),
+  close_main_window: () => undefined,
 }
 
 function captureStatus(): CaptureStatus {

@@ -5,7 +5,8 @@
 //! `?capture=1`, which shows only a text box and a folder picker. The window is
 //! created once, hidden, a few seconds after start-up (so it never slows the
 //! main window down), and after that it's only shown and hidden, so it opens
-//! instantly. Closing the main window still quits the app.
+//! instantly. Closing the main window quits the app, unless Notter keeps
+//! running in the tray (see background.rs), so the shortcut keeps working.
 //!
 //! Android: text shared to Notter from another app ("Share → Notter") becomes
 //! a note (see `ShareInbox` in gen/android/.../NotterPlugin.kt).
@@ -576,6 +577,12 @@ pub fn setup(app: &AppHandle) {
     desktop::setup(app);
 }
 
+/// Opens the Quick Note window, like the shortcut (also "New Quick Note" in the tray menu).
+#[cfg(desktop)]
+pub fn open(app: &AppHandle) {
+    desktop::open(app);
+}
+
 /// Quick Note window: Esc, closing it and saving only hide it.
 #[cfg(desktop)]
 mod desktop {
@@ -625,7 +632,7 @@ mod desktop {
         if status.enabled {
             preload(app, PRELOAD_DELAY);
         }
-        // Closing the main window quits the app, even with the (hidden) Quick Note window around.
+        // Quitting (the main window really closes) also closes the hidden Quick Note window.
         if let Some(main) = app.get_webview_window("main") {
             let app = app.clone();
             main.on_window_event(move |event| {
@@ -724,9 +731,10 @@ mod desktop {
         let app = app.clone();
         std::thread::spawn(move || {
             if let Some(main) = app.get_webview_window("main") {
-                // The main window shows itself once its first screen is drawn.
+                // The main window shows itself once its first screen is drawn
+                // (not when Notter started at sign-in: then there's nothing to wait for).
                 for _ in 0..240 {
-                    if main.is_visible().unwrap_or(true) {
+                    if main.is_visible().unwrap_or(true) || crate::background::starts_hidden(&app) {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(250));
