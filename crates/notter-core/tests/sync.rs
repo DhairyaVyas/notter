@@ -738,6 +738,25 @@ async fn attachments_sync_both_ways() {
     );
 }
 
+#[tokio::test]
+async fn linked_csv_is_searchable_after_one_sync() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("Work", "# Budget\n");
+    let link = a
+        .l()
+        .save_attachment(&id, b"item,cost\nTelescope,899\n", "csv")
+        .unwrap();
+    a.edit(&id, &format!("# Budget\n\n[budget.csv]({link})\n"));
+    a.sync().await;
+    // One pass writes the note, then downloads the file it links.
+    b.sync().await;
+    let hits = b.l().search("telescope").unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, id);
+    assert_eq!(hits[0].snippet.as_deref(), Some("Telescope · 899"));
+}
+
 // ---------------------------------------------------------------------------
 // Permanent deletion
 // ---------------------------------------------------------------------------
