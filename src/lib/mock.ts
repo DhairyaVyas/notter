@@ -593,6 +593,7 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
     attachments.set(name, new Uint8Array(a as unknown as Uint8Array))
     return `../_attachments/${name}`
   },
+  open_attachment: () => undefined,
   read_attachment: (a) => {
     const name = fileNameOf(a.href as string)
     const bytes = attachments.get(name) ?? (name === 'sales.csv' ? sampleCsv() : null)

@@ -6,6 +6,7 @@
   import { watchShares } from './lib/receiveShare'
   import CommandPalette from './lib/components/CommandPalette.svelte'
   import HistoryPanel from './lib/components/HistoryPanel.svelte'
+  import CsvViewer from './lib/components/CsvViewer.svelte'
   import PasswordDialog from './lib/components/PasswordDialog.svelte'
   import EditorPane from './lib/components/EditorPane.svelte'
   import NoteList from './lib/components/NoteList.svelte'
@@ -129,7 +130,7 @@
   function onMouseButton(e: MouseEvent) {
     if (e.button !== 3 && e.button !== 4) return
     e.preventDefault()
-    if (e.type !== 'mouseup' || !store.hasLibrary || store.dialog || store.paletteOpen) return
+    if (e.type !== 'mouseup' || !store.hasLibrary || store.dialog || store.paletteOpen || store.csv) return
     if (e.button === 3) void store.goBack()
     else void store.goForward()
   }
@@ -143,7 +144,10 @@
 
   function onPopState() {
     if (!store.narrow) return
-    if (store.pane === 'editor') {
+    if (store.csv) {
+      // Back closes the CSV viewer (full screen on phones) and stays on the note.
+      store.csv = null
+    } else if (store.pane === 'editor') {
       void store.flushEditor?.()
       store.findOpen = false
       store.pane = 'list'
@@ -159,7 +163,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!store.hasLibrary || store.dialog || store.passwordDialog || store.history) return
+    if (!store.hasLibrary || store.dialog || store.passwordDialog || store.history || store.csv) return
     const mod = isMac ? e.metaKey : e.ctrlKey
     // Back / Forward: Alt+←/→ (Windows, Linux), ⌘[ / ⌘] (Mac).
     const back = isMac ? e.metaKey && e.key === '[' : e.altKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowLeft'
@@ -251,6 +255,7 @@
 {#if store.settingsOpen}<SettingsPanel />{/if}
 {#if store.paletteOpen}<CommandPalette />{/if}
 <HistoryPanel />
+<CsvViewer />
 <PasswordDialog />
 
 <style>

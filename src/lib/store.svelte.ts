@@ -63,6 +63,16 @@ export interface FolderNode {
   children: FolderNode[]
 }
 
+/** A CSV/TSV file for the viewer: linked from note `noteId` as `href`. */
+export interface CsvRequest {
+  noteId: string
+  href: string
+  /** Shown as the title (default: the file name in `href`). */
+  name?: string
+  /** The file's contents when they're at hand already (just imported). */
+  bytes?: Uint8Array
+}
+
 export type Pane = 'folders' | 'list' | 'editor'
 
 export type SettingsTab = 'general' | 'editor' | 'snippets' | 'sync' | 'lock' | 'ai' | 'backup' | 'about'
@@ -183,6 +193,8 @@ class Store {
   private tagsTimer: ReturnType<typeof setTimeout> | undefined
   /** The version history window: one note's versions, or notes deleted permanently. */
   history = $state<{ kind: 'note'; id: string } | { kind: 'deleted' } | null>(null)
+  /** The CSV viewer (a CSV file clicked in a note, or one just imported). */
+  csv = $state.raw<CsvRequest | null>(null)
   /** Smart (meaning) search add-on. */
   smart = $state<SmartStatus | null>(null)
   /** Locked notes: is there a password, is the session unlocked. */
@@ -196,6 +208,8 @@ class Store {
   flushEditor: (() => Promise<void>) | null = null
   /** Set by the editor pane: lets the user pick a file to attach to the open note. */
   attachFile: (() => void) | null = null
+  /** Set by the editor pane: "Import CSV…" into the open note. */
+  importCsv: (() => void) | null = null
   /** The open note's editor (set by the editor pane), for commands like "Insert date". */
   activeEditor: NotterEditor | null = null
 
