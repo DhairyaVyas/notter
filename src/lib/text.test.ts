@@ -85,4 +85,24 @@ describe('markdownToPlain', () => {
       ].join('\n'),
     )
   })
+
+  it('reads callouts, columns and highlights as text', () => {
+    const md = [
+      '> [!WARNING] Careful',
+      '> Body',
+      '',
+      '<div class="columns">',
+      '',
+      'Left ==marked==',
+      '',
+      '<!-- column -->',
+      '',
+      '<mark style="background: #BBFABBA6;">green</mark> <span style="color: #E5484D;">red</span>',
+      '',
+      '</div>',
+      '',
+      'a == b and x==y==z',
+    ].join('\n')
+    expect(markdownToPlain(md)).toBe('Warning: Careful\nBody\n\nLeft marked\n\ngreen red\n\na == b and x==y==z\n')
+  })
 })

@@ -299,6 +299,18 @@ pub fn strip_line(line: &str) -> String {
     if s.starts_with("```") || s.starts_with("~~~") {
         return String::new();
     }
+    // A callout ("> [!NOTE] Title", "> [!tip]- Title"): just its title.
+    if let Some(rest) = s.strip_prefix("[!")
+        && let Some(close) = rest.find(']')
+        && close > 0
+        && rest[..close]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        s = rest[close + 1..]
+            .trim_start_matches(['-', '+'])
+            .trim_start();
+    }
     // Table rows: drop separator rows, turn pipes into spaces.
     if s.starts_with('|') {
         let is_separator = s.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
@@ -343,21 +355,57 @@ pub fn strip_inline(s: &str) -> String {
                 }
                 i += 1;
             }
+            '<' if chars[i + 1..].starts_with(&['!', '-', '-']) => {
+                // An HTML comment (e.g. the "<!-- column -->" between columns) is not text.
+                match (i + 4..chars.len().saturating_sub(2))
+                    .find(|&j| chars[j..].starts_with(&['-', '-', '>']))
+                {
+                    Some(j) => i = j + 3,
+                    None => {
+                        out.push(c);
+                        i += 1;
+                    }
+                }
+            }
             '<' => {
-                // Drop simple tags like <u>, </u>, <br>, <br/>.
+                // Drop simple tags like <u>, </u>, <br>, <br/>, and the tags of
+                // highlights, coloured text and columns (<mark style="…">,
+                // <span style="…">, <div class="columns">).
                 if let Some(end) = find_from(&chars, i + 1, '>') {
                     let inner: String = chars[i + 1..end].iter().collect();
                     let tag = inner.trim_start_matches('/').trim_end_matches('/').trim();
-                    if !tag.is_empty()
+                    let name: String = tag
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric())
+                        .collect();
+                    let simple = !tag.is_empty()
                         && tag.len() <= 10
-                        && tag.chars().all(|c| c.is_ascii_alphanumeric())
-                    {
+                        && tag.chars().all(|c| c.is_ascii_alphanumeric());
+                    let styled = matches!(name.as_str(), "mark" | "span" | "div")
+                        && tag[name.len()..].starts_with(char::is_whitespace);
+                    if simple || styled {
                         i = end + 1;
                         continue;
                     }
                 }
                 out.push(c);
                 i += 1;
+            }
+            '=' if chars.get(i + 1) == Some(&'=') => {
+                // "==highlight==" delimiters (but not "a == b" or "a === b").
+                let prev = i.checked_sub(1).map(|p| chars[p]);
+                let next = chars.get(i + 2).copied();
+                let opens = prev
+                    .is_none_or(|p| p.is_whitespace() || (p.is_ascii_punctuation() && p != '='))
+                    && next.is_some_and(|n| !n.is_whitespace() && n != '=');
+                let closes = prev.is_some_and(|p| !p.is_whitespace() && p != '=')
+                    && next.is_none_or(|n| {
+                        n.is_whitespace() || (n.is_ascii_punctuation() && n != '=')
+                    });
+                if !(opens || closes) {
+                    out.push_str("==");
+                }
+                i += 2;
             }
             '|' => {
                 out.push(' ');
@@ -601,6 +649,19 @@ mod tests {
             "# Title\n\n* **one**\n- two\n1. three\n> quote\n\n![cat](_attachments/c.png)",
         );
         assert_eq!(t, "Title\none\ntwo\nthree\nquote\ncat\n");
+    }
+
+    #[test]
+    fn plain_text_of_callouts_columns_and_highlights() {
+        let body = "# T\n\n> [!WARNING] Careful\n> Body\n\n> [!tip]-\n> Folded\n\n<div class=\"columns\">\n\nLeft\n\n<!-- column -->\n\nRight\n\n</div>\n\nSome ==marked== and <mark style=\"background: #BBFABBA6;\">green</mark> <span style=\"color: #E5484D;\">red</span> text\n\na == b, x==y==z, a === b\n";
+        assert_eq!(
+            plain_text(body),
+            "T\nCareful\nBody\nFolded\nLeft\nRight\nSome marked and green red text\na == b, x==y==z, a === b\n"
+        );
+        assert_eq!(
+            derive_preview(body),
+            "Careful Body Folded Left Right Some marked and green red text a == b, x==y==z, a === b"
+        );
     }
 }
 

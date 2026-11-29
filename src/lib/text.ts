@@ -63,6 +63,7 @@ export function markdownToPlain(md: string): string {
       continue
     }
     if (/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line) && line.includes('-')) continue // table rule
+    if (/^\s*(?:<div class="columns">|<!-- column -->|<\/div>)\s*$/.test(line)) continue // columns
     let l = line
       .replace(/^(\s*)#{1,6}\s+/, '$1')
       .replace(/^(\s*)[-*+]\s+\[[xX]\]\s+/, '$1☑ ')
@@ -70,10 +71,16 @@ export function markdownToPlain(md: string): string {
       .replace(/^(\s*)[*+]\s+/, '$1• ')
       .replace(/^(\s*)>\s?/, '$1')
       .replace(/^\s*([-*_])(\s*\1){2,}\s*$/, '———')
+      // Callouts: "[!WARNING] Title" -> "Warning: Title".
+      .replace(/^(\s*)\[!([A-Za-z][\w-]*)\][-+]?[ \t]*(.*)$/, (_m, s: string, t: string, title: string) =>
+        `${s}${t[0].toUpperCase()}${t.slice(1).toLowerCase()}${title ? `: ${title}` : ''}`,
+      )
     l = l
       .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/\[([^\]]+)\]\(<?([^)\s>]+)>?[^)]*\)/g, (_m, t: string, u: string) => (t === u ? t : `${t} (${u})`))
       .replace(/<\/?u>/g, '')
+      .replace(/<mark(?:\s[^>]*)?>|<\/mark>|<span style="[^"]*">|<\/span>/g, '')
+      .replace(/(^|[^\w=])==(?=[^\s=])(.*?[^\s=])==(?![\w=])/g, '$1$2')
       .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, '$2')
       .replace(/(?<![\w*])\*(?=\S)(.+?)(?<=\S)\*(?!\*)/g, '$1')
       .replace(/(?<![\w_])_(?=\S)(.+?)(?<=\S)_(?![\w_])/g, '$1')
