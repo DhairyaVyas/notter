@@ -225,6 +225,48 @@ describe('formatting commands', () => {
     expect(img.editor.getMarkdown()).toBe('pic:![](_attachments/p.png)\n')
   })
 
+  it('inserts plain-text data (an imported CSV) as a table that survives saving', () => {
+    const data = [
+      ['Name', 'Notes', 'Price'],
+      ['A | B', 'line one\nline two', '1,5'],
+      ['  *not bold*  ', '# not a heading', ''],
+      ['<b>x</b> & &amp;', 'C:\\path\\x', '[[Link]] #tag'],
+      ['short row'],
+    ]
+    const { editor, view } = mount('Sales\n')
+    select(view, 'Sales', { atEnd: true })
+    editor.insertTableData(data)
+    const md = editor.getMarkdown()
+    expect(md.split('\n').slice(2, 4)).toEqual(['| Name | Notes | Price |', '| --- | --- | --- |'])
+    expect(md).toContain('| A \\| B | line one<br>line two | 1,5 |')
+
+    // Opened again, the cells are the same text (trimmed, padded) and saving changes nothing.
+    const again = mount(md)
+    expect(again.editor.getMarkdown()).toBe(md)
+    const table = again.view.state.doc.child(1)
+    expect(table.type.name).toBe('table')
+    const cells: string[][] = []
+    table.forEach((row) => {
+      const out: string[] = []
+      row.forEach((cell) => out.push(cell.textBetween(0, cell.content.size, '\n', '\n')))
+      cells.push(out)
+    })
+    expect(cells).toEqual([
+      ['Name', 'Notes', 'Price'],
+      ['A | B', 'line one\nline two', '1,5'],
+      ['*not bold*', '# not a heading', ''],
+      ['<b>x</b> & &amp;', 'C:\\path\\x', '[[Link]] #tag'],
+      ['short row', '', ''],
+    ])
+    expect(table.child(0).child(0).type.name).toBe('tableHeader')
+    expect(table.child(1).child(0).type.name).toBe('tableCell')
+
+    // Without a header row, an empty one goes on top.
+    const plain = mount('')
+    plain.editor.insertTableData([['1', '2']], false)
+    expect(plain.editor.getMarkdown()).toBe('|  |  |\n| --- | --- |\n| 1 | 2 |\n')
+  })
+
   it('undoes and redoes', () => {
     const { editor, view } = mount('a\n')
     select(view, 'a', { atEnd: true })

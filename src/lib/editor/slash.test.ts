@@ -305,6 +305,19 @@ describe('commands', () => {
     expect(labels()).not.toContain('Link')
   })
 
+  it('CSV calls the app, and is hidden without it', async () => {
+    const onCsvRequest = vi.fn()
+    const { view, editor } = onNewLine({ onCsvRequest })
+    await run(view, '/csv')
+    expect(onCsvRequest).toHaveBeenCalledTimes(1)
+    expect(editor.getMarkdown()).toBe('Title\n')
+
+    const without = onNewLine()
+    typeText(without.view, '/csv')
+    await flush()
+    expect(labels()).not.toContain('CSV file as table')
+  })
+
   it('date and time commands use the configured formats', async () => {
     fixDate()
     const { view, editor } = mount('Title\n\nDue\n', { slash: slash({ dateFormat: 'dddd D MMMM', timeFormat: 'h:mm A' }) })
