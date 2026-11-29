@@ -9,8 +9,9 @@ import {
   mergeAttributes,
   wrappingInputRule,
   type AnyExtension,
+  type Editor,
 } from '@tiptap/core'
-import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { canJoin } from '@tiptap/pm/transform'
 import StarterKit from '@tiptap/starter-kit'
@@ -88,6 +89,90 @@ export const HtmlBlock = Node.create({
     ]
   },
 })
+
+/**
+ * A formula block: "$$", LaTeX lines, "$$" in the file. Edited like a code
+ * block (Enter adds a line); visuals.ts draws the formula when the Formulas
+ * add-on is installed. Typing "$$" + Enter on an empty line makes one.
+ */
+export const MathBlock = Node.create({
+  name: 'mathBlock',
+  group: 'block',
+  content: 'text*',
+  marks: '',
+  code: true,
+  defining: true,
+  parseHTML() {
+    return [{ tag: 'pre[data-math-block]', preserveWhitespace: 'full', priority: 60 }]
+  },
+  renderHTML() {
+    return ['pre', { 'data-math-block': '', class: 'math-block-source', spellcheck: 'false' }, ['code', 0]]
+  },
+})
+
+/**
+ * Keys for formula blocks. A separate extension: its priority puts it before
+ * TipTap's own Enter (a node's priority would also move it ahead of the
+ * paragraph in the schema, making it the default block).
+ */
+const MathBlockKeymap = Extension.create({
+  name: 'mathBlockKeymap',
+  priority: 950,
+  addKeyboardShortcuts() {
+    const type = () => this.editor.schema.nodes.mathBlock
+    return {
+      Enter: () => {
+        const { state } = this.editor
+        const { $from, empty } = state.selection
+        if (!empty) return false
+        // "$$" + Enter on a line of its own starts a formula block.
+        if ($from.parent.type.name === 'paragraph' && $from.parent.textContent === '$$' && $from.parent.childCount === 1) {
+          if ($from.parentOffset !== $from.parent.content.size) return false
+          const from = $from.before()
+          const tr = state.tr.replaceWith(from, $from.after(), type().create())
+          tr.setSelection(TextSelection.create(tr.doc, from + 1))
+          this.editor.view.dispatch(tr.scrollIntoView())
+          return true
+        }
+        // Enter on an empty last line leaves the block (a formula has no use for empty lines).
+        if ($from.parent.type === type() && $from.parentOffset === $from.parent.content.size && $from.parent.textContent.endsWith('\n')) {
+          this.editor.view.dispatch(state.tr.delete($from.pos - 1, $from.pos))
+          return exitBlock(this.editor, 'mathBlock')
+        }
+        return false
+      },
+      // Backspace at the start of an empty formula block turns it back into a line.
+      Backspace: () => {
+        const { $from, empty } = this.editor.state.selection
+        if (!empty || $from.parent.type !== type() || $from.parent.content.size > 0) return false
+        return this.editor.commands.setNode('paragraph')
+      },
+      'Mod-Enter': () => exitBlock(this.editor, 'mathBlock'),
+      // Down from the last line of the note's last block: a new line after it.
+      ArrowDown: () => {
+        const { state, view } = this.editor
+        const { $from, empty } = state.selection
+        if (!empty || $from.parent.type !== type() || state.doc.resolve($from.after()).nodeAfter) return false
+        if (!view.endOfTextblock('down')) return false
+        return exitBlock(this.editor, 'mathBlock')
+      },
+    }
+  },
+})
+
+/** Leaves a code-like block: the caret goes to the line after it (made if needed). */
+function exitBlock(editor: Editor, name: string): boolean {
+  const { state } = editor
+  const { $from } = state.selection
+  if ($from.parent.type.name !== name) return false
+  const after = $from.after()
+  const next = state.doc.resolve(after).nodeAfter
+  const tr = state.tr
+  if (!next || !next.isTextblock || next.type.spec.code) tr.insert(after, state.schema.nodes.paragraph.create())
+  tr.setSelection(TextSelection.create(tr.doc, after + 1))
+  editor.view.dispatch(tr.scrollIntoView())
+  return true
+}
 
 /** Bullet list that remembers its marker: "*" (bulleted) or "-" (dashed, shown with "–"). */
 export const NotterBulletList = BulletList.extend({
@@ -361,6 +446,8 @@ export function createExtensions(options: ExtensionOptions = {}): AnyExtension[]
     Attachment,
     HtmlInline,
     HtmlBlock,
+    MathBlock,
+    MathBlockKeymap,
     JoinAdjacentLists,
     NotterKeymap,
   ]

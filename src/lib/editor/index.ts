@@ -38,6 +38,7 @@ import { extractOutline, headingDOM, sameOutline, scrollToTop, type OutlineItem 
 import { progressiveSelectAll, type SelectAllMode } from './selectall'
 import { createSlash, DEFAULT_SLASH_OPTIONS, type SlashOptions } from './slash'
 import { selectCellAt, tableCommand, tableInfo, tableNode, type TableAction, type TableInfo } from './tables'
+import { refreshVisuals, sketchEditPlugin, visualsPlugin, type VisualHost } from './visuals'
 
 export { markdownRoundTrip } from './markdown'
 export type { BlockType, ListType } from './commands'
@@ -58,6 +59,8 @@ export type { NoteLinkOptions, NoteSuggestion } from './notelinks'
 // Keys for matching note titles and tags exactly like the core does
 // (case-, accent- and spacing-insensitive): e.g. the app's title Set for `linkExists`.
 export { isLinkableTitle, tagKey, titleKey as noteLinkKey } from './linkscan'
+export { isSketchSrc } from './visuals'
+export type { DiagramRenderer, DiagramResult, FormulaRenderer, FormulaResult, VisualHost, VisualKind } from './visuals'
 
 export interface EditorOptions {
   element: HTMLElement
@@ -97,6 +100,12 @@ export interface EditorOptions {
   openTag?: (tag: string) => void
   /** Tags (without "#") for the "#" popup (at most 8 shown). Without it, "#" shows no popup. */
   suggestTags?: (query: string) => string[]
+  /** Draws formulas and diagrams (see visuals.ts). Without it they stay plain text. Call refreshVisuals() after its answers change. */
+  visuals?: VisualHost
+  /** The "/sketch" command: open the drawing editor, then call insertImage(). Without it the command is hidden. */
+  onSketchRequest?: () => void
+  /** "Edit Sketch" on a selected SVG picture (or a double-click on it): its src as in the note. */
+  onSketchEdit?: (src: string) => void
 }
 
 export interface ActiveState {
@@ -136,7 +145,12 @@ export interface NotterEditor {
   selectCellAt(x: number, y: number): boolean
   /** null removes the link. */
   setLink(href: string | null): void
-  insertImage(src: string): void
+  /** `alt`: the picture's description (e.g. "Sketch"). */
+  insertImage(src: string, alt?: string): void
+  /** Points the picture `oldSrc` (the selected one if it is, else the first) at `newSrc`; false if it's gone. */
+  replaceImage(oldSrc: string, newSrc: string): boolean
+  /** Draws formulas and diagrams again (an add-on was installed or removed, the theme changed). */
+  refreshVisuals(): void
   /** A link to an attached file (PDF, …), shown with a paperclip. */
   insertFileLink(name: string, href: string): void
   undo(): void
@@ -194,6 +208,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     onLinkRequest: opts.onLinkRequest,
     onImageRequest: opts.onImageRequest,
     onCsvRequest: opts.onCsvRequest,
+    onSketchRequest: opts.onSketchRequest,
   })
 
   let linkOptions: NoteLinkOptions = {
@@ -224,6 +239,8 @@ export function createEditor(opts: EditorOptions): NotterEditor {
         linkClickPlugin(() => opts.openLink),
         openCursorPlugin(),
         attachmentClickPlugin(() => opts.openLink),
+        visualsPlugin(() => opts.visuals),
+        sketchEditPlugin(() => opts.onSketchEdit),
       ]
     },
   })
@@ -360,8 +377,30 @@ export function createEditor(opts: EditorOptions): NotterEditor {
         chain.extendMarkRange('link').setLink({ href }).run()
       }
     },
-    insertImage: (src) => {
-      editor.chain().focus().insertContent({ type: 'image', attrs: { src } }).run()
+    insertImage: (src, alt) => {
+      editor.chain().focus().insertContent({ type: 'image', attrs: { src, alt: alt ?? null } }).run()
+    },
+    replaceImage: (oldSrc, newSrc) => {
+      const { state } = editor
+      let at = -1
+      const sel = state.selection
+      if (sel instanceof NodeSelection && sel.node.type.name === 'image' && sel.node.attrs.src === oldSrc) at = sel.from
+      else {
+        state.doc.descendants((node, pos) => {
+          if (at !== -1) return false
+          if (node.type.name === 'image' && node.attrs.src === oldSrc) at = pos
+        })
+      }
+      if (at === -1) return false
+      const node = state.doc.nodeAt(at)!
+      const tr = state.tr.setNodeMarkup(at, undefined, { ...node.attrs, src: newSrc })
+      tr.setSelection(NodeSelection.create(tr.doc, at))
+      editor.view.dispatch(tr.scrollIntoView())
+      editor.view.focus()
+      return true
+    },
+    refreshVisuals: () => {
+      if (!editor.view.isDestroyed) refreshVisuals(editor.view)
     },
     insertFileLink: (name, href) => {
       editor

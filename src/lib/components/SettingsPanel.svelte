@@ -3,6 +3,7 @@
   import { api, call, isTauri, pickFolder, type Settings, type Snippet, type SyncSettings } from '../api'
   import { DATE_PRESETS, TIME_PRESETS, formatDate } from '../editor'
   import { store, type SettingsTab } from '../store.svelte'
+  import AddonSettings from './AddonSettings.svelte'
   import AiSettings from './AiSettings.svelte'
   import CaptureSettings from './CaptureSettings.svelte'
   import Icon from './Icon.svelte'
@@ -15,6 +16,7 @@
     { id: 'sync', label: 'Sync', icon: 'cloud' },
     { id: 'lock', label: 'Locked Notes', icon: 'lock' },
     { id: 'ai', label: 'AI', icon: 'sparkle' },
+    { id: 'addons', label: 'Add-ons', icon: 'puzzle' },
     { id: 'backup', label: 'Backup', icon: 'download' },
     { id: 'about', label: 'About', icon: 'notes' },
   ]
@@ -459,6 +461,8 @@
         <LockSettings />
       {:else if store.settingsTab === 'ai'}
         <AiSettings />
+      {:else if store.settingsTab === 'addons'}
+        <AddonSettings />
       {:else if store.settingsTab === 'backup'}
         <section>
           <h3>Import &amp; export</h3>

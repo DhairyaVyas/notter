@@ -14,6 +14,7 @@ import {
   type SmartStatus,
   type TagCount,
   type Snapshot,
+  type AddonStatus,
 } from './api'
 import { groupLabel } from './dates'
 import { matchesFilters, parseQuery, type FilterContext } from './searchFilters'
@@ -75,7 +76,7 @@ export interface CsvRequest {
 
 export type Pane = 'folders' | 'list' | 'editor'
 
-export type SettingsTab = 'general' | 'editor' | 'snippets' | 'sync' | 'lock' | 'ai' | 'backup' | 'about'
+export type SettingsTab = 'general' | 'editor' | 'snippets' | 'sync' | 'lock' | 'ai' | 'addons' | 'backup' | 'about'
 
 /** One step of Back/Forward history: what was on screen. */
 export interface NavEntry {
@@ -198,6 +199,8 @@ class Store {
   csv = $state.raw<CsvRequest | null>(null)
   /** Smart (meaning) search add-on. */
   smart = $state<SmartStatus | null>(null)
+  /** Formulas / Diagrams add-ons (null until known). */
+  addons = $state<AddonStatus[] | null>(null)
   /** Locked notes: is there a password, is the session unlocked. */
   lockStatus = $state<LockStatus | null>(null)
   passwordDialog = $state<PasswordRequest | null>(null)
@@ -324,6 +327,8 @@ class Store {
     await listen<SmartStatus>('smart-status', (st) => (this.smart = st))
     this.refreshTags(0)
     void api.smartStatus().then((st) => (this.smart = st)).catch(() => {})
+    await listen<AddonStatus[]>('addons-status', (st) => (this.addons = st))
+    void api.addonsStatus().then((st) => (this.addons = st)).catch(() => {})
     this.lockStatus = await api.lockStatus().catch(() => null)
     const p = await api.scanProgress().catch(() => null)
     if (p && !p.finished) this.scan = p

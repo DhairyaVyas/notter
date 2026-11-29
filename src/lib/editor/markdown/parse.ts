@@ -7,8 +7,11 @@
 import { Marked, type Token, type Tokens } from 'marked'
 import type { Mark, Node as PMNode, NodeType, Schema } from '@tiptap/pm/model'
 import { decodeEntities } from './entities'
+import { blockFormulaExtension, inlineFormulaExtension } from '../formula-scan'
 
 const lexer = new Marked({ gfm: true, breaks: false, pedantic: false, silent: true })
+// LaTeX formulas ("$x^2$", "$$" blocks) are kept exactly as written (no escapes or emphasis inside).
+lexer.use({ extensions: [blockFormulaExtension, inlineFormulaExtension] })
 
 /** The paragraph text that stands for an empty paragraph (an empty line in the editor). */
 export const EMPTY_PARAGRAPH = '&nbsp;'
@@ -104,6 +107,11 @@ class Converter {
         const t = token as Tokens.Code
         const text = codeContent(t)
         return [this.node('codeBlock', { language: t.lang ? t.lang : null }, text ? [this.schema.text(text)] : [])]
+      }
+      case 'notterMathBlock': {
+        const tex = String(token.text ?? '')
+        if (!this.schema.nodes.mathBlock) return [paragraph(this.schema, [this.schema.text(token.raw.replace(/\n$/, ''))])]
+        return [this.node('mathBlock', null, tex ? [this.schema.text(tex)] : [])]
       }
       case 'hr':
         return [this.node('horizontalRule', null)]

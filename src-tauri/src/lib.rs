@@ -11,6 +11,7 @@ mod settings;
 mod smart;
 mod state;
 mod sync;
+mod webaddons;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -41,7 +42,9 @@ pub fn run() {
     builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(mobile::init());
+        .plugin(mobile::init())
+        // Formulas / Diagrams add-ons: their checked scripts for the web view.
+        .register_asynchronous_uri_scheme_protocol(webaddons::SCHEME, webaddons::protocol);
 
     #[cfg(desktop)]
     {
@@ -137,6 +140,10 @@ pub fn run() {
             smart::smart_install,
             smart::smart_remove,
             smart::smart_search,
+            webaddons::addons_status,
+            webaddons::addon_install,
+            webaddons::addon_remove,
+            webaddons::addon_css,
             commands::ai_install,
             commands::ai_remove,
             commands::ai_connect_claude_desktop,

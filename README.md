@@ -56,6 +56,9 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Add and delete table rows and columns (table button, right-click, `/row`, `/column`) | 0.3 | ✅ | ✅ | ✅ | ✅ table button |
 | Wide tables scroll sideways | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | Click or tap a math result to keep it (phones have no Tab key) | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| Sketches: draw with pen, marker or finger (`/sketch`), edit them again later | 0.4 | ✅ | ✅ | ✅ | ✅ |
+| LaTeX formulas, `$x^2$` and `$$ … $$` (optional 0.6 MB download) | 0.4 | ✅ | ✅ | ✅ | ✅ |
+| Mermaid diagrams in ` ```mermaid ` code blocks (optional 3.6 MB download) | 0.4 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -136,7 +139,7 @@ Download the file for your system from the **Releases** page of this repository.
 - **Where is this note?** The folder path is shown above the open note (click a part to open that folder), and
   search results show each note's folder. Both can be changed in Settings → General.
 - **Slash commands:** type `/` in a note for a menu: `/today`, `/date` (calendar), `/time`, `/datetime`,
-  `/checklist`, `/table`, `/note` (link to a note), `/code`, `/quote`, `/divider`, headings and more. Make your own in **Settings → Snippets**
+  `/checklist`, `/table`, `/note` (link to a note), `/code`, `/quote`, `/divider`, `/sketch`, `/formula`, `/diagram`, headings and more. Make your own in **Settings → Snippets**
   (for example `/sig` for your signature). Date and time formats are in Settings → Editor.
 - **Tables:** click the table button (or type `/table`) for a new table. With the cursor in a table, the same
   button opens a menu to add or delete rows and columns (on a computer, right-click a cell for it too), or type
@@ -191,6 +194,22 @@ the tray. (On Linux the tray needs `libayatana-appindicator3`, which most deskto
 - **Several notes at once:** Ctrl/⌘-click or Shift-click notes in the list, then move, pin or delete them together.
 - **Favourite folders:** right-click a folder → Add to Favourites.
 - **Text size, font and line width:** Settings → Editor.
+
+### Sketches, formulas and diagrams
+- **Sketches:** type `/sketch` (or ••• → Add Sketch…) to draw with the mouse, a pen or your finger: pen, marker,
+  eraser, six colours, three sizes, undo and redo. A pen's pressure makes lines thicker or thinner. **Done** puts the
+  sketch in the note as an ordinary picture (an SVG file in `_attachments`, so other apps show it too). To change it,
+  click the sketch and choose **Edit Sketch** (or double-click it). Sketches are on white paper in light and dark mode.
+- **Formulas (optional add-on, 0.6 MB):** write LaTeX between dollar signs, `$\frac{1}{2}$` in a line, or type `/formula`
+  (or `$$` and Enter on an empty line) for a formula on its own lines. Turn it on in **Settings → Add-ons → Formulas**;
+  formulas then show as real math, and as text again while the cursor is in them. Money stays money: `$5 and $10`
+  is never a formula. Without the add-on the text simply stays as you typed it.
+- **Diagrams (optional add-on, 3.6 MB):** type `/diagram` for a small flowchart to change, or write any
+  [Mermaid](https://mermaid.js.org) code in a code block with the language `mermaid`. Turn it on in
+  **Settings → Add-ons → Diagrams**; the picture then shows instead of the code (click it to edit; while you edit, it
+  updates under the code). Mistakes are explained under the code. Diagrams follow light and dark mode.
+- Both add-ons are downloaded only when you turn them on (from fixed versions, checked against fingerprints built into
+  Notter), and work offline afterwards. Your notes always keep the plain text, so they stay readable anywhere.
 
 ### Locked notes
 Lock a note from its ••• menu. The first time, you create a password (with an optional hint). Locked notes are

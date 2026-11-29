@@ -66,7 +66,7 @@ interface SlashCommand extends SlashCommandInfo {
   inline: boolean
   /** Markdown of a user snippet. */
   snippet?: string
-  needs?: 'link' | 'image' | 'csv'
+  needs?: 'link' | 'image' | 'csv' | 'sketch'
   /** Only shown with the caret in a table (adding/removing rows and columns). */
   tableOnly?: boolean
   run: (ctx: RunContext, range: Range) => void
@@ -77,6 +77,7 @@ export interface SlashHost {
   onLinkRequest?: () => void
   onImageRequest?: () => void
   onCsvRequest?: () => void
+  onSketchRequest?: () => void
 }
 
 // --------------------------------------------------------------- commands
@@ -125,6 +126,19 @@ const textCommand = (text: (o: SlashOptions) => string) => (ctx: RunContext, ran
     })
     .run()
 }
+
+/** A new block of `make`'s kind on this line if it's empty, else on a new line after the caret (like /code). */
+const newBlock = (ctx: RunContext, range: Range, make: (chain: ReturnType<Editor['chain']>) => ReturnType<Editor['chain']>) => {
+  const { editor } = ctx
+  const line = lineRange(editor.state.doc, range)
+  const empty = editor.state.doc.resolve(line.from).parent.content.size === line.to - line.from
+  const chain = removeQuery(editor, range)
+  if (!empty) chain.splitBlock()
+  make(chain).run()
+}
+
+/** What /diagram starts with: a small flowchart to change. */
+export const DIAGRAM_TEMPLATE = 'flowchart TD\n  A[Start] --> B{Ready?}\n  B -->|Yes| C[Go]\n  B -->|No| D[Wait]'
 
 const tableAction = (action: TableAction) => (ctx: RunContext, range: Range) => {
   removeQuery(ctx.editor, range).run()
@@ -265,6 +279,41 @@ const BUILT_INS: SlashCommand[] = [
     },
   }),
   cmd({
+    name: 'sketch',
+    label: 'Sketch',
+    group: 'Insert',
+    icon: 'sketch',
+    aliases: ['drawing', 'draw', 'handwriting'],
+    inline: true,
+    needs: 'sketch',
+    run: ({ editor, host }, range) => {
+      removeQuery(editor, range, false).run()
+      host.onSketchRequest?.()
+    },
+  }),
+  cmd({
+    name: 'formula',
+    label: 'Formula (LaTeX)',
+    group: 'Insert',
+    icon: 'formula',
+    aliases: ['math', 'latex', 'equation', 'tex', '$$'],
+    run: (ctx, range) => newBlock(ctx, range, (chain) => chain.setNode('mathBlock')),
+  }),
+  cmd({
+    name: 'diagram',
+    label: 'Diagram (Mermaid)',
+    group: 'Insert',
+    icon: 'diagram',
+    aliases: ['mermaid', 'flowchart', 'chart', 'graph'],
+    run: (ctx, range) =>
+      newBlock(ctx, range, (chain) =>
+        chain.setCodeBlock({ language: 'mermaid' }).command(({ tr }) => {
+          tr.insertText(DIAGRAM_TEMPLATE)
+          return true
+        }),
+      ),
+  }),
+  cmd({
     name: 'csv',
     label: 'CSV file as table',
     group: 'Insert',
@@ -376,7 +425,7 @@ function snippetCommands(snippets: readonly Snippet[]): SlashCommand[] {
 }
 
 /** Built-ins (minus unavailable ones) followed by snippets; a snippet replaces a built-in with its name. */
-function allCommands(snippets: readonly Snippet[], available: { link: boolean; image: boolean; csv: boolean }): SlashCommand[] {
+function allCommands(snippets: readonly Snippet[], available: { link: boolean; image: boolean; csv: boolean; sketch: boolean }): SlashCommand[] {
   const user = snippetCommands(snippets)
   const taken = new Set(user.map((c) => c.name.toLowerCase()))
   const builtIns = BUILT_INS.filter((c) => !taken.has(c.name) && (!c.needs || available[c.needs])).map((c) =>
@@ -385,11 +434,11 @@ function allCommands(snippets: readonly Snippet[], available: { link: boolean; i
   return [...builtIns, ...user]
 }
 
-/** The commands, for the app's shortcuts panel. Link, Image and CSV are included unless switched off. */
+/** The commands, for the app's shortcuts panel. Link, Image, CSV and Sketch are included unless switched off. */
 export function slashCommandList(
-  options: Partial<Pick<SlashOptions, 'snippets'>> & { link?: boolean; image?: boolean; csv?: boolean } = {},
+  options: Partial<Pick<SlashOptions, 'snippets'>> & { link?: boolean; image?: boolean; csv?: boolean; sketch?: boolean } = {},
 ): SlashCommandInfo[] {
-  const available = { link: options.link ?? true, image: options.image ?? true, csv: options.csv ?? true }
+  const available = { link: options.link ?? true, image: options.image ?? true, csv: options.csv ?? true, sketch: options.sketch ?? true }
   return allCommands(options.snippets ?? [], available).map(({ name, label, hint, group }) => ({ name, label, hint, group }))
 }
 
@@ -569,6 +618,7 @@ class SlashController {
       link: !!this.host.onLinkRequest,
       image: !!this.host.onImageRequest,
       csv: !!this.host.onCsvRequest,
+      sketch: !!this.host.onSketchRequest,
     })
     const cell = tableCellAt(doc, pos)
     const usable = cell

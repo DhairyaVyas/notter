@@ -679,3 +679,173 @@
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9'/%3E%3C/svg%3E") center / contain no-repeat;
 }
+
+/* ------------------------------------------ formulas and diagrams (visuals.ts) */
+
+/* A formula's source while the caret is in it. */
+.notter-editor .notter-formula-src {
+  border-radius: 4px;
+  background: var(--editor-tint);
+}
+/* Drawn by the Formulas add-on: the source is hidden, the widget shows instead. */
+.notter-editor .notter-formula-src.is-rendered {
+  display: none;
+}
+.notter-editor .notter-formula {
+  padding: 0 1px;
+  border-radius: 4px;
+  cursor: text;
+}
+.notter-editor .notter-formula:hover {
+  background: var(--editor-tint);
+}
+.notter-editor .notter-formula.is-display {
+  display: block;
+  margin: 0.35em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+.notter-editor .notter-formula.is-display .katex-display {
+  margin: 0;
+}
+.notter-editor .notter-formula.is-error,
+.notter-editor .notter-math-block.is-error {
+  color: var(--danger);
+  font-family: var(--editor-mono);
+  font-size: 0.88em;
+  white-space: pre-wrap;
+}
+
+/* "$$" formula blocks and ```mermaid code blocks: labelled while edited. */
+.notter-editor pre.math-block-source,
+.notter-editor pre:has(> code.language-mermaid) {
+  position: relative;
+}
+.notter-editor pre.math-block-source::after,
+.notter-editor pre:has(> code.language-mermaid)::after {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  color: var(--text-muted);
+  font-family: var(--note-font, inherit);
+  font-size: 0.72rem;
+  opacity: 0.7;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.notter-editor pre.math-block-source::after {
+  content: 'Formula (LaTeX)';
+}
+.notter-editor pre:has(> code.language-mermaid)::after {
+  content: 'Diagram (Mermaid)';
+}
+/* Shown as its picture: the source is hidden until clicked. */
+.notter-editor pre.is-rendered {
+  display: none;
+}
+
+.notter-editor .notter-visual {
+  margin: 0.4em 0;
+  border-radius: 8px;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.notter-editor .notter-visual:hover {
+  background: var(--editor-tint);
+}
+.notter-editor .notter-visual.is-preview {
+  margin-top: -0.1em;
+  padding: 6px;
+  border: 1px dashed var(--border);
+  cursor: default;
+}
+.notter-editor .notter-visual.is-preview:hover {
+  background: none;
+}
+.notter-editor .notter-visual.is-empty {
+  display: none;
+}
+.notter-editor .notter-math-block {
+  padding: 0.2em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.notter-editor .notter-math-block .katex-display {
+  margin: 0.3em 0;
+}
+.notter-editor .notter-diagram img {
+  max-width: 100%;
+  height: auto;
+  vertical-align: bottom;
+}
+.notter-editor .notter-diagram.is-loading img {
+  opacity: 0.45;
+}
+.notter-editor .notter-diagram-wait {
+  padding: 1.2em;
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+.notter-editor .notter-diagram-error {
+  padding: 0.6em 0.8em;
+  border-radius: 8px;
+  background: var(--editor-tint);
+  color: var(--danger);
+  font-size: 0.85em;
+  text-align: left;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* "Show formulas: Settings → Add-ons" (once, when the add-on isn't installed). */
+.notter-editor .notter-addon-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 0.5em;
+  padding: 0 2px 0 8px;
+  border-radius: 999px;
+  background: var(--editor-tint);
+  font-family: var(--note-font, inherit);
+  font-size: 0.75rem;
+  line-height: 1.6;
+  vertical-align: middle;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.notter-editor .notter-addon-hint.is-block {
+  display: flex;
+  width: fit-content;
+  margin: 0.2em 0 0.4em;
+}
+.notter-editor .notter-addon-hint button {
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.notter-editor .notter-addon-hint button:hover {
+  color: var(--accent);
+}
+
+/* "Edit Sketch" on a selected sketch (an SVG picture). */
+.notter-sketch-edit.notter-popup {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+.notter-sketch-edit.notter-popup:hover {
+  background: var(--accent-soft);
+}

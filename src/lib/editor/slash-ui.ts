@@ -50,6 +50,9 @@ const ICONS = {
   note: '<path d="M14 4H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M14 4v5h5M9 13h6M9 16.5h4"/>',
   newNote: '<path d="M14 4H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M14 4v5h5M12 11.5v6M9 14.5h6"/>',
   tag: '<path d="M10 4 8 20M16 4l-2 16M4.5 9h15M3.5 15h15"/>',
+  sketch: '<path d="M4.5 19.5l1-4L15.8 5.2a2 2 0 0 1 2.9 0l.1.1a2 2 0 0 1 0 2.9L8.5 18.5z"/><path d="M13.8 7.2l3 3"/>',
+  formula: '<path d="M17.5 5h-11l6 7-6 7h11"/>',
+  diagram: '<rect x="3.5" y="4" width="7" height="5" rx="1.5"/><rect x="13.5" y="15" width="7" height="5" rx="1.5"/><path d="M7 9v4.5a1.5 1.5 0 0 0 1.5 1.5h5"/>',
   prev: '<path d="M14.5 6.5 9 12l5.5 5.5"/>',
   next: '<path d="M9.5 6.5 15 12l-5.5 5.5"/>',
 }

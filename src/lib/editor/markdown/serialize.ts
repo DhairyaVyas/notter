@@ -28,6 +28,7 @@
 import { Fragment, type Mark, type Node as PMNode } from '@tiptap/pm/model'
 import { startsWithEntity } from './entities'
 import { EMPTY_PARAGRAPH, parseMarkdown } from './parse'
+import { scanFormulas } from '../formula-scan'
 
 type Mode = 'p' | 'h' | 'cell'
 type LinkStyle = 'bare' | 'angle' | 'bracket'
@@ -105,6 +106,9 @@ function renderBlock(node: PMNode): string {
       return renderTable(node)
     case 'htmlBlock':
       return String(node.attrs.html ?? '')
+    case 'mathBlock':
+      // "$$", the formula as typed, "$$" (see formula-scan.ts).
+      return node.textContent ? `$$\n${node.textContent}\n$$` : '$$\n$$'
     default:
       return node.isTextblock ? renderParagraph(node) : renderBlocks(node)
   }
@@ -624,7 +628,7 @@ const isSpace = (c: string | undefined) => c !== undefined && c !== '\u00A0' && 
 const isAlnum = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c)
 
 function escapeText(text: string, esc: 0 | 1 | 2, before: string | undefined, inLink: boolean): string {
-  const keep = esc === 1 && !inLink ? noteLinkBrackets(text) : null
+  const keep = esc === 1 && !inLink ? keptAsWritten(text, before) : null
   let out = ''
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
@@ -641,6 +645,16 @@ function escapeText(text: string, esc: 0 | 1 | 2, before: string | undefined, in
     }
   }
   return out
+}
+
+/** Positions escaping level 1 leaves alone: [[link]] brackets and formulas ("$\{x\}$" must keep its backslashes). */
+function keptAsWritten(text: string, before: string | undefined): Set<number> | null {
+  let keep = noteLinkBrackets(text)
+  for (const f of scanFormulas(text, before)) {
+    keep ??= new Set()
+    for (let i = f.from; i < f.to; i++) keep.add(i)
+  }
+  return keep
 }
 
 /**
@@ -708,14 +722,30 @@ function escapeLineStarts(md: string): string {
     .join('\n')
 }
 
-/** Leading/trailing whitespace of a line is not content in Markdown; keep it as entities. */
+/**
+ * Leading/trailing whitespace of a line is not content in Markdown; keep it as
+ * entities. Except inside a "$$…$$" formula spanning lines, which is read back
+ * exactly as written (indented lines of an "aligned" formula stay indented).
+ */
 function encodeEdgeWhitespace(md: string): string {
-  return md
-    .split('\n')
-    .map((line) => {
+  const lines = md.split('\n')
+  // Line index -> which of its edges are inside a formula (1 = start, 2 = end).
+  const inside = new Map<number, number>()
+  if (lines.length > 1 && md.includes('$$')) {
+    const lineAt = (offset: number) => md.slice(0, offset).split('\n').length - 1
+    for (const f of scanFormulas(md)) {
+      if (!f.display) continue
+      const first = lineAt(f.from)
+      const last = lineAt(f.to)
+      for (let l = first; l <= last; l++) inside.set(l, (inside.get(l) ?? 0) | (l > first ? 1 : 0) | (l < last ? 2 : 0))
+    }
+  }
+  return lines
+    .map((line, index) => {
+      const keep = inside.get(index) ?? 0
       let out = line
-      if (/^[^\S\n]/.test(out)) out = `&#${out.charCodeAt(0)};${out.slice(1)}`
-      if (/[^\S\n]$/.test(out)) out = `${out.slice(0, -1)}&#${out.charCodeAt(out.length - 1)};`
+      if (!(keep & 1) && /^[^\S\n]/.test(out)) out = `&#${out.charCodeAt(0)};${out.slice(1)}`
+      if (!(keep & 2) && /[^\S\n]$/.test(out)) out = `${out.slice(0, -1)}&#${out.charCodeAt(out.length - 1)};`
       return out
     })
     .join('\n')
