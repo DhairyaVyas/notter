@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::csvtext::{self, LinkedTable};
 use crate::history::{HistoryStore, Reason, Seen};
 use crate::index::{Index, SearchHit};
 use crate::lock::{self, KeyInfo, KeySource, LockKey};
@@ -223,15 +224,19 @@ pub(crate) fn now_secs_ms() -> Millis {
     note::now_ms() / 1000 * 1000
 }
 
-/// Text for the search index. Locked notes: only the visible title, never
-/// anything from the encrypted part.
-fn index_text(fm: &FrontMatter, body: &str) -> String {
+/// Text for the search index: the body as plain text, then the rows of the
+/// CSV/TSV files it links (see crate::csvtext), which are also returned.
+/// Locked notes: only the visible title, never anything from the encrypted
+/// part or the files it links.
+fn index_text(root: &Path, path: &str, fm: &FrontMatter, body: &str) -> (String, Vec<LinkedTable>) {
     if fm.locked {
         let mut t = lock::title_of(fm, body);
         t.push('\n');
-        t
+        (t, Vec::new())
     } else {
-        note::plain_text(body)
+        let mut t = note::plain_text(body);
+        let tables = csvtext::append_linked_tables(root, path, body, &mut t);
+        (t, tables)
     }
 }
 
@@ -780,6 +785,11 @@ impl Library {
             }
         }
         self.history_scan_done(&changes.removed);
+        if !partial && !batch {
+            // Best effort: if it fails, a table's text is only missing from
+            // search until the next scan.
+            let _ = self.index_arrived_tables();
+        }
         Ok(changes)
     }
 
@@ -861,11 +871,54 @@ impl Library {
             // Changed by another program: keep the version it wrote.
             self.history_seen(&id, &f.path, &k.hash, text);
         }
-        self.index.upsert(&meta, &index_text(&fm, &parsed.body))?;
+        self.index_note(&meta, &fm, &parsed.body)?;
         self.index
             .set_links(&meta, &crate::links::of_note(&fm, &parsed.body))?;
         self.notes.insert(id.clone(), meta);
         Ok(Some(id))
+    }
+
+    /// Puts a note's text (and that of the tables it links) into the search index.
+    fn index_note(&self, meta: &NoteMeta, fm: &FrontMatter, body: &str) -> Result<()> {
+        let (text, tables) = index_text(&self.root, &meta.path, fm, body);
+        self.index.upsert(meta, &text)?;
+        self.index.set_tables(&meta.id, &tables)
+    }
+
+    /// Indexes again the notes linking a CSV/TSV file that wasn't there when
+    /// they were indexed but is now (sync can bring a note before the file it
+    /// links). Returns their ids. Cheap when nothing is missing.
+    pub fn index_arrived_tables(&mut self) -> Result<Vec<String>> {
+        let arrived: Vec<String> = self
+            .index
+            .missing_tables()?
+            .into_iter()
+            .filter(|f| self.abs(f).is_file())
+            .collect();
+        if arrived.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = self.index.notes_linking_tables(&arrived)?;
+        self.index.begin()?;
+        let result = (|| -> Result<()> {
+            for id in &ids {
+                let Some(meta) = self.notes.get(id) else {
+                    continue;
+                };
+                // Changed since it was indexed: the next scan indexes it anyway.
+                let Ok(text) = fs::read_to_string(self.abs(&meta.path)) else {
+                    continue;
+                };
+                if content_hash(&text) != meta.hash {
+                    continue;
+                }
+                let parsed = note::parse(&text);
+                self.index_note(meta, &parsed.fm, &parsed.body)?;
+            }
+            Ok(())
+        })();
+        self.index.commit()?;
+        result.map(|()| ids)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -934,7 +987,7 @@ impl Library {
         atomic_write(&abs, text.as_bytes())?;
         let md = fs::metadata(&abs)?;
         let meta = self.build_meta(id, path, fm, body, text, mtime_ms(&md), md.len());
-        self.index.upsert(&meta, &index_text(fm, body))?;
+        self.index_note(&meta, fm, body)?;
         self.index
             .set_links(&meta, &crate::links::of_note(fm, body))?;
         self.notes.insert(id.to_string(), meta.clone());

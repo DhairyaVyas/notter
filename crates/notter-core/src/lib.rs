@@ -10,6 +10,7 @@
 //! search, which is all small tools like `notter-mcp` need.
 
 pub mod archive;
+pub mod csvtext;
 pub mod fold;
 pub mod history;
 pub mod index;

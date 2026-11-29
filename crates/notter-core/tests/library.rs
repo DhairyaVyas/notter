@@ -271,6 +271,153 @@ fn attachments() {
     assert!(l.read_attachment("../secret").is_err());
 }
 
+// ---------------------------------------------------------------------------
+// CSV / TSV files linked from notes
+// ---------------------------------------------------------------------------
+
+fn search_ids(l: &Library, q: &str) -> Vec<String> {
+    l.search(q).unwrap().into_iter().map(|h| h.id).collect()
+}
+
+#[test]
+fn linked_csv_is_searchable_with_its_row_as_snippet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut l = lib(tmp.path());
+    let work = l.create_folder("", "Work").unwrap();
+    let m = l.create(&work, "# Q3 report\n\nFigures below.\n").unwrap();
+    let csv = "Region,Product,Amount\nNorth,Widgets,1200\n\"Zanzibar, East\",Gadgets,4521\n";
+    let link = l.save_attachment(&m.id, csv.as_bytes(), "csv").unwrap();
+    let m = l
+        .save_body(
+            &m.id,
+            &format!("# Q3 report\n\nFigures below.\n\n[sales.csv]({link})\n"),
+        )
+        .unwrap();
+    assert_eq!(m.preview, "Figures below. sales.csv", "preview unchanged");
+
+    let hits = l.search("zanzibar").unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, m.id);
+    assert!(!hits[0].title_match);
+    assert_eq!(
+        hits[0].snippet.as_deref(),
+        Some("Zanzibar, East · Gadgets · 4521")
+    );
+    assert_eq!(search_ids(&l, "4521 gadg"), vec![m.id.clone()]);
+    // A match in the note's own text still shows that line.
+    assert_eq!(
+        l.search("figures").unwrap()[0].snippet.as_deref(),
+        Some("Figures below.")
+    );
+
+    // Found in Recently Deleted too, and after restoring.
+    l.trash(&m.id).unwrap();
+    assert_eq!(search_ids(&l, "zanzibar"), vec![m.id.clone()]);
+    l.restore(&m.id).unwrap();
+    assert_eq!(search_ids(&l, "zanzibar"), vec![m.id.clone()]);
+
+    // Link removed: no longer found by the file's contents.
+    l.save_body(&m.id, "# Q3 report\n\nFigures below.\n")
+        .unwrap();
+    assert!(l.search("zanzibar").unwrap().is_empty());
+}
+
+#[test]
+fn linked_tsv_and_quoted_csv_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut l = lib(tmp.path());
+    let att = tmp.path().join("notes/_attachments");
+    fs::create_dir_all(&att).unwrap();
+    fs::write(
+        att.join("my data.TSV"),
+        "Code\tLabel\nK-7,X\tsemi;colon, \"kept\"\n",
+    )
+    .unwrap();
+    fs::write(
+        att.join("quoted.csv"),
+        "id;note\r\n1;\"multi\r\nline; with \"\"quotes\"\"\"\r\n",
+    )
+    .unwrap();
+    let m = l
+        .create(
+            "",
+            "# Mixed\n\n[a](<_attachments/my data.TSV> \"Data\")\n[q](./_attachments/quoted.csv)\n",
+        )
+        .unwrap();
+    // Tab-separated: commas and semicolons stay inside the cells.
+    let hits = l.search("k-7").unwrap();
+    assert_eq!(hits[0].id, m.id);
+    assert_eq!(
+        hits[0].snippet.as_deref(),
+        Some("K-7,X · semi;colon, \"kept\"")
+    );
+    // ";" detected from the first record; quoted line break and quotes.
+    let hits = l.search("multi line").unwrap();
+    assert_eq!(hits[0].id, m.id);
+    assert_eq!(
+        hits[0].snippet.as_deref(),
+        Some("1 · multi line; with \"quotes\"")
+    );
+}
+
+#[test]
+fn linked_tables_outside_the_notes_folder_are_ignored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut l = lib(tmp.path());
+    let outside = tmp.path().join("outside.csv");
+    fs::write(&outside, "secret,Quokka\n").unwrap();
+    let work = l.create_folder("", "Work").unwrap();
+    l.create(
+        &work,
+        "# Escapes\n\n[a](../../outside.csv) [b](<../../outside.csv>) [c](%2E%2E/%2E%2E/outside.csv)\n",
+    )
+    .unwrap();
+    l.create(
+        "",
+        &format!(
+            "# Absolute\n\n[a]({0}) [b](file://{0}) [c](https://example.com/outside.csv)\n",
+            outside.display()
+        ),
+    )
+    .unwrap();
+    // A link inside the notes folder that points out of it.
+    #[cfg(unix)]
+    {
+        let att = tmp.path().join("notes/_attachments");
+        fs::create_dir_all(&att).unwrap();
+        std::os::unix::fs::symlink(&outside, att.join("sneaky.csv")).unwrap();
+        l.create("", "# Symlink\n\n[s](_attachments/sneaky.csv)\n")
+            .unwrap();
+    }
+    assert!(l.search("quokka").unwrap().is_empty());
+    assert!(l.rescan().unwrap().is_empty());
+    assert!(l.search("quokka").unwrap().is_empty());
+}
+
+#[test]
+fn linked_table_arriving_later_is_indexed_by_the_next_scan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("data/index.sqlite");
+    let root = tmp.path().join("notes");
+    let id = {
+        let mut l = Library::open(&root, &db).unwrap();
+        l.create("", "# Later\n\n[data](_attachments/later.csv)\n")
+            .unwrap()
+            .id
+    };
+    fs::create_dir_all(root.join("_attachments")).unwrap();
+    fs::write(root.join("_attachments/later.csv"), "animal\nWombat\n").unwrap();
+
+    let mut l = Library::open(&root, &db).unwrap();
+    assert!(l.search("wombat").unwrap().is_empty());
+    assert!(
+        l.rescan().unwrap().is_empty(),
+        "the note itself didn't change"
+    );
+    assert_eq!(search_ids(&l, "wombat"), vec![id.clone()]);
+    assert_eq!(l.index_arrived_tables().unwrap(), Vec::<String>::new());
+}
+
 #[test]
 fn partial_scans_from_the_watcher() {
     use notter_core::library::{scan, scan_paths};
@@ -544,6 +691,32 @@ mod locked {
             l.read_locked(&m.id, &mut ring("right")).unwrap().body,
             SECRET
         );
+    }
+
+    #[test]
+    fn linked_tables_stay_out_of_search() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut l = lib(tmp.path());
+        let mut keys = ring("pw");
+        let m = l.create("", "# Accounts\n").unwrap();
+        let link = l
+            .save_attachment(&m.id, b"bank,balance\nOcelot Savings,9876\n", "csv")
+            .unwrap();
+        l.save_body(&m.id, &format!("# Accounts\n\n[balances.csv]({link})\n"))
+            .unwrap();
+        assert_eq!(l.search("ocelot").unwrap().len(), 1);
+
+        l.lock_note(&m.id, &mut keys).unwrap();
+        for q in ["ocelot", "9876", "balances"] {
+            assert!(l.search(q).unwrap().is_empty(), "{q} is searchable");
+        }
+        assert!(l.search("accounts").unwrap()[0].title_match);
+        // Scans (the file is still there) don't bring it back.
+        assert!(l.rescan().unwrap().is_empty());
+        assert!(l.search("ocelot").unwrap().is_empty());
+
+        l.remove_lock(&m.id, &mut keys).unwrap();
+        assert_eq!(l.search("ocelot").unwrap().len(), 1);
     }
 
     #[test]

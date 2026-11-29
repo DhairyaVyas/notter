@@ -176,7 +176,8 @@ the tray. (On Linux the tray needs `libayatana-appindicator3`, which most deskto
 - **CSV files (spreadsheets):** type `/csv` in a note (or Ctrl/⌘+/ → Import CSV…). A small file (up to 500
   rows and 20 columns) becomes an editable table in the note; a bigger one is attached instead. Click (or tap)
   an attached CSV to see it in a fast viewer: click a column name to sort, type to filter, and Insert as Table
-  to put the rows you see into the note.
+  to put the rows you see into the note. Search also finds what's inside attached CSV and TSV files (the first
+  2 MB of each), showing the matching row; locked notes are left out.
 - **Several notes at once:** Ctrl/⌘-click or Shift-click notes in the list, then move, pin or delete them together.
 - **Favourite folders:** right-click a folder → Add to Favourites.
 - **Text size, font and line width:** Settings → Editor.

@@ -11,12 +11,15 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::Result;
+use crate::csvtext::LinkedTable;
 use crate::fold::{fold, fold_with_map};
 use crate::library::NoteMeta;
 use crate::links::{self, Backlink, NoteLinks, OutgoingLink, TagCount};
 
 // 3: note links and tags (note_tags, note_links).
-const SCHEMA_VERSION: &str = "4";
+// 5: text of linked CSV/TSV files in `body` (note_tables). A new version wipes
+//    the index, so existing notes are indexed again once.
+const SCHEMA_VERSION: &str = "5";
 
 pub struct Index {
     conn: Connection,
@@ -76,7 +79,8 @@ impl Index {
                  DROP TABLE IF EXISTS notes;
                  DROP TABLE IF EXISTS folders;
                  DROP TABLE IF EXISTS note_tags;
-                 DROP TABLE IF EXISTS note_links;",
+                 DROP TABLE IF EXISTS note_links;
+                 DROP TABLE IF EXISTS note_tables;",
             )?;
         }
         conn.execute_batch(
@@ -134,9 +138,20 @@ impl Index {
              ) WITHOUT ROWID;
              CREATE INDEX IF NOT EXISTS note_links_target ON note_links(target);
              CREATE INDEX IF NOT EXISTS notes_title_f ON notes(title_f);
+             -- CSV/TSV files a note links (see crate::csvtext): `file` is the
+             -- path in the notes folder, `found` whether it was there when the
+             -- note was indexed (so that its text is in notes.body).
+             CREATE TABLE IF NOT EXISTS note_tables(
+                note INTEGER NOT NULL,
+                file TEXT NOT NULL,
+                found INTEGER NOT NULL,
+                PRIMARY KEY(note, file)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS note_tables_file ON note_tables(file);
              CREATE TRIGGER IF NOT EXISTS notes_links_ad AFTER DELETE ON notes BEGIN
                 DELETE FROM note_tags WHERE note = old.rowid;
                 DELETE FROM note_links WHERE note = old.rowid;
+                DELETE FROM note_tables WHERE note = old.rowid;
              END;",
         )?;
         conn.execute(
@@ -191,7 +206,8 @@ impl Index {
         Ok((notes, folders))
     }
 
-    /// Inserts or updates one note. `plain` is the body as plain text.
+    /// Inserts or updates one note. `plain` is the body as plain text (plus
+    /// the rows of the tables it links, see [`Index::set_tables`]).
     pub fn upsert(&self, m: &NoteMeta, plain: &str) -> Result<()> {
         let mut stmt = self.conn.prepare_cached(
             "INSERT INTO notes(id, path, folder, title, preview, created, updated, pinned, deleted, math, mtime, size, hash, body, title_f, body_f, locked, flags)
@@ -333,13 +349,14 @@ impl Index {
         let mut hits = Vec::new();
         let mut body_stmt = self
             .conn
-            .prepare_cached("SELECT body FROM notes WHERE rowid=?1")?;
+            .prepare_cached("SELECT body, body_f FROM notes WHERE rowid=?1")?;
         for (i, row) in rows.enumerate() {
             let (rowid, id, title_match) = row?;
             // Only the first results need a snippet (the list shows previews otherwise).
             let snippet = if i < snippets {
-                let body: String = body_stmt.query_row([rowid], |r| r.get(0))?;
-                make_snippet(&body, &terms)
+                let (body, folded): (String, String) =
+                    body_stmt.query_row([rowid], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                make_snippet(&body, &folded, &terms)
             } else {
                 None
             };
@@ -357,6 +374,49 @@ impl Index {
         Ok(self
             .conn
             .query_row("SELECT count(*) FROM notes", [], |r| r.get(0))?)
+    }
+
+    /// Replaces the CSV/TSV files stored for note `id` (call after
+    /// [`Index::upsert`], with the files whose text went into it).
+    pub fn set_tables(&self, id: &str, tables: &[LinkedTable]) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "DELETE FROM note_tables WHERE note = (SELECT rowid FROM notes WHERE id = ?1)",
+            )?
+            .execute([id])?;
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT OR IGNORE INTO note_tables(note, file, found)
+             SELECT rowid, ?2, ?3 FROM notes WHERE id = ?1",
+        )?;
+        for t in tables {
+            stmt.execute(params![id, t.path, t.found as i64])?;
+        }
+        Ok(())
+    }
+
+    /// Linked CSV/TSV files that weren't there when their notes were indexed.
+    pub fn missing_tables(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT DISTINCT file FROM note_tables WHERE found = 0")?;
+        let files = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        Ok(files)
+    }
+
+    /// Notes linking any of `files` (paths in the notes folder).
+    pub fn notes_linking_tables(&self, files: &[String]) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT n.id FROM note_tables t JOIN notes n ON n.rowid = t.note WHERE t.file = ?1",
+        )?;
+        let mut ids = std::collections::BTreeSet::new();
+        for f in files {
+            for id in stmt.query_map([f], |r| r.get::<_, String>(0))? {
+                ids.insert(id?);
+            }
+        }
+        Ok(ids.into_iter().collect())
     }
 }
 
@@ -534,9 +594,15 @@ fn escape_like(s: &str) -> String {
 }
 
 /// Picks the body line containing the first match and trims it around the match.
-fn make_snippet(body: &str, terms: &[&str]) -> Option<String> {
+/// `body_f` is `fold(body)`, which has the same lines: lines without a match
+/// are skipped there without folding them again (bodies with linked tables
+/// can have many thousands of lines).
+fn make_snippet(body: &str, body_f: &str, terms: &[&str]) -> Option<String> {
     // The first line is the title, which the list already shows.
-    for line in body.lines().skip(1) {
+    for (line, line_f) in body.lines().zip(body_f.lines()).skip(1) {
+        if !terms.iter().any(|t| line_f.contains(t)) {
+            continue;
+        }
         let (folded, map) = fold_with_map(line);
         let Some(pos) = terms.iter().filter_map(|t| folded.find(t)).min() else {
             continue;
@@ -636,6 +702,22 @@ mod tests {
             Some("We should visit the Musée d'Orsay on Sunday")
         );
         assert!(!hits[0].title_match);
+    }
+
+    #[test]
+    fn snippet_from_deep_in_a_long_body() {
+        // Like a note with a linked table: thousands of lines after the text.
+        let idx = Index::open_in_memory("x").unwrap();
+        let mut plain = String::from("Sales\nİstanbul office\n");
+        for i in 0..3000 {
+            plain.push_str(&format!("Row {i} · Ærø · {}\n", i * 3));
+        }
+        plain.push_str("Zoë Šmidt · Crème · 42\n");
+        idx.upsert(&meta("a", "Sales", 1), &plain).unwrap();
+        let hits = idx.search("smidt creme", 10, 10).unwrap();
+        assert_eq!(hits[0].snippet.as_deref(), Some("Zoë Šmidt · Crème · 42"));
+        let hits = idx.search("istanbul", 10, 10).unwrap();
+        assert_eq!(hits[0].snippet.as_deref(), Some("İstanbul office"));
     }
 
     #[test]

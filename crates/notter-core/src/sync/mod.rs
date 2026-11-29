@@ -1633,13 +1633,21 @@ impl SyncEngine {
             .buffer_unordered(PARALLEL)
             .collect()
             .await;
+        let mut got_tables = false;
         for item in got {
             if let Some((name, bytes)) = item? {
                 // Bad names from the manifest are skipped, not fatal.
                 if lock(lib).write_attachment(&name, &bytes).is_ok() {
                     report.downloaded += 1;
+                    got_tables |= crate::csvtext::is_table_name(&name);
                 }
             }
+        }
+        if got_tables {
+            // Notes written above were indexed before the CSV/TSV files they
+            // link were here: index them again so search finds what's in the
+            // tables. Best effort (otherwise the next scan does it).
+            let _ = lock(lib).index_arrived_tables();
         }
         let uploads: Vec<String> = local_atts.difference(&remote_atts).cloned().collect();
         let sent: Vec<Result<Option<String>>> = stream::iter(uploads)
