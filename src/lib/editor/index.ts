@@ -35,6 +35,7 @@ import { acceptGhost, mathPlugin, setMathEnabled as dispatchMathEnabled, type Ev
 import { parseMarkdown, serializeMarkdown } from './markdown'
 import { createNoteLinks, type NoteLinkOptions } from './notelinks'
 import { extractOutline, headingDOM, sameOutline, scrollToTop, type OutlineItem } from './outline'
+import { createReminders } from './reminders'
 import { progressiveSelectAll, type SelectAllMode } from './selectall'
 import { createSlash, DEFAULT_SLASH_OPTIONS, type SlashOptions } from './slash'
 import { selectCellAt, tableCommand, tableInfo, tableNode, type TableAction, type TableInfo } from './tables'
@@ -58,6 +59,8 @@ export type { NoteLinkOptions, NoteSuggestion } from './notelinks'
 // Keys for matching note titles and tags exactly like the core does
 // (case-, accent- and spacing-insensitive): e.g. the app's title Set for `linkExists`.
 export { isLinkableTitle, tagKey, titleKey as noteLinkKey } from './linkscan'
+// Reminder labels for lists outside the editor (the sidebar's Reminders).
+export { countdownLabel, parseDue, reminderLabel, scanWhen } from './whenscan'
 
 export interface EditorOptions {
   element: HTMLElement
@@ -97,6 +100,8 @@ export interface EditorOptions {
   openTag?: (tag: string) => void
   /** Tags (without "#") for the "#" popup (at most 8 shown). Without it, "#" shows no popup. */
   suggestTags?: (query: string) => string[]
+  /** A reminder (⏰) was set or changed with the date picker (/remind or a click on one). */
+  onReminderSet?: () => void
 }
 
 export interface ActiveState {
@@ -189,11 +194,17 @@ export function createEditor(opts: EditorOptions): NotterEditor {
   const listeners = new Set<() => void>()
   const notify = () => listeners.forEach((cb) => cb())
 
+  const reminders = createReminders({
+    options: () => ({ weekStartsOn: slashOptions.weekStartsOn, timeFormat: slashOptions.timeFormat }),
+    onReminderSet: () => opts.onReminderSet?.(),
+  })
+
   const slash = createSlash({
     options: () => slashOptions,
     onLinkRequest: opts.onLinkRequest,
     onImageRequest: opts.onImageRequest,
     onCsvRequest: opts.onCsvRequest,
+    openWhen: (kind) => reminders.open(kind),
   })
 
   let linkOptions: NoteLinkOptions = {
@@ -235,6 +246,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       behaviour,
       slash.extension,
       noteLinks.extension,
+      reminders.extension,
     ],
     editorProps: {
       attributes: { class: 'notter-editor', spellcheck: 'true', autocapitalize: 'sentences' },
@@ -417,11 +429,15 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       if (!on) {
         slash.close()
         noteLinks.close()
+        reminders.close()
       }
       if (editor.isEditable !== on) editor.setEditable(on, false)
     },
     setSlashOptions: (o) => {
+      const timeFormat = slashOptions.timeFormat
       slashOptions = normalizeSlashOptions(o)
+      // Reminder chips show the time in the chosen format.
+      if (slashOptions.timeFormat !== timeFormat) reminders.refresh()
     },
     setLinkOptions: (o) => {
       linkOptions = { ...linkOptions, ...o }

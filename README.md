@@ -56,6 +56,9 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Add and delete table rows and columns (table button, right-click, `/row`, `/column`) | 0.3 | ✅ | ✅ | ✅ | ✅ table button |
 | Wide tables scroll sideways | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | Click or tap a math result to keep it (phones have no Tab key) | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| Reminders in notes (`/remind`, `⏰ 2026-12-01 09:00`), a Reminders list, `has:reminder` | 0.4 | ✅ | ✅ | ✅ | ✅ |
+| Reminder notifications | 0.4 | ✅ while Notter runs (also in the tray) | ✅ while Notter runs (also in the menu bar) | ✅ while Notter runs | ✅ also when Notter is closed |
+| Countdowns (`/countdown`, `⏳ 2026-12-25` shows "in 26 days") | 0.4 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -154,13 +157,34 @@ Download the file for your system from the **Releases** page of this repository.
 - **Link notes:** type `[[` (or `/note`) and pick a note (or type a new title). Ctrl/⌘+click a link to open it. Under each note,
   **Linked from** lists the notes that link to it. Renaming a note updates the links to it.
 - **Tags:** write `#idea`, `#work/meetings` anywhere in a note. Tags appear in the sidebar; click one to see its notes.
-- **Search filters:** `in:Work`, `#idea`, `is:pinned`, `is:locked`, `has:todo`, `has:image`, `has:attachment`,
+- **Search filters:** `in:Work`, `#idea`, `is:pinned`, `is:locked`, `has:todo`, `has:image`, `has:attachment`, `has:reminder`,
   `edited:week`, `created:2026-11`, and `-` to exclude (`-in:Archive`). Click the search box to see them all
   (the ↓ and ↑ keys move through them, Enter picks one).
 - **Where search looks:** the search box searches the folder (or tag) that's open; "Search All Notes" under it,
   or Ctrl+Shift+F (Mac: ⌘⇧F), searches everything.
 - **Smart search (optional):** Settings → AI → Smart search → Turn On (a one-time 31 MB download). Searches then also
   show notes with a **similar meaning** ("ideas for the trip" finds "Lisbon plans"). Runs offline on your device.
+
+### Reminders and countdowns
+- **Set a reminder:** type `/remind` in a note, pick the day and the time (click a time, use − / +, or type it, e.g.
+  `1730`), then **Set**. The note gets a line like `⏰ 2026-12-01 09:00`, shown as a chip **⏰ Tue 1 Dec, 9:00**
+  (red once it's overdue). You can also type that text yourself (24-hour time; without a time it's 9:00).
+  Click (or tap) the chip to change the time or **Remove** it.
+- **To-dos:** put the reminder on a checklist item (`- [ ] Call the dentist ⏰ 2026-12-01 09:00`); ticking the box
+  turns the reminder off.
+- **Notifications:** the note's title and the reminder's line pop up at that time.
+  - Windows, Mac, Linux: while Notter is running, also when it's only in the tray / menu bar (closing the window
+    keeps it running; turn on **Open Notter when you sign in** in Settings → General so it's always there).
+    Reminders that went off while Notter was closed pop up when it starts, marked "Missed" (up to a day late).
+    Click the notification to open the note. Mac: if none appear, allow Notter in System Settings → Notifications.
+  - Android: the phone shows them on time, also when Notter is closed or the phone is asleep, and again after a
+    restart. The first time you set a reminder, Android asks to allow notifications. Tap one to open its note.
+  - Each device notifies on its own (a reminder synced to your phone and your PC pops up on both). Turn them off in
+    Settings → General → Reminders. Locked notes never notify (their text is encrypted).
+- **Reminders list:** **Reminders** in the sidebar lists the notes with reminders, soonest first (overdue ones at
+  the top); the number is how many are still to come. Search with `has:reminder`.
+- **Countdowns:** type `/countdown` and pick a day: `⏳ 2026-12-25` shows as **⏳ 25 Dec · in 26 days** (then "today",
+  "3 days ago").
 
 ### Version history
 Every note keeps earlier versions: ••• → **Version History…** shows them with a preview; **Restore** puts one back
@@ -291,7 +315,7 @@ and are also saved as GitHub secrets. **Copy that folder somewhere safe** (a pas
 | App shell (windows, installers, Android) | [Tauri 2](https://v2.tauri.app) | `src-tauri/` |
 | Screens and editor | Svelte 5 + TypeScript + Vite, TipTap editor | `src/` |
 | Storage, search, sync, math | Rust library `notter-core` (no UI code) | `crates/notter-core/` |
-| Android extras (share sheet, folder import) | Kotlin | `src-tauri/gen/android/app/src/main/java/` |
+| Android extras (share sheet, folder import, reminder alarms) | Kotlin | `src-tauri/gen/android/app/src/main/java/` |
 | Release builds | GitHub Actions + tauri-action | `.github/workflows/release.yml` |
 
 ### One-time setup (Ubuntu, including WSL on Windows)

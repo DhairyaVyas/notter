@@ -77,6 +77,8 @@ export interface SlashHost {
   onLinkRequest?: () => void
   onImageRequest?: () => void
   onCsvRequest?: () => void
+  /** /remind and /countdown: the picker that inserts one at the caret (reminders.ts). */
+  openWhen?: (kind: 'reminder' | 'countdown') => void
 }
 
 // --------------------------------------------------------------- commands
@@ -340,6 +342,29 @@ const BUILT_INS: SlashCommand[] = [
     icon: 'yesterday',
     inline: true,
     run: textCommand((o) => formatDate(dayOffset(-1), o.dateFormat)),
+  }),
+  cmd({
+    name: 'remind',
+    label: 'Reminder…',
+    group: 'Date & time',
+    icon: 'alarm',
+    aliases: ['reminder', 'alarm'],
+    inline: true,
+    run: ({ editor, host }, range) => {
+      removeQuery(editor, range, false).run()
+      host.openWhen?.('reminder')
+    },
+  }),
+  cmd({
+    name: 'countdown',
+    label: 'Countdown…',
+    group: 'Date & time',
+    icon: 'hourglass',
+    inline: true,
+    run: ({ editor, host }, range) => {
+      removeQuery(editor, range, false).run()
+      host.openWhen?.('countdown')
+    },
   }),
 ]
 

@@ -52,6 +52,8 @@ const ICONS = {
   tag: '<path d="M10 4 8 20M16 4l-2 16M4.5 9h15M3.5 15h15"/>',
   prev: '<path d="M14.5 6.5 9 12l5.5 5.5"/>',
   next: '<path d="M9.5 6.5 15 12l-5.5 5.5"/>',
+  alarm: '<circle cx="12" cy="13" r="7"/><path d="M12 9.5V13l2.5 1.5M4.5 5.5l3-2.5M19.5 5.5l-3-2.5"/>',
+  hourglass: '<path d="M7 3.5h10M7 20.5h10M8 3.5v3a4 4 0 0 0 8 0v-3M8 20.5v-3a4 4 0 0 1 8 0v3"/>',
 }
 
 export type IconName = keyof typeof ICONS
@@ -77,6 +79,11 @@ export function placePopup(el: HTMLElement, view: EditorView, pos: number, shrin
   } catch {
     rect = view.dom.getBoundingClientRect()
   }
+  placePopupAt(el, rect, shrink)
+}
+
+/** Like placePopup, next to a rectangle on screen (e.g. a chip that was clicked). */
+export function placePopupAt(el: HTMLElement, rect: { left: number; top: number; bottom: number }, shrink: boolean) {
   const margin = 8
   const gap = 6
   const vv = window.visualViewport
@@ -240,22 +247,67 @@ export interface DatePickerOptions {
   onCancel: () => void
   /** For tests. */
   today?: Date
+  /** The day shown and selected at first (default: today). */
+  initial?: Date
+  /**
+   * Pick a time too (reminders), starting at `hour`:`minute`, shown with
+   * `format` (dateformat.ts tokens). A click on a day then only selects it;
+   * the "Set" button or Enter picks. Typing digits sets the time ("930" is
+   * 9:30, "1745" 17:45), + and - move it by 15 minutes.
+   */
+  time?: { hour: number; minute: number; format: string }
+  /** Shows a "Remove" button (changing a reminder or countdown that's there). */
+  onRemove?: () => void
+  /** Label of the picker (default "Choose a date"). */
+  label?: string
 }
 
-/** A compact month calendar. The active day starts at today. */
+/** Times offered as one-click buttons when a time is picked too. */
+const TIME_PRESETS: [number, number][] = [
+  [9, 0],
+  [12, 0],
+  [18, 0],
+  [21, 0],
+]
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+/** Typed digits as a time: "9" 9:00, "93" 9:30, "930" 9:30, "1745" 17:45; null if it can't be one. */
+export function typedTime(digits: string): [number, number] | null {
+  const n = (from: number, to = from + 1) => Number(digits.slice(from, to))
+  const ok = (h: number, m: number): [number, number] | null => (h < 24 && m < 60 ? [h, m] : null)
+  switch (digits.length) {
+    case 1:
+      return ok(n(0), 0)
+    case 2:
+      return ok(n(0, 2), 0) ?? ok(n(0), n(1) * 10)
+    case 3:
+      return ok(n(0), n(1, 3)) ?? ok(n(0, 2), n(2) * 10)
+    case 4:
+      return ok(n(0, 2), n(2, 4))
+    default:
+      return null
+  }
+}
+
+/** A compact month calendar (optionally with a time). The active day starts at today. */
 export class DatePicker {
   readonly el: HTMLDivElement
   private active: Date
   private readonly today: Date
   private readonly title: HTMLElement
   private readonly grid: HTMLElement
+  private minutes = 0
+  private typed = ''
+  private timeValue: HTMLElement | null = null
 
   constructor(private options: DatePickerOptions) {
     this.today = startOfDay(options.today ?? new Date())
-    this.active = this.today
+    this.active = options.initial ? startOfDay(options.initial) : this.today
+    if (options.time) this.minutes = options.time.hour * 60 + options.time.minute
     this.el = popup('notter-date-picker')
     this.el.setAttribute('role', 'dialog')
-    this.el.setAttribute('aria-label', 'Choose a date')
+    this.el.setAttribute('aria-label', options.label ?? 'Choose a date')
 
     const head = document.createElement('div')
     head.className = 'notter-date-head'
@@ -271,17 +323,34 @@ export class DatePicker {
     const foot = document.createElement('div')
     foot.className = 'notter-date-foot'
     const todayButton = this.button('notter-date-today', 'Today')
-    todayButton.addEventListener('click', () => this.options.onPick(this.today))
+    todayButton.addEventListener('click', () => (options.time ? this.go(this.today) : this.options.onPick(this.today)))
     foot.append(todayButton)
 
     this.grid.addEventListener('click', (event) => {
       const cell = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-date]') : null
       if (!cell) return
       const [y, m, d] = cell.dataset.date!.split('-').map(Number)
-      this.options.onPick(new Date(y, m - 1, d))
+      // With a time, a click only selects the day ("Set" picks).
+      if (options.time) this.go(new Date(y, m - 1, d))
+      else this.options.onPick(new Date(y, m - 1, d))
     })
 
-    this.el.append(head, this.grid, foot)
+    this.el.append(head, this.grid)
+    if (options.time) this.el.append(this.timeRow(options.time.format))
+    if (options.time || options.onRemove) {
+      foot.classList.add('has-actions')
+      if (options.onRemove) {
+        const remove = this.button('notter-date-remove', 'Remove')
+        remove.addEventListener('click', () => this.options.onRemove?.())
+        foot.prepend(remove)
+      }
+      if (options.time) {
+        const set = this.button('notter-date-set', 'Set')
+        set.addEventListener('click', () => this.options.onPick(this.picked))
+        foot.append(set)
+      }
+    }
+    this.el.append(foot)
     this.render()
   }
 
@@ -289,9 +358,95 @@ export class DatePicker {
     return this.active
   }
 
+  /** The selected day, at the selected time (when picking a time). */
+  get picked(): Date {
+    const d = new Date(this.active)
+    d.setHours(Math.floor(this.minutes / 60), this.minutes % 60, 0, 0)
+    return d
+  }
+
+  /** "Time [-] 9:00 [+]" and buttons for common times. */
+  private timeRow(format: string): HTMLElement {
+    const row = document.createElement('div')
+    row.className = 'notter-date-time'
+    const label = document.createElement('span')
+    label.className = 'notter-date-time-label'
+    label.textContent = 'Time'
+    const step = (sign: 1 | -1, text: string, aria: string) => {
+      const b = this.button('notter-date-step', text)
+      b.setAttribute('aria-label', aria)
+      b.addEventListener('click', () => this.stepTime(sign))
+      return b
+    }
+    this.timeValue = document.createElement('span')
+    this.timeValue.className = 'notter-date-time-value'
+    this.timeValue.setAttribute('aria-live', 'polite')
+    const presets = document.createElement('div')
+    presets.className = 'notter-date-presets'
+    for (const [h, m] of TIME_PRESETS) {
+      const b = this.button('notter-date-preset', formatDate(new Date(2000, 0, 1, h, m), format))
+      b.dataset.time = `${pad2(h)}:${pad2(m)}`
+      b.addEventListener('click', () => this.setTime(h * 60 + m))
+      presets.append(b)
+    }
+    const line = document.createElement('div')
+    line.className = 'notter-date-time-line'
+    line.append(label, step(-1, '−', '15 minutes earlier'), this.timeValue, step(1, '+', '15 minutes later'))
+    row.append(line, presets)
+    return row
+  }
+
+  private setTime(minutes: number) {
+    this.minutes = ((minutes % 1440) + 1440) % 1440
+    this.renderTime()
+  }
+
+  /** ±15 minutes, to the quarter hour. */
+  private stepTime(sign: 1 | -1) {
+    this.typed = ''
+    const base = sign > 0 ? Math.floor(this.minutes / 15) * 15 : Math.ceil(this.minutes / 15) * 15
+    this.setTime(base + sign * 15)
+  }
+
+  private renderTime() {
+    const format = this.options.time?.format ?? 'HH:mm'
+    if (this.timeValue) this.timeValue.textContent = formatDate(this.picked, format)
+    for (const b of this.el.querySelectorAll<HTMLElement>('.notter-date-preset')) {
+      b.classList.toggle('is-active', b.dataset.time === `${pad2(Math.floor(this.minutes / 60))}:${pad2(this.minutes % 60)}`)
+    }
+  }
+
+  /** Digits, Backspace, + and - change the time. */
+  private timeKey(event: KeyboardEvent): boolean {
+    if (/^[0-9]$/.test(event.key)) {
+      const next = this.typed.length >= 4 ? event.key : this.typed + event.key
+      const t = typedTime(next) ?? typedTime(event.key)
+      if (!t) return true
+      this.typed = typedTime(next) ? next : event.key
+      this.setTime(t[0] * 60 + t[1])
+      return true
+    }
+    if (event.key === 'Backspace' && this.typed) {
+      this.typed = this.typed.slice(0, -1)
+      const t = this.typed ? typedTime(this.typed) : null
+      if (t) this.setTime(t[0] * 60 + t[1])
+      return true
+    }
+    if (event.key === '+' || event.key === '=') {
+      this.stepTime(1)
+      return true
+    }
+    if (event.key === '-') {
+      this.stepTime(-1)
+      return true
+    }
+    return false
+  }
+
   /** Keys forwarded by the editor while the picker is open. Returns true when handled. */
   onKeyDown(event: KeyboardEvent): boolean {
     if (event.ctrlKey || event.metaKey || event.altKey) return false
+    if (this.options.time && this.timeKey(event)) return true
     switch (event.key) {
       case 'ArrowLeft':
         return this.go(addDays(this.active, -1))
@@ -308,7 +463,7 @@ export class DatePicker {
       case 'Home':
         return this.go(this.today)
       case 'Enter':
-        this.options.onPick(this.active)
+        this.options.onPick(this.options.time ? this.picked : this.active)
         return true
       case 'Escape':
         event.stopPropagation() // just close the picker, nothing else
@@ -383,5 +538,6 @@ export class DatePicker {
       cells.push(b)
     }
     this.grid.replaceChildren(...cells)
+    this.renderTime()
   }
 }

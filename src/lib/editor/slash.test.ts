@@ -250,6 +250,8 @@ describe('when the menu opens', () => {
       'Date and time',
       'Tomorrow',
       'Yesterday',
+      'Reminder…',
+      'Countdown…',
     ])
     key(view, { key: 'Escape' })
     expect(editor.getMarkdown()).toBe('| a | b |\n| --- | --- |\n| 1 / | 2 |\n')

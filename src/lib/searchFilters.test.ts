@@ -58,4 +58,15 @@ describe('matching', () => {
     expect(f('is:locked')).toBe(false)
     expect(f('has:todo')).toBe(true) // unknown content flags don't exclude
   })
+
+  it('has:reminder finds notes with a reminder not ticked off', () => {
+    const q = parseQuery('dentist has:reminder', NOW)
+    expect(q.text).toBe('dentist')
+    expect(q.filters).toEqual([{ kind: 'has', what: 'reminder', not: false }])
+    const bits: Record<string, number> = { reminder: 32 }
+    const ctx = (flags: number) => ({ has: (_id: string, what: string) => (flags & (bits[what] ?? 0)) !== 0 })
+    expect(matchesFilters(note({}), q.filters, ctx(32))).toBe(true)
+    expect(matchesFilters(note({}), q.filters, ctx(1))).toBe(false)
+    expect(matchesFilters(note({}), parseQuery('-has:reminder', NOW).filters, ctx(32))).toBe(false)
+  })
 })

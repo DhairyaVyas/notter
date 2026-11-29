@@ -82,8 +82,8 @@ const blockTexts = new WeakMap<PMNode, BlockText>()
 /** For tooltips: the key that opens links with a click. */
 const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
 
-/** The textblock's text, with inline code and Markdown links as BREAK and inline objects as OBJECT. */
-function blockText(block: PMNode): BlockText {
+/** The textblock's text, with inline code and Markdown links as BREAK and inline objects as OBJECT (also used by reminders.ts). */
+export function blockText(block: PMNode): BlockText {
   let cached = blockTexts.get(block)
   if (cached) return cached
   let text = ''

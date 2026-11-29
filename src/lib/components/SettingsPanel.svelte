@@ -7,6 +7,7 @@
   import CaptureSettings from './CaptureSettings.svelte'
   import Icon from './Icon.svelte'
   import LockSettings from './LockSettings.svelte'
+  import ReminderSettings from './ReminderSettings.svelte'
 
   const tabs: { id: SettingsTab; label: string; icon: string }[] = [
     { id: 'general', label: 'General', icon: 'gear' },
@@ -199,6 +200,8 @@
         {/if}
 
         <CaptureSettings />
+
+        <ReminderSettings />
 
         <section>
           <h3>Appearance</h3>

@@ -115,6 +115,7 @@
         const f = fold(q)
         return store.tags.map((t) => t.tag).filter((t) => fold(t).startsWith(f)).slice(0, 8)
       },
+      onReminderSet: () => store.reminderSet(),
     })
     editor.setEditable(d.deleted == null)
     store.activeEditor = editor

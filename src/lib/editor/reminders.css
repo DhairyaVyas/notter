@@ -1,0 +1,156 @@
+/* Reminders (⏰) and countdowns (⏳): see reminders.ts. The text in the note is
+   unchanged; away from the caret it is hidden and a chip shows it. */
+
+.notter-editor .notter-when-raw {
+  display: none;
+}
+.notter-editor .notter-when-raw.is-editing {
+  display: inline;
+  border-radius: 4px;
+  background: rgba(217, 119, 43, 0.1);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.notter-editor .notter-when {
+  display: inline-block;
+  margin: 0 1px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: rgba(217, 119, 43, 0.12);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 0.9em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+  white-space: nowrap;
+  vertical-align: baseline;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms ease;
+}
+@media (hover: hover) {
+  .notter-editor .notter-when:hover {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+}
+.notter-editor[contenteditable='false'] .notter-when {
+  cursor: default;
+}
+
+/* Gone off and not ticked off. */
+.notter-editor .notter-when.is-overdue {
+  background: color-mix(in srgb, var(--danger, #d6453d) 12%, transparent);
+  color: var(--danger, #d6453d);
+}
+/* On a ticked checklist item: muted, like its text. */
+.notter-editor .notter-when.is-done {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+/* A countdown to a day that has passed. */
+.notter-editor .notter-when.is-past {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-muted);
+}
+.notter-editor .notter-when-countdown.is-today {
+  font-weight: 700;
+}
+
+/* The date picker's time row (reminders). */
+.notter-date-time {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.notter-date-time-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.notter-date-time-label {
+  flex: 1;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.notter-date-step {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--text-muted);
+  font-size: 17px;
+  line-height: 1;
+}
+.notter-date-time-value {
+  min-width: 64px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.notter-date-presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin-top: 6px;
+}
+.notter-date-preset {
+  padding: 4px 0;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.notter-date-preset.is-active {
+  background: var(--accent);
+  box-shadow: none;
+  color: #fff;
+}
+.notter-date-foot.has-actions {
+  justify-content: space-between;
+  gap: 6px;
+}
+.notter-date-set,
+.notter-date-remove {
+  padding: 5px 14px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.notter-date-set {
+  margin-left: auto;
+  background: var(--accent);
+  color: #fff;
+}
+.notter-date-remove {
+  color: var(--danger, #d6453d);
+}
+@media (hover: hover) {
+  .notter-date-step:hover,
+  .notter-date-preset:not(.is-active):hover,
+  .notter-date-remove:hover {
+    background: var(--hover, rgba(127, 127, 127, 0.12));
+  }
+}
+@media (pointer: coarse) {
+  .notter-date-step {
+    width: 40px;
+    height: 40px;
+  }
+  .notter-date-preset {
+    padding: 8px 0;
+  }
+  .notter-date-set,
+  .notter-date-remove,
+  .notter-date-today {
+    padding: 9px 16px;
+  }
+}

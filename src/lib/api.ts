@@ -64,6 +64,8 @@ export interface Settings {
   keepRunning: boolean
   /** Desktop: start Notter hidden in the tray at sign-in (only with keepRunning). */
   openAtLogin: boolean
+  /** Reminders (⏰ in a note) pop up as system notifications. */
+  reminderNotifications: boolean
 }
 
 export interface Snippet {
@@ -92,7 +94,8 @@ export interface NoteMeta {
    *  Open it with `api.readLockedNote`, save with `api.saveLockedNote`
    *  (`api.saveNote` refuses locked notes). */
   locked: boolean
-  /** Content markers for has: filters (1 checklist, 2 unticked item, 4 image, 8 web link, 16 attachment). */
+  /** Content markers for has: filters (1 checklist, 2 unticked item, 4 image, 8 web link, 16 attachment,
+   *  32 a reminder not ticked off). */
   flags: number
 }
 
@@ -231,6 +234,34 @@ export interface DeletedNoteWithHistory {
   locked: boolean
   versions: number
 }
+/** A reminder (`⏰ 2026-12-01 09:00` in a note) not ticked off yet. */
+export interface Reminder {
+  /** The note's id. */
+  id: string
+  title: string
+  folder: string
+  /** Local date and time, "2026-12-01 09:00". */
+  due: string
+  /** A time was written (otherwise it goes off at 9:00). */
+  timed: boolean
+  /** Its line as plain text. */
+  text: string
+  done: boolean
+}
+
+/** Whether reminders can pop up on this device. */
+export interface NotificationPermission {
+  /** Always true on desktop (the system settings can still turn them off). */
+  granted: boolean
+  /** Android: `api.openNotificationSettings` opens the system's settings for Notter. */
+  canOpenSettings: boolean
+}
+
+/** Desktop: a reminder notification was clicked; the payload is the note's id. */
+export const OPEN_NOTE_EVENT = 'open-note'
+/** Android: a reminder notification was tapped while Notter runs (call `api.takeReminderTap`). */
+export const REMINDER_TAP_EVENT = 'reminder-tapped'
+
 /** The Quick Note shortcut (desktop), for Settings. */
 export interface CaptureStatus {
   /** This device has system-wide shortcuts (false on Android). */
@@ -406,6 +437,15 @@ export const api = {
   captureClose: (savedId?: string) => call<void>('capture_close', { savedId: savedId ?? null }),
   /** Android: saves text shared from other apps as notes and returns them (each share once). */
   takeShare: () => call<NoteMeta[]>('take_share'),
+  // Reminders.
+  /** Reminders not ticked off yet, soonest first (notes in Recently Deleted and locked notes have none). */
+  listReminders: () => call<Reminder[]>('list_reminders'),
+  /** Android: `request` asks for the notification permission (Android 13+) if it isn't granted. */
+  reminderPermission: (request = false) => call<NotificationPermission>('reminder_permission', { request }),
+  /** Android: opens the system's notification settings for Notter. */
+  openNotificationSettings: () => call<void>('open_notification_settings'),
+  /** Android: the note of the reminder notification tapped since the last call. */
+  takeReminderTap: () => call<string | null>('take_reminder_tap'),
   // Keep running in the tray (desktop).
   backgroundStatus: () => call<BackgroundStatus>('background_status'),
   /** After the main window was asked to close and the open note is saved: quits,
