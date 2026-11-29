@@ -25,6 +25,11 @@
  * - 3+ blank lines collapse to one; trailing spaces and trailing empty
  *   paragraphs are dropped; CRLF -> LF.
  *
+ * - v0.4: a bare `<mark>x</mark>` -> `==x==`; spaces after a callout marker
+ *   collapse to one (`[!NOTE]  Title`); a callout whose body is just an empty
+ *   line is written as the marker alone; an empty column is written as
+ *   `&nbsp;`; a callout body that would read differently right after the
+ *   marker line gets an empty `>` line before it.
  * - Soft line breaks next to a hard break or before block-level inline HTML
  *   are dropped/turned into a space; HTML blocks lose their 1-3 space indent;
  *   empty `<u></u>` pairs and unknown inline/block HTML are kept verbatim.
@@ -162,6 +167,90 @@ const canonical: Record<string, string> = {
   'html blocks': '<div align="center">\n  <b>hi</b>\n</div>\n\n<!-- comment -->\n',
   'inline html': 'x<sup>2</sup> and H<sub>2</sub>O\n',
 
+  // ---- v0.4: highlights and text colours
+  highlight: 'Some ==highlighted text== here\n',
+  'highlight with marks inside': '==**bold** and [link](https://x.com)==\n',
+  'highlight inside bold': '**bold ==both== bold**\n',
+  'highlight next to a word': 'foo<mark>bar</mark>baz\n',
+  'coloured highlight': 'A <mark style="background: #BBFABBA6;">green</mark> word\n',
+  'highlight from another app': '<mark style="background-color:#FF0000">red</mark>\n',
+  'text colour': 'A <span style="color: #E5484D;">red</span> word\n',
+  'text colour and highlight': '==<span style="color: #0090FF;">both</span>==\n',
+  'equals signs stay text': 'a == b and c==d==e and x === y\n\nif (a == b) {}\n\n`==code==`\n',
+  'escaped equals': '\\==not highlighted\\==\n',
+  'other spans stay html': '<span class="x">a</span> <span style="font-size: 20px">b</span>\n',
+
+  // ---- v0.4: callouts (GitHub/Obsidian alerts)
+  'callout note': '> [!NOTE]\n> Useful information.\n',
+  'callout every type': '> [!TIP]\n> a\n\n> [!IMPORTANT]\n> b\n\n> [!WARNING]\n> c\n\n> [!CAUTION]\n> d\n',
+  'callout lower case with title': '> [!tip] Good to know\n> Body line\n>\n> Second paragraph\n',
+  'callout foldable': '> [!faq]- Can it fold?\n> Yes.\n\n> [!info]+\n> Open by default\n',
+  'callout empty': '> [!WARNING]\n',
+  'callout title only': '> [!note] Just a title\n',
+  'callout with a gap': '> [!NOTE]\n>\n> Body after an empty line\n',
+  'callout with list': '> [!TIP]\n> * one\n> * two\n',
+  'callout with nested quote and code': '> [!CAUTION]\n> Careful:\n>\n> > quoted\n>\n> ```\n> code\n> ```\n',
+  'callout in a list': '* item\n\n  > [!NOTE]\n  > inside\n',
+  'plain quote stays a quote': '> [not a callout]\n>\n> > [!NOTE]\n> > nested callout\n',
+
+  // ---- v0.4: columns
+  columns: '<div class="columns">\n\nLeft\n\n<!-- column -->\n\nRight\n\n</div>\n',
+  'three columns with blocks': [
+    '# Plan',
+    '',
+    '<div class="columns">',
+    '',
+    '## One',
+    '',
+    '* a',
+    '* b',
+    '',
+    '<!-- column -->',
+    '',
+    '- [ ] task',
+    '',
+    '| a | b |',
+    '| --- | --- |',
+    '| 1 | 2 |',
+    '',
+    '<!-- column -->',
+    '',
+    '> [!TIP]',
+    '> In a column',
+    '',
+    '![img](_attachments/x.png)',
+    '',
+    '</div>',
+    '',
+    'After',
+    '',
+  ].join('\n'),
+  'columns with empty column': '<div class="columns">\n\n&nbsp;\n\n<!-- column -->\n\n```\ncode\n```\n\n</div>\n',
+  'columns in a quote': '> <div class="columns">\n>\n> a\n>\n> <!-- column -->\n>\n> b\n>\n> </div>\n',
+  'one column stays html': '<div class="columns">\n\nonly\n\n</div>\n',
+  'four columns stay html': '<div class="columns">\n\na\n\n<!-- column -->\n\nb\n\n<!-- column -->\n\nc\n\n<!-- column -->\n\nd\n\n</div>\n',
+  'nested columns stay html': [
+    '<div class="columns">',
+    '',
+    'a',
+    '',
+    '<!-- column -->',
+    '',
+    '<div class="columns">',
+    '',
+    'b',
+    '',
+    '<!-- column -->',
+    '',
+    'c',
+    '',
+    '</div>',
+    '',
+    '</div>',
+    '',
+  ].join('\n'),
+  'unclosed columns stay html': '<div class="columns">\n\na\n\n<!-- column -->\n\nb\n',
+
   // ---- a realistic note
   'realistic note': [
     '# Trip to Lisbon',
@@ -250,6 +339,15 @@ const messy: Record<string, string> = {
   'trailing empty paragraphs': 'text\n\n&nbsp;\n\n&nbsp;\n',
   'only nbsp': '&nbsp;\n',
   'whitespace only': '   \n\n  \n',
+  // v0.4
+  'bare mark tag': '<mark>marked</mark> text\n',
+  'highlight with spaces inside': '== not a highlight == and ==a ==b\n',
+  'callout marker with two spaces': '> [!NOTE]  Title\n> body\n',
+  'callout with nbsp body': '> [!NOTE]\n> &nbsp;\n',
+  'lazy callout': '> [!TIP]\nlazy line\n',
+  'callout body that reads as a heading': '> [!NOTE]\n> ===\n',
+  'columns with extra blank lines': '<div class="columns">\n\n\n\na\n\n\n<!-- column -->\nb\n</div>\n',
+  'columns with empty first column': '<div class="columns">\n\n<!-- column -->\n\nb\n\n</div>\n',
 }
 
 describe('non-canonical Markdown normalises once, then stays stable', () => {
@@ -272,6 +370,93 @@ describe('non-canonical Markdown normalises once, then stays stable', () => {
     expect(rt('   \n\n  \n')).toBe('')
     expect(rt('- [ ]\n- [x]\n')).toBe('- [ ] &nbsp;\n- [x] &nbsp;\n')
     expect(rt('1. same\n1. number\n1. list\n')).toBe('1. same\n2. number\n3. list\n')
+    expect(rt('<mark>marked</mark> text\n')).toBe('==marked== text\n')
+    expect(rt('> [!NOTE]  Title\n> body\n')).toBe('> [!NOTE] Title\n> body\n')
+    expect(rt('> [!NOTE]\n> &nbsp;\n')).toBe('> [!NOTE]\n')
+    expect(rt('<div class="columns">\n\n<!-- column -->\n\nb\n\n</div>\n')).toBe(
+      '<div class="columns">\n\n&nbsp;\n\n<!-- column -->\n\nb\n\n</div>\n',
+    )
+  })
+})
+
+describe('v0.4: highlights, callouts and columns in the editor model', () => {
+  const schema = getHeadlessSchema()
+  const marksOf = (md: string) => {
+    const out: { text: string; marks: string[] }[] = []
+    parse(md).descendants((n) => {
+      if (n.isText) out.push({ text: n.text!, marks: n.marks.map((m) => (m.attrs.tag ? `${m.type.name}:${m.attrs.tag}` : m.type.name)) })
+    })
+    return out
+  }
+
+  it('reads ==x== and <mark> as the default highlight, styled tags as colours', () => {
+    expect(marksOf('a ==b== c\n')).toEqual([
+      { text: 'a ', marks: [] },
+      { text: 'b', marks: ['highlight'] },
+      { text: ' c', marks: [] },
+    ])
+    expect(marksOf('<mark>x</mark>\n')).toEqual([{ text: 'x', marks: ['highlight'] }])
+    expect(marksOf('<mark style="background: #BBFABBA6;">g</mark>\n')).toEqual([
+      { text: 'g', marks: ['highlight:<mark style="background: #BBFABBA6;">'] },
+    ])
+    expect(marksOf('<span style="color: #E5484D;">r</span>\n')).toEqual([
+      { text: 'r', marks: ['textColor:<span style="color: #E5484D;">'] },
+    ])
+  })
+
+  it('leaves == alone in math, code and words', () => {
+    for (const md of ['a == b\n', 'x==y==z\n', 'a === b === c\n', '`==a==`\n', '```\n==a==\n```\n', '== a ==\n', 'a ==b\n', 'x = 1\n==\n']) {
+      const found = marksOf(md).filter((t) => t.marks.includes('highlight'))
+      expect(found, md).toEqual([])
+    }
+  })
+
+  it('writes highlights that touch a word with <mark>', () => {
+    const p = schema.nodes.paragraph.create(null, [
+      schema.text('foo'),
+      schema.text('bar', [schema.marks.highlight.create()]),
+      schema.text('baz'),
+    ])
+    const md = serializeMarkdown(schema.topNodeType.create(null, p))
+    expect(md).toBe('foo<mark>bar</mark>baz\n')
+    expect(parse(md).firstChild!.eq(p)).toBe(true)
+  })
+
+  it('escapes literal == only where it would highlight', () => {
+    const p = (text: string) => schema.topNodeType.create(null, schema.nodes.paragraph.create(null, schema.text(text)))
+    expect(serializeMarkdown(p('==not marked=='))).toBe('\\==not marked\\==\n')
+    expect(serializeMarkdown(p('a == b'))).toBe('a == b\n')
+    expect(parse(serializeMarkdown(p('*x* ==y=='))).textContent).toBe('*x* ==y==')
+  })
+
+  it('reads GitHub/Obsidian alerts as callouts, keeping how they were written', () => {
+    const callout = parse('> [!warning]- Watch out\n> Body\n').firstChild!
+    expect(callout.type.name).toBe('callout')
+    expect(callout.attrs).toEqual({ type: 'warning', fold: '-', title: 'Watch out', gap: false })
+    expect(callout.textContent).toBe('Body')
+    expect(parse('> [!NOTE]\n>\n> Body\n').firstChild!.attrs.gap).toBe(true)
+    expect(parse('> [!NOTE]\n').firstChild!.childCount).toBe(1)
+    expect(parse('> plain quote\n').firstChild!.type.name).toBe('blockquote')
+    expect(parse('> text [!NOTE]\n').firstChild!.type.name).toBe('blockquote')
+    expect(parse('> [!NOTE]text\n').firstChild!.type.name).toBe('blockquote')
+    expect(parse('>\n> [!NOTE]\n').firstChild!.type.name).toBe('blockquote')
+    // A quote that merely starts with "[!NOTE]" stays a quote when saved.
+    const quote = schema.nodes.blockquote.create(null, schema.nodes.paragraph.create(null, schema.text('[!NOTE] hi')))
+    const md = serializeMarkdown(schema.topNodeType.create(null, quote))
+    expect(md).toBe('> \\[!NOTE] hi\n')
+    expect(parse(md).firstChild!.eq(quote)).toBe(true)
+  })
+
+  it('reads the columns wrapper as columns, anything else as raw HTML', () => {
+    const doc = parse('<div class="columns">\n\nLeft\n\n* a\n\n<!-- column -->\n\nRight\n\n</div>\n')
+    const columns = doc.firstChild!
+    expect(columns.type.name).toBe('columns')
+    expect(columns.childCount).toBe(2)
+    expect(columns.child(0).childCount).toBe(2)
+    expect(columns.child(0).child(1).type.name).toBe('bulletList')
+    expect(columns.child(1).textContent).toBe('Right')
+    expect(parse('<div class="columns">\n\nonly\n\n</div>\n').firstChild!.type.name).toBe('htmlBlock')
+    expect(parse('<div class="columns">\n<p>x</p>\n</div>\n').firstChild!.type.name).toBe('htmlBlock')
   })
 })
 
@@ -434,6 +619,17 @@ describe('fuzz: serialize(parse(x)) parses back to the same document', () => {
       'www.ex.com', 'a@b.co', '<u>', '</u>', '<br>', '\t', 'é', 'x_y', '[l](u "t")', '<!-- c -->', '~~~',
     ]
     check(generator(0x0badf00d, pieces, 22), 3000)
+  })
+
+  it('holds for 3000 inputs with highlights, colours, callouts and columns', () => {
+    const pieces = [
+      'a', 'b', 'word', ' ', ' ', '\n', '\n', '\n\n', '\n\n', '==', '==', '=', '===', ' == ', 'x==y', '\\=', '**', '*',
+      '`', '~~', '[', ']', '(u)', '<mark>', '</mark>', '<mark style="background: #BBFABBA6;">', '<span style="color: #E5484D;">',
+      'x</span>', '<u>', '</u>', '> ', '> [!NOTE]', '> [!tip]- Title', '[!WARNING]', '\n>\n> ', '\n> ', '# ', '## ', '* ',
+      '- [ ] ', '1. ', '```', '---', '&nbsp;', '<div class="columns">\n\n', '\n\n<!-- column -->\n\n', '\n\n</div>\n',
+      '<!-- column -->', '</div>', '| a | b |\n| - | - |\n', 'https://ex.com', '<br>', 'é',
+    ]
+    check(generator(0x5eed1e55, pieces, 18), 3000)
   })
 
   // Known exception (see the header): a list item whose first line is a

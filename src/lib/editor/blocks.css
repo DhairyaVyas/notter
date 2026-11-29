@@ -1,0 +1,520 @@
+/* Highlights and text colours, callout boxes, columns and folded headings
+   (v0.4), plus the popups for them. Same theming as editor.css; the colour
+   variables live on :root because the palette popup is in <body>. */
+
+:root {
+  --hl-yellow: rgba(255, 208, 0, 0.38);
+  --hl-green: rgba(52, 199, 89, 0.28);
+  --hl-blue: rgba(10, 132, 255, 0.22);
+  --hl-pink: rgba(255, 45, 160, 0.2);
+  --hl-purple: rgba(150, 80, 230, 0.22);
+  --hl-red: rgba(255, 59, 48, 0.24);
+  --tc-red: #ce2c31;
+  --tc-orange: #cc4e00;
+  --tc-green: #218358;
+  --tc-blue: #0d74ce;
+  --tc-purple: #8145b5;
+  --tc-gray: #60646c;
+  --callout-note: #0969da;
+  --callout-tip: #1a7f37;
+  --callout-important: #8250df;
+  --callout-warning: #9a6700;
+  --callout-caution: #cf222e;
+}
+
+:root[data-theme='dark'] {
+  --hl-yellow: rgba(255, 214, 10, 0.3);
+  --hl-green: rgba(48, 209, 88, 0.3);
+  --hl-blue: rgba(64, 156, 255, 0.34);
+  --hl-pink: rgba(255, 95, 180, 0.32);
+  --hl-purple: rgba(191, 90, 242, 0.34);
+  --hl-red: rgba(255, 69, 58, 0.34);
+  --tc-red: #ff9592;
+  --tc-orange: #ffa057;
+  --tc-green: #3dd68c;
+  --tc-blue: #70b8ff;
+  --tc-purple: #d19dff;
+  --tc-gray: #b0b4ba;
+  --callout-note: #4493f8;
+  --callout-tip: #3fb950;
+  --callout-important: #ab7df8;
+  --callout-warning: #d29922;
+  --callout-caution: #f85149;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --hl-yellow: rgba(255, 214, 10, 0.3);
+    --hl-green: rgba(48, 209, 88, 0.3);
+    --hl-blue: rgba(64, 156, 255, 0.34);
+    --hl-pink: rgba(255, 95, 180, 0.32);
+    --hl-purple: rgba(191, 90, 242, 0.34);
+    --hl-red: rgba(255, 69, 58, 0.34);
+    --tc-red: #ff9592;
+    --tc-orange: #ffa057;
+    --tc-green: #3dd68c;
+    --tc-blue: #70b8ff;
+    --tc-purple: #d19dff;
+    --tc-gray: #b0b4ba;
+    --callout-note: #4493f8;
+    --callout-tip: #3fb950;
+    --callout-important: #ab7df8;
+    --callout-warning: #d29922;
+    --callout-caution: #f85149;
+  }
+}
+
+/* Printing is always light. */
+@media print {
+  :root,
+  :root[data-theme='dark'],
+  :root:not([data-theme='light']) {
+    --hl-yellow: rgba(255, 208, 0, 0.38);
+    --hl-green: rgba(52, 199, 89, 0.28);
+    --hl-blue: rgba(10, 132, 255, 0.22);
+    --hl-pink: rgba(255, 45, 160, 0.2);
+    --hl-purple: rgba(150, 80, 230, 0.22);
+    --hl-red: rgba(255, 59, 48, 0.24);
+    --tc-red: #ce2c31;
+    --tc-orange: #cc4e00;
+    --tc-green: #218358;
+    --tc-blue: #0d74ce;
+    --tc-purple: #8145b5;
+    --tc-gray: #60646c;
+    --callout-note: #0969da;
+    --callout-tip: #1a7f37;
+    --callout-important: #8250df;
+    --callout-warning: #9a6700;
+    --callout-caution: #cf222e;
+  }
+}
+
+/* --------------------------------------------------- highlight, colour */
+
+.notter-editor mark {
+  border-radius: 3px;
+  background: var(--hl-yellow);
+  color: inherit;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.notter-editor mark[data-color='green'] {
+  background: var(--hl-green);
+}
+.notter-editor mark[data-color='blue'] {
+  background: var(--hl-blue);
+}
+.notter-editor mark[data-color='pink'] {
+  background: var(--hl-pink);
+}
+.notter-editor mark[data-color='purple'] {
+  background: var(--hl-purple);
+}
+.notter-editor mark[data-color='red'] {
+  background: var(--hl-red);
+}
+
+.notter-editor [data-text-color='red'] {
+  color: var(--tc-red);
+}
+.notter-editor [data-text-color='orange'] {
+  color: var(--tc-orange);
+}
+.notter-editor [data-text-color='green'] {
+  color: var(--tc-green);
+}
+.notter-editor [data-text-color='blue'] {
+  color: var(--tc-blue);
+}
+.notter-editor [data-text-color='purple'] {
+  color: var(--tc-purple);
+}
+.notter-editor [data-text-color='gray'] {
+  color: var(--tc-gray);
+}
+
+/* ------------------------------------------------------------ callouts */
+
+.notter-editor .notter-callout {
+  --callout: var(--callout-note);
+  margin: 0.5em 0;
+  padding: 0.45em 0.85em 0.55em;
+  border-left: 3px solid var(--callout);
+  border-radius: 4px 8px 8px 4px;
+  background: rgba(127, 127, 127, 0.08);
+  background: color-mix(in srgb, var(--callout) 9%, transparent);
+}
+.notter-editor .notter-callout[data-callout='tip'] {
+  --callout: var(--callout-tip);
+}
+.notter-editor .notter-callout[data-callout='important'] {
+  --callout: var(--callout-important);
+}
+.notter-editor .notter-callout[data-callout='warning'] {
+  --callout: var(--callout-warning);
+}
+.notter-editor .notter-callout[data-callout='caution'] {
+  --callout: var(--callout-caution);
+}
+
+.notter-editor .notter-callout-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 1.6em;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+.notter-editor .notter-callout-label {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 0 -4px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--callout);
+  font: inherit;
+  font-size: 0.92em;
+  font-weight: 650;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.notter-editor .notter-callout-label:hover,
+.notter-editor .notter-callout-label:focus-visible {
+  background: color-mix(in srgb, var(--callout) 15%, transparent);
+  outline: none;
+}
+.notter-editor .notter-callout-icon,
+.notter-editor .notter-callout-chevron {
+  display: flex;
+}
+.notter-editor .notter-callout-icon svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+.notter-editor .notter-callout-chevron {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.notter-editor .notter-callout:hover .notter-callout-chevron,
+.notter-editor .notter-callout-label:focus-visible .notter-callout-chevron {
+  opacity: 0.7;
+}
+
+.notter-editor .notter-callout-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.95em;
+  font-weight: 600;
+}
+.notter-editor .notter-callout-title::placeholder {
+  color: var(--text-muted);
+  font-weight: 500;
+  opacity: 0;
+}
+.notter-editor .notter-callout:hover .notter-callout-title::placeholder,
+.notter-editor .notter-callout-title:focus::placeholder {
+  opacity: 0.55;
+}
+.notter-editor .notter-callout-body > :first-child {
+  margin-top: 0;
+}
+.notter-editor .notter-callout-body > :last-child {
+  margin-bottom: 0;
+}
+
+@media (hover: none) {
+  .notter-editor .notter-callout-chevron {
+    opacity: 0.6;
+  }
+}
+
+/* ------------------------------------------------------------- columns */
+
+.notter-editor .notter-columns {
+  position: relative;
+  margin: 0.5em 0;
+  container: notter-columns / inline-size;
+}
+.notter-editor .notter-columns-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75em;
+}
+.notter-editor .notter-columns[data-count='3'] .notter-columns-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.notter-editor .notter-column {
+  min-width: 0;
+  padding: 0.4em 0.7em;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  transition: border-color 0.12s ease;
+}
+.notter-editor .notter-column:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.notter-editor .notter-columns.ProseMirror-selectednode .notter-column,
+.notter-editor .notter-callout.ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.notter-editor .notter-column > :first-child {
+  margin-top: 0;
+}
+.notter-editor .notter-column > :last-child {
+  margin-bottom: 0;
+}
+
+/* Narrow editors and phones: one column under the other. */
+@container notter-columns (max-width: 559px) {
+  .notter-editor .notter-columns[data-count] .notter-columns-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .notter-editor .notter-columns[data-count] .notter-columns-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The columns menu button, in the margin on the right. */
+.notter-editor .notter-columns-button {
+  position: absolute;
+  top: 2px;
+  right: -27px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.notter-editor .notter-columns-button svg {
+  width: 16px;
+  height: 16px;
+}
+.notter-editor .notter-columns:hover > .notter-columns-button,
+.notter-editor .notter-columns:focus-within > .notter-columns-button,
+.notter-editor .notter-columns-button:focus-visible {
+  opacity: 0.8;
+}
+.notter-editor .notter-columns-button:hover {
+  background: var(--hover, rgba(127, 127, 127, 0.12));
+  color: var(--text);
+}
+
+/* Boxes on the first line are not styled as the note's title. */
+.notter-editor > .notter-columns:first-child,
+.notter-editor > .notter-callout:first-child {
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+
+/* ------------------------------------------------------ folded headings */
+
+.notter-editor :is(h1, h2, h3, h4, h5, h6) {
+  position: relative;
+}
+/* The arrow, in the margin left of the heading (clicks there fold, see folding.ts). */
+.notter-editor :is(h1, h2, h3, h4, h5, h6):not(.is-editor-empty)::before {
+  content: '';
+  position: absolute;
+  top: calc(0.65em - 9px);
+  left: -24px;
+  width: 18px;
+  height: 18px;
+  background: var(--text-muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 9.5 5 5 5-5'/%3E%3C/svg%3E") center / 16px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 9.5 5 5 5-5'/%3E%3C/svg%3E") center / 16px no-repeat;
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity 0.12s ease,
+    transform 0.15s ease;
+}
+@media (hover: hover) {
+  .notter-editor :is(h1, h2, h3, h4, h5, h6):hover::before {
+    opacity: 0.6;
+  }
+}
+/* Touch screens: always shown. */
+@media (hover: none) {
+  .notter-editor :is(h1, h2, h3, h4, h5, h6)::before {
+    opacity: 0.4;
+  }
+}
+.notter-editor :is(h1, h2, h3, h4, h5, h6).is-folded::before {
+  opacity: 0.75;
+  transform: rotate(-90deg);
+}
+/* Nothing below it to fold: no arrow (browsers without :has() show it anyway). */
+.notter-editor h1:not(.is-folded):not(:has(+ :not(h1)))::before,
+.notter-editor h2:not(.is-folded):not(:has(+ :not(h1, h2)))::before,
+.notter-editor h3:not(.is-folded):not(:has(+ :not(h1, h2, h3)))::before,
+.notter-editor h4:not(.is-folded):not(:has(+ :not(h1, h2, h3, h4)))::before,
+.notter-editor h5:not(.is-folded):not(:has(+ :not(h1, h2, h3, h4, h5)))::before,
+.notter-editor h6:not(.is-folded):not(:has(+ :not(h1, h2, h3, h4, h5, h6)))::before {
+  display: none;
+}
+/* "…" after a folded heading. */
+.notter-editor .is-folded::after {
+  content: '…';
+  display: inline-block;
+  margin-left: 0.4em;
+  padding: 0 0.45em;
+  border-radius: 6px;
+  background: var(--editor-tint);
+  color: var(--text-muted);
+  font-size: 0.7em;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: 0.15em;
+}
+.notter-editor .notter-folded-away {
+  display: none !important;
+}
+
+/* --------------------------------------------- menus and colour palette */
+
+.notter-choice-menu {
+  width: auto;
+  min-width: 200px;
+  max-width: calc(100vw - 16px);
+}
+
+.notter-palette {
+  width: 236px;
+  max-width: calc(100vw - 16px);
+  padding: 10px;
+}
+.notter-palette-label {
+  margin: 0 2px 6px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.notter-palette-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.notter-popup .notter-swatch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 3px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.notter-popup .notter-swatch > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 5px;
+}
+.notter-swatch.is-highlight[data-color='yellow'] > span {
+  background: var(--hl-yellow);
+}
+.notter-swatch.is-highlight[data-color='green'] > span {
+  background: var(--hl-green);
+}
+.notter-swatch.is-highlight[data-color='blue'] > span {
+  background: var(--hl-blue);
+}
+.notter-swatch.is-highlight[data-color='pink'] > span {
+  background: var(--hl-pink);
+}
+.notter-swatch.is-highlight[data-color='purple'] > span {
+  background: var(--hl-purple);
+}
+.notter-swatch.is-highlight[data-color='red'] > span {
+  background: var(--hl-red);
+}
+.notter-swatch.is-text > span {
+  font-size: 16px;
+  font-weight: 700;
+}
+.notter-swatch.is-text[data-color='red'] {
+  color: var(--tc-red);
+}
+.notter-swatch.is-text[data-color='orange'] {
+  color: var(--tc-orange);
+}
+.notter-swatch.is-text[data-color='green'] {
+  color: var(--tc-green);
+}
+.notter-swatch.is-text[data-color='blue'] {
+  color: var(--tc-blue);
+}
+.notter-swatch.is-text[data-color='purple'] {
+  color: var(--tc-purple);
+}
+.notter-swatch.is-text[data-color='gray'] {
+  color: var(--tc-gray);
+}
+.notter-popup .notter-swatch[aria-pressed='true'],
+.notter-popup .notter-swatch.is-active {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.notter-popup .notter-palette-none {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.notter-popup .notter-palette-none.is-active {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+@media (hover: hover) {
+  .notter-popup .notter-swatch:hover {
+    box-shadow: inset 0 0 0 1px var(--text-muted);
+  }
+  .notter-popup .notter-palette-none:hover {
+    background: var(--hover, rgba(127, 127, 127, 0.12));
+    color: var(--text);
+  }
+}
+@media (pointer: coarse) {
+  .notter-popup .notter-swatch {
+    height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notter-editor :is(h1, h2, h3, h4, h5, h6)::before,
+  .notter-editor .notter-columns-button,
+  .notter-editor .notter-callout-chevron {
+    transition: none;
+  }
+}

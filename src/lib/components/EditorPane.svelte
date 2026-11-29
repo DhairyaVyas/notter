@@ -4,6 +4,7 @@
   import { longDate } from '../dates'
   import { MAX_BYTES, SYNC_BYTES, decode, detectDelimiter, isCsvName, looksBinary, tableForNote, tooBigMessage } from '../csv'
   import { createEditor, noteLinkKey, type ActiveState, type NotterEditor, type SlashOptions } from '../editor'
+  import { loadFolds, saveFolds } from '../folds'
   import { shareMenu } from '../share'
   import { fold } from '../text'
   import { store, type MenuItem } from '../store.svelte'
@@ -91,6 +92,9 @@
     dirty = false
     await tick()
     if (!host || loadingId !== id) return
+    // (Not for locked notes: the keys hold heading text, which stays encrypted.)
+    if (isLocked) saveFolds(id, [])
+    const folds = isLocked ? [] : loadFolds(id)
     editor = createEditor({
       element: host,
       markdown: d.body,
@@ -115,7 +119,10 @@
         const f = fold(q)
         return store.tags.map((t) => t.tag).filter((t) => fold(t).startsWith(f)).slice(0, 8)
       },
+      // Folded headings are remembered per note on this device, not saved in the file.
+      onFoldsChange: isLocked ? undefined : (keys) => saveFolds(id, keys),
     })
+    if (folds.length) editor.setFolds(folds)
     editor.setEditable(d.deleted == null)
     store.activeEditor = editor
     // After the current update: an editor blur while Svelte removes elements

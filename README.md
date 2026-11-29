@@ -61,6 +61,10 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Back up all notes, or one folder, as a .zip | 0.4 | ✅ | ✅ | ✅ | ✅ share sheet |
 | Print a whole folder, or save it as one PDF | 0.4 | ✅ | ✅ | ✅ | — |
 | Word count (words, characters, reading time; also for selected text) | 0.4 | ✅ | ✅ | ✅ | ✅ |
+| Columns inside a note (`/columns`, `/columns3`); one under the other on narrow screens | 0.4 | ✅ | ✅ | ✅ | ✅ stacked |
+| Callout boxes: note, tip, important, warning, caution (`/callout`, `/tip`, …; GitHub/Obsidian format) | 0.4 | ✅ | ✅ | ✅ | ✅ |
+| Fold a heading's section with the arrow beside it (remembered on this device) | 0.4 | ✅ | ✅ | ✅ | ✅ |
+| Highlighter and text colour (marker button, Ctrl+Shift+H) | 0.4 | ✅ | ✅ | ✅ | ✅ marker button |
 
 ---
 
@@ -125,6 +129,7 @@ Download the file for your system from the **Releases** page of this repository.
 | Select paragraph → note → everything | Ctrl+A (press again to grow) | ⌘A |
 | Checklist | Ctrl+Shift+L | ⌘⇧L |
 | Bold / Italic / Underline / Strikethrough | Ctrl+B / I / U / Shift+S | ⌘B / I / U / ⇧S |
+| Highlight (yellow) | Ctrl+Shift+H | ⌘⇧H |
 | Undo / Redo | Ctrl+Z / Ctrl+Y | ⌘Z / ⌘⇧Z |
 | Settings | Ctrl+, | ⌘, |
 | Delete selected note (from the list) | Delete | ⌘⌫ |
@@ -149,6 +154,20 @@ Download the file for your system from the **Releases** page of this repository.
   `/row`, `/column`, `/deleterow`, `/deletecolumn` in a cell. Tab moves to the next cell (and adds a row at the
   end). Wide tables scroll sideways. There's no limit on columns.
 - **Outline:** the list icon at the top of a note shows its headings on the left or right (Settings → Editor).
+- **Fold a section:** point at a Title, Heading or Subheading and click the small arrow to its left (on a phone the
+  arrow is always there: tap it). Everything up to the next heading of the same size folds away; click again to
+  open it. `/foldall` and `/unfoldall` do the whole note. Folding only hides: the text is still saved and found by
+  search, and Notter remembers what you folded in each note on this device.
+- **Columns:** type `/columns` (or `/columns3` for three) to put boxes side by side; write anything in them (lists,
+  checklists, tables, pictures). Click the small columns button to their right to add a third column or remove the
+  columns (the text stays, one column after the other); or type `/removecolumns`. On a phone, or when the note is
+  narrow, the columns show one under the other. Other apps show them one after the other too.
+- **Callout boxes:** `/callout` (a blue Note box), `/tip`, `/important`, `/warning` or `/caution`. Click the box's
+  label to change its type, turn it back into a quote or remove the box; type an optional title next to the label.
+  Typing `> [!tip] ` also makes one. They're saved like GitHub and Obsidian write them, so they show up there too.
+- **Highlight and colour:** select text and press **Ctrl+Shift+H** (Mac: ⌘⇧H) for a yellow highlight, or click the
+  marker button in the toolbar for other highlight colours, text colours and **None**. Typing `==word==` highlights
+  too. Highlights are saved as `==text==`, like Obsidian and Typora.
 - **Recently Deleted** keeps deleted notes for 30 days. Open one to restore it.
 - **On a phone:** swipe a note right to pin it, left to delete it. The back gesture goes back.
 - **Math:** `rent = 1450`, `food = 600`, then `rent + food =` shows `2050`. Also units

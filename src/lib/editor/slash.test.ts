@@ -75,7 +75,7 @@ describe('filtering', () => {
     typeText(view, 'li')
     await flush()
     // name/alias prefixes (link, line), then label words (… list), then substrings (checklist)
-    expect(labels()).toEqual(['Divider', 'Link', 'Link to note', 'Bulleted list', 'Dashed list', 'Numbered list', 'Checklist'])
+    expect(labels()).toEqual(['Divider', 'Link', 'Link to note', 'Bulleted list', 'Dashed list', 'Numbered list', 'Highlight', 'Highlight or text colour…', 'Checklist'])
     expect(document.querySelectorAll('.notter-slash-group')).toHaveLength(0)
 
     typeText(view, 'st')

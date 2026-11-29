@@ -23,6 +23,9 @@ import { Strike } from '@tiptap/extension-strike'
 import { Code } from '@tiptap/extension-code'
 import { Placeholder } from '@tiptap/extensions'
 import { mergeableLists } from './markdown/parse'
+import { Callout } from './callouts'
+import { Highlight, TextColor } from './colors'
+import { Column, Columns, ColumnsBehaviour } from './columns'
 
 export interface ExtensionOptions {
   resolveImage?: (src: string) => string
@@ -361,6 +364,13 @@ export function createExtensions(options: ExtensionOptions = {}): AnyExtension[]
     Attachment,
     HtmlInline,
     HtmlBlock,
+    // Highlighter, text colour, callout boxes, columns (v0.4)
+    Highlight,
+    TextColor,
+    Callout,
+    Column,
+    Columns,
+    ColumnsBehaviour,
     JoinAdjacentLists,
     NotterKeymap,
   ]

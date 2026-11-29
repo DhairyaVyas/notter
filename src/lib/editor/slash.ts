@@ -15,6 +15,11 @@ import { Plugin, PluginKey, TextSelection, type EditorState, type Selection, typ
 import { canSplit } from '@tiptap/pm/transform'
 import type { EditorView } from '@tiptap/pm/view'
 import { findList, listTypeOf, setBlock, toggleList, type BlockType, type ListType } from './commands'
+import { setCallout } from './callouts'
+import { openColorPalette } from './colors'
+import { addColumn, insertColumns, removeColumns } from './columns'
+import { foldAll, headingAt, toggleFoldAtCaret } from './folding'
+import type { CalloutKind } from './markdown/formats'
 import { DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, formatDate, formatDateTime } from './dateformat'
 import { parseMarkdown } from './markdown'
 import { tableCommand, type TableAction } from './tables'
@@ -69,6 +74,8 @@ interface SlashCommand extends SlashCommandInfo {
   needs?: 'link' | 'image' | 'csv'
   /** Only shown with the caret in a table (adding/removing rows and columns). */
   tableOnly?: boolean
+  /** Only shown where this is true (e.g. "Remove columns" in columns). */
+  when?: (doc: PMNode, pos: number) => boolean
   run: (ctx: RunContext, range: Range) => void
 }
 
@@ -149,6 +156,146 @@ const cmd = (spec: Spec): SlashCommand => ({
   ...spec,
 })
 
+// ----------------------------------- callouts, columns, colours, folding
+
+const ancestor = (doc: PMNode, pos: number, name: string): PMNode | null => {
+  const $pos = doc.resolve(pos)
+  for (let d = $pos.depth; d > 0; d--) if ($pos.node(d).type.name === name) return $pos.node(d)
+  return null
+}
+const notInColumns = (doc: PMNode, pos: number) => !ancestor(doc, pos, 'columns')
+const inColumns = (doc: PMNode, pos: number) => !!ancestor(doc, pos, 'columns')
+
+const calloutCmd = (name: string, kind: CalloutKind, label: string, icon: IconName, aliases: string[] = []) =>
+  cmd({
+    name,
+    label,
+    group: 'Insert',
+    icon,
+    aliases,
+    run: ({ editor }, range) => {
+      removeQuery(editor, range).run()
+      setCallout(editor, kind)
+    },
+  })
+
+/** In the Insert group: callout boxes and columns. */
+const BOX_COMMANDS: SlashCommand[] = [
+  // ("/note" is the link to a note.)
+  calloutCmd('callout', 'note', 'Note box', 'calloutNote', ['box', 'info', 'alert', 'admonition', 'notebox']),
+  calloutCmd('tip', 'tip', 'Tip box', 'calloutTip', ['hint']),
+  calloutCmd('important', 'important', 'Important box', 'calloutImportant'),
+  calloutCmd('warning', 'warning', 'Warning box', 'calloutWarning', ['warn']),
+  calloutCmd('caution', 'caution', 'Caution box', 'calloutCaution', ['danger']),
+  cmd({
+    name: 'columns',
+    label: 'Two columns',
+    group: 'Insert',
+    icon: 'columns',
+    aliases: ['cols', '2columns', 'twocolumns', 'layout', 'sidebyside'],
+    when: notInColumns,
+    run: ({ editor }, range) => {
+      removeQuery(editor, range).run()
+      insertColumns(2, editor.state, editor.view.dispatch)
+    },
+  }),
+  cmd({
+    name: 'columns3',
+    label: 'Three columns',
+    group: 'Insert',
+    icon: 'columns3',
+    aliases: ['3columns', 'threecolumns'],
+    when: notInColumns,
+    run: ({ editor }, range) => {
+      removeQuery(editor, range).run()
+      insertColumns(3, editor.state, editor.view.dispatch)
+    },
+  }),
+  cmd({
+    name: 'thirdcolumn',
+    label: 'Add a third column',
+    group: 'Insert',
+    icon: 'columnAdd',
+    aliases: ['addthirdcolumn', 'morecolumns'],
+    when: (doc, pos) => (ancestor(doc, pos, 'columns')?.childCount ?? 3) < 3,
+    run: ({ editor }, range) => {
+      removeQuery(editor, range).run()
+      addColumn(editor.state, editor.view.dispatch)
+    },
+  }),
+  cmd({
+    name: 'removecolumns',
+    label: 'Remove columns (keep text)',
+    group: 'Insert',
+    icon: 'columnsOff',
+    aliases: ['uncolumns', 'nocolumns', 'stack'],
+    when: inColumns,
+    run: ({ editor }, range) => {
+      removeQuery(editor, range).run()
+      removeColumns(editor.state, editor.view.dispatch)
+    },
+  }),
+]
+
+/** In the Text group: highlighter, text colour, folding. */
+const TEXT_EXTRAS: SlashCommand[] = [
+  cmd({
+    name: 'highlight',
+    label: 'Highlight',
+    group: 'Text',
+    icon: 'highlight',
+    aliases: ['mark', 'marker', 'highlighter'],
+    run: ({ editor }, range) => {
+      removeQuery(editor, range, false).toggleMark('highlight').run()
+    },
+  }),
+  cmd({
+    name: 'color',
+    label: 'Highlight or text colour…',
+    group: 'Text',
+    icon: 'color',
+    aliases: ['colour', 'textcolor', 'textcolour', 'palette'],
+    run: ({ editor }, range) => {
+      removeQuery(editor, range, false).run()
+      openColorPalette(editor)
+    },
+  }),
+  cmd({
+    name: 'fold',
+    label: 'Fold or unfold this section',
+    group: 'Text',
+    icon: 'fold',
+    aliases: ['collapse', 'unfold', 'expand'],
+    when: (doc, pos) => headingAt(doc, pos) !== null,
+    run: ({ editor }, range) => {
+      removeQuery(editor, range).run()
+      toggleFoldAtCaret(editor.view)
+    },
+  }),
+  cmd({
+    name: 'foldall',
+    label: 'Fold all sections',
+    group: 'Text',
+    icon: 'foldAll',
+    aliases: ['collapseall'],
+    run: ({ editor }, range) => {
+      removeQuery(editor, range).run()
+      foldAll(editor.view, true)
+    },
+  }),
+  cmd({
+    name: 'unfoldall',
+    label: 'Unfold all sections',
+    group: 'Text',
+    icon: 'unfoldAll',
+    aliases: ['expandall'],
+    run: ({ editor }, range) => {
+      removeQuery(editor, range).run()
+      foldAll(editor.view, false)
+    },
+  }),
+]
+
 const BUILT_INS: SlashCommand[] = [
   // Text
   cmd({ name: 'title', label: 'Title', group: 'Text', icon: 'title', aliases: ['h1'], run: blockCommand('title') }),
@@ -163,6 +310,7 @@ const BUILT_INS: SlashCommand[] = [
   }),
   cmd({ name: 'body', label: 'Body', group: 'Text', icon: 'body', aliases: ['text', 'paragraph'], run: blockCommand('body') }),
   cmd({ name: 'monospaced', label: 'Monospaced', group: 'Text', icon: 'mono', aliases: ['mono'], run: blockCommand('mono') }),
+  ...TEXT_EXTRAS,
 
   // Lists
   cmd({
@@ -276,6 +424,8 @@ const BUILT_INS: SlashCommand[] = [
       host.onCsvRequest?.()
     },
   }),
+
+  ...BOX_COMMANDS,
 
   // Table (only with the caret in a table)
   tableCmd('row', 'Add row below', 'rowBelow', 'rowBelow', ['addrow', 'rowbelow']),
@@ -603,7 +753,10 @@ class SlashController {
             !(c.name === 'rowabove' && cell.inHeader),
         )
       : commands.filter((c) => !c.tableOnly)
-    return filterCommands(usable, query)
+    return filterCommands(
+      usable.filter((c) => !c.when || c.when(doc, pos)),
+      query,
+    )
   }
 
   private suggestionPlugin(): Plugin {
