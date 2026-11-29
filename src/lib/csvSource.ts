@@ -25,11 +25,12 @@ export class CsvSource {
   private seq = 0
   private pending = new Map<number, { resolve: (rows: Uint32Array | null) => void; reject: (e: Error) => void }>()
   private cache = new Map<number, string[]>()
+  private closed = false
 
   /** Throws a plain-English error for files that aren't text. `onIndexed`: the full row count arrived. */
   constructor(bytes: Uint8Array, name: string, onIndexed: () => void) {
     const { text } = decode(bytes)
-    if (!text.trim()) throw new Error('This file is empty.')
+    if (!/\S/.test(text)) throw new Error('This file is empty.')
     if (looksBinary(text)) throw new Error("This doesn't look like a CSV file.")
     this.text = text
     this.delimiter = detectDelimiter(text, name)
@@ -66,31 +67,36 @@ export class CsvSource {
           p.reject(new Error(RETRY))
         }
       }
-      try {
-        const worker = new Worker(new URL('./csv.worker.ts', import.meta.url), { type: 'module' })
-        this.worker = worker
-        worker.onerror = (e) => {
-          e.preventDefault()
-          fallback()
-        }
-        worker.onmessage = (e: MessageEvent<FromWorker>) => {
-          const msg = e.data
-          if (msg.type === 'index') {
-            done({ starts: msg.starts, rows: msg.rows, cols: msg.cols, complete: true })
-          } else if (msg.type === 'view') {
-            this.pending.get(msg.seq)?.resolve(msg.rows)
-            this.pending.delete(msg.seq)
-          } else if (msg.seq !== null) {
-            this.pending.get(msg.seq)?.reject(new Error(msg.message))
-            this.pending.delete(msg.seq)
-          } else {
+      const start = () => {
+        if (this.closed) return
+        try {
+          const worker = new Worker(new URL('./csv.worker.ts', import.meta.url), { type: 'module' })
+          this.worker = worker
+          worker.onerror = (e) => {
+            e.preventDefault()
             fallback()
           }
+          worker.onmessage = (e: MessageEvent<FromWorker>) => {
+            const msg = e.data
+            if (msg.type === 'index') {
+              done({ starts: msg.starts, rows: msg.rows, cols: msg.cols, complete: true })
+            } else if (msg.type === 'view') {
+              this.pending.get(msg.seq)?.resolve(msg.rows)
+              this.pending.delete(msg.seq)
+            } else if (msg.seq !== null) {
+              this.pending.get(msg.seq)?.reject(new Error(msg.message))
+              this.pending.delete(msg.seq)
+            } else {
+              fallback()
+            }
+          }
+          // Copying the text to the worker takes a moment: after the first rows are on screen.
+          worker.postMessage({ type: 'open', text, delimiter: this.delimiter } satisfies ToWorker)
+        } catch {
+          fallback()
         }
-        worker.postMessage({ type: 'open', text, delimiter: this.delimiter } satisfies ToWorker)
-      } catch {
-        fallback()
       }
+      requestAnimationFrame(() => setTimeout(start))
     })
   }
 
@@ -132,6 +138,7 @@ export class CsvSource {
   }
 
   close(): void {
+    this.closed = true
     this.worker?.terminate()
     this.worker = null
     this.pending.clear()
