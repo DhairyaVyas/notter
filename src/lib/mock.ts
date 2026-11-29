@@ -66,6 +66,8 @@ const settings: Settings = {
   captureShortcut: 'CmdOrCtrl+Alt+N',
   captureEnabled: true,
   captureFolder: '',
+  keepRunning: true,
+  openAtLogin: false,
 }
 
 /** Like the Rust side: nested objects merge, null removes a key. */
@@ -392,6 +394,8 @@ const handlers: Record<string, (a: Args) => unknown> = {
   set_notes_folder: () => snapshot(),
   update_settings: (a) => {
     mergePatch(settings as unknown as Record<string, unknown>, a.patch as Record<string, unknown>)
+    // Like the Rust side: opening at sign-in needs "keep running".
+    if (!settings.keepRunning) settings.openAtLogin = false
     return structuredClone(settings)
   },
   list_notes: () => snapshot(),

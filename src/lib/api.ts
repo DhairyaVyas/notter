@@ -57,6 +57,10 @@ export interface Settings {
   captureEnabled: boolean
   /** Folder for quick notes and text shared from other apps ("" = top level). */
   captureFolder: string
+  /** Desktop: closing the window only hides it; Notter stays in the tray (menu bar on a Mac). */
+  keepRunning: boolean
+  /** Desktop: start Notter hidden in the tray at sign-in (only with keepRunning). */
+  openAtLogin: boolean
 }
 
 export interface Snippet {
