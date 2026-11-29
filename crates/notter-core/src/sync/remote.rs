@@ -553,6 +553,61 @@ pub async fn http_get_bytes(base_url: &str, path: &str) -> Result<Vec<u8>> {
     Ok(bytes.to_vec())
 }
 
+/// Downloads a whole file from an `https://` URL with a plain GET (follows
+/// redirects, retries briefly). Unlike [`http_get_bytes`] it doesn't need a
+/// `Content-Length` header, which CDNs such as jsDelivr sometimes leave out
+/// when they stream a large file. Same TLS setup as sync.
+pub async fn http_download(url: &str) -> Result<Vec<u8>> {
+    install_tls_provider();
+    if !url.starts_with("https://") {
+        return Err(Error::Invalid(format!("not an https:// URL: {url}")));
+    }
+    #[allow(unused_mut)]
+    let mut builder = reqwest::Client::builder()
+        .https_only(true)
+        .timeout(Duration::from_secs(300))
+        .connect_timeout(Duration::from_secs(15))
+        .user_agent("notter");
+    #[cfg(target_os = "android")]
+    {
+        let certs = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .map(|der| reqwest::tls::Certificate::from_der(der.as_ref()))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|e| Error::Other(format!("bad built-in certificate: {e}")))?;
+        builder = builder.tls_certs_only(certs);
+    }
+    let client = builder
+        .build()
+        .map_err(|e| Error::Other(format!("download: {e}")))?;
+    let mut last = String::new();
+    for attempt in 0..3u64 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(800 * attempt)).await;
+        }
+        let response = match client.get(url).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                last = e.to_string();
+                continue;
+            }
+        };
+        let status = response.status();
+        if status.is_server_error() || status.as_u16() == 429 {
+            last = format!("the server answered {status}");
+            continue;
+        }
+        if !status.is_success() {
+            return Err(Error::Other(format!("the server answered {status}")));
+        }
+        match response.bytes().await {
+            Ok(b) => return Ok(b.to_vec()),
+            Err(e) => last = e.to_string(),
+        }
+    }
+    Err(Error::Other(last))
+}
+
 pub async fn http_get_text(base_url: &str, path: &str) -> Result<String> {
     use object_store::ObjectStoreExt;
     install_tls_provider();

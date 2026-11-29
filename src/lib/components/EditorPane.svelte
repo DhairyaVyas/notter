@@ -12,6 +12,8 @@
   import Outline from './Outline.svelte'
   import Toolbar from './Toolbar.svelte'
   import { tableMenuItems } from '../tableMenu'
+  import { createVisualHost, onRenderersChanged, retryAddons } from '../addons'
+  import type { Sketch } from '../sketch'
 
   let host: HTMLDivElement | undefined = $state()
   let scroller: HTMLDivElement | undefined = $state()
@@ -121,6 +123,9 @@
       },
       // Folded headings are remembered per note on this device, not saved in the file.
       onFoldsChange: isLocked ? undefined : (keys) => saveFolds(id, keys),
+      visuals,
+      onSketchRequest: () => void openSketch(null),
+      onSketchEdit: (src) => void editSketch(src),
     })
     if (folds.length) editor.setFolds(folds)
     editor.setEditable(d.deleted == null)
@@ -486,6 +491,72 @@
     editor.focus()
   }
 
+  // ---- formulas, diagrams & sketches -------------------------------------------
+
+  // Formulas and diagrams are drawn by the optional add-ons (Settings → Add-ons).
+  const visuals = createVisualHost({
+    status: () => store.addons,
+    openAddons: () => {
+      store.settingsTab = 'addons'
+      store.settingsOpen = true
+    },
+  })
+  const stopVisuals = onRenderersChanged(() => editor?.refreshVisuals())
+  onDestroy(stopVisuals)
+  // Draw again when an add-on is installed or removed, or the theme changes.
+  const addonsKey = $derived((store.addons ?? []).map((a) => `${a.id}:${a.installed}`).join(','))
+  $effect(() => {
+    void addonsKey
+    void store.settings?.theme
+    untrack(() => {
+      retryAddons()
+      // The theme is applied to the page right after the setting changes.
+      requestAnimationFrame(() => editor?.refreshVisuals())
+    })
+  })
+
+  /** The drawing editor: a new sketch (src null) or one being changed. Loaded the first time it's used. */
+  let sketch = $state<{ initial: Sketch | null; src: string | null; noteId: string } | null>(null)
+  let SketchEditor = $state.raw<typeof import('./SketchEditor.svelte').default | null>(null)
+
+  async function openSketch(initial: Sketch | null, src: string | null = null) {
+    if (!doc || readOnly) return
+    const noteId = doc.id
+    try {
+      SketchEditor ??= (await import('./SketchEditor.svelte')).default
+    } catch (e) {
+      store.showError(`Couldn't open the drawing editor: ${e}`)
+      return
+    }
+    if (doc?.id === noteId) sketch = { initial, src, noteId }
+  }
+
+  async function editSketch(src: string) {
+    if (!doc) return
+    try {
+      const { dataUrlText, svgToSketch } = await import('../sketch')
+      const text = dataUrlText(src) ?? new TextDecoder().decode(await api.readAttachment(doc.id, src))
+      const initial = svgToSketch(text)
+      if (!initial) {
+        store.showError('This picture wasn’t drawn in Notter, so it can’t be edited here.')
+        return
+      }
+      await openSketch(initial, src)
+    } catch (e) {
+      store.showError(`Couldn't open the sketch: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+
+  /** Saves the drawing as a new SVG file (attachments never change once saved) and puts it in the note. */
+  async function saveSketch(svg: string) {
+    const s = sketch
+    if (!s) return
+    const src = await api.saveAttachment(s.noteId, new TextEncoder().encode(svg), 'svg')
+    sketch = null
+    if (doc?.id !== s.noteId || !editor) return
+    if (!s.src || !editor.replaceImage(s.src, src)) editor.insertImage(src, 'Sketch')
+  }
+
   // ---- find in note & search highlighting ----------------------------------------------
 
   function applyHighlight() {
@@ -546,6 +617,7 @@
           { label: 'Word Count', icon: 'text', disabled: !editor, action: () => store.showWordCount() },
           { label: 'Version History…', icon: 'history', action: () => { store.history = { kind: 'note', id } } },
           { label: 'Attach File…', icon: 'attach', disabled: !editor, action: () => void pickFile() },
+          { label: 'Add Sketch…', icon: 'sketch', disabled: !editor, action: () => void openSketch(null) },
           ...(store.narrow && editor
             ? [{ label: 'Outline', icon: 'outline', action: () => outlineMenu(x, y) }]
             : []),
@@ -731,6 +803,18 @@
     {/if}
   </div>
   </div>
+
+  {#if sketch && SketchEditor}
+    <SketchEditor
+      initial={sketch.initial}
+      fullscreen={store.narrow}
+      onsave={saveSketch}
+      oncancel={() => {
+        sketch = null
+        editor?.focus()
+      }}
+    />
+  {/if}
 
   {#if meta && !readOnly && store.narrow && lockedId !== meta.id}
     <!-- On phones the formatting bar sits at the bottom, just above the keyboard. -->

@@ -154,6 +154,25 @@ export interface SmartStatus {
   error: string | null
 }
 
+/** An optional add-on that draws something in notes: Formulas (KaTeX) or Diagrams (Mermaid). */
+export interface AddonStatus {
+  id: 'katex' | 'mermaid'
+  /** "Formulas" / "Diagrams". */
+  name: string
+  version: string
+  license: string
+  /** Download size in bytes. */
+  size: number
+  installed: boolean
+  /** Downloading now; `done` bytes so far. */
+  busy: boolean
+  done: number
+  error: string | null
+}
+
+/** Sent while an add-on downloads, and after it's installed or removed. */
+export const ADDONS_EVENT = 'addons-status'
+
 export interface Changes {
   changed: string[]
   removed: string[]
@@ -343,6 +362,12 @@ export const api = {
   smartInstall: () => call<SmartStatus>('smart_install'),
   smartRemove: () => call<SmartStatus>('smart_remove'),
   smartSearch: (query: string, limit?: number) => call<{ id: string; score: number }[]>('smart_search', { query, limit }),
+  // Formulas / Diagrams add-ons (downloaded on demand, see addons.ts).
+  addonsStatus: () => call<AddonStatus[]>('addons_status'),
+  addonInstall: (id: AddonStatus['id']) => call<AddonStatus[]>('addon_install', { id }),
+  addonRemove: (id: AddonStatus['id']) => call<AddonStatus[]>('addon_remove', { id }),
+  /** The add-on's stylesheet with its fonts inlined (KaTeX). */
+  addonCss: (id: AddonStatus['id']) => call<string>('addon_css', { id }),
   scanProgress: () => call<ScanProgress>('scan_progress'),
   setPinned: (id: string, pinned: boolean) => call<NoteMeta>('set_pinned', { id, pinned }),
   setNoteMath: (id: string, math: boolean | null) => call<NoteMeta>('set_note_math', { id, math }),

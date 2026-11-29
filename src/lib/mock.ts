@@ -353,6 +353,18 @@ if (params.get('lock') === 'demo') {
 
 const smart = { installed: false, ready: false, busy: null as string | null, indexed: 0, done: 0, total: 0, downloadSize: 30_920_628, error: null }
 
+// Formulas / Diagrams add-ons: in the browser they load from the pinned CDN URLs (addons.ts).
+const webAddons = [
+  { id: 'katex', name: 'Formulas', version: '0.19.1', license: 'MIT', size: 557_666, installed: false, busy: false, done: 0, error: null as string | null },
+  { id: 'mermaid', name: 'Diagrams', version: '11.17.2', license: 'MIT', size: 3_572_661, installed: false, busy: false, done: 0, error: null as string | null },
+]
+const addonList = () => webAddons.map((a) => ({ ...a }))
+const addonById = (id: unknown) => {
+  const a = webAddons.find((x) => x.id === id)
+  if (!a) throw new Error(`There's no add-on called “${String(id)}”.`)
+  return a
+}
+
 const listeners = new Map<string, Set<(p: unknown) => void>>()
 
 export function mockListen(event: string, handler: (p: unknown) => void): () => void {
@@ -535,6 +547,25 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
     return { ...smart }
   },
   smart_remove: () => Object.assign(smart, { installed: false, ready: false, indexed: 0 }) && { ...smart },
+  addons_status: () => addonList(),
+  addon_install: async (a) => {
+    const addon = addonById(a.id)
+    Object.assign(addon, { busy: true, done: 0, error: null })
+    for (let i = 1; i <= 4; i++) {
+      await new Promise((r) => setTimeout(r, 150))
+      addon.done = Math.round((i * addon.size) / 4)
+      mockEmit('addons-status', addonList())
+    }
+    Object.assign(addon, { busy: false, done: 0, installed: true })
+    mockEmit('addons-status', addonList())
+    return addonList()
+  },
+  addon_remove: (a) => {
+    Object.assign(addonById(a.id), { installed: false })
+    mockEmit('addons-status', addonList())
+    return addonList()
+  },
+  addon_css: () => '',
   // Stand-in for meaning search: notes sharing a word "family" with the query.
   smart_search: (a) => {
     if (!smart.ready) return []
@@ -603,6 +634,8 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
   },
   save_attachment: (a, headers) => {
     const ext = headers['x-ext'] ?? 'bin'
+    // Sketches: the drawing itself, so it shows and can be edited again.
+    if (/^svg$/i.test(ext)) return `data:image/svg+xml;base64,${bytesToBase64(new Uint8Array(a as unknown as Uint8Array))}`
     if (/^(png|jpe?g|gif|webp|svg|bmp|heic|avif)$/i.test(ext)) return 'data:image/gif;base64,R0lGODlhAQABAAAAACw='
     const name = `mock${++attachmentSeq}.${ext}`
     attachments.set(name, new Uint8Array(a as unknown as Uint8Array))
@@ -918,6 +951,12 @@ function mockMath(lines: string[]): { line: number; result: string }[] {
     }
   })
   return out
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let s = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(s)
 }
 
 export async function mockInvoke<T>(cmd: string, args?: unknown, options?: { headers?: HeadersInit }): Promise<T> {

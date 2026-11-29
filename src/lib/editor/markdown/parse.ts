@@ -17,6 +17,7 @@ import {
   MIN_COLUMNS,
   SPAN_COLOR_TAG,
 } from './formats'
+import { blockFormulaExtension, inlineFormulaExtension } from '../formula-scan'
 
 /**
  * "==highlight==" (Obsidian, Typora). Stricter than emphasis so that math and
@@ -69,6 +70,8 @@ function highlightEnd(src: string): number {
 }
 
 const lexer = new Marked({ gfm: true, breaks: false, pedantic: false, silent: true, extensions: [highlightSyntax] })
+// LaTeX formulas ("$x^2$", "$$" blocks) are kept exactly as written (no escapes or emphasis inside).
+lexer.use({ extensions: [blockFormulaExtension, inlineFormulaExtension] })
 
 /** The paragraph text that stands for an empty paragraph (an empty line in the editor). */
 export const EMPTY_PARAGRAPH = '&nbsp;'
@@ -240,6 +243,11 @@ class Converter {
         const t = token as Tokens.Code
         const text = codeContent(t)
         return [this.node('codeBlock', { language: t.lang ? t.lang : null }, text ? [this.schema.text(text)] : [])]
+      }
+      case 'notterMathBlock': {
+        const tex = String(token.text ?? '')
+        if (!this.schema.nodes.mathBlock) return [paragraph(this.schema, [this.schema.text(token.raw.replace(/\n$/, ''))])]
+        return [this.node('mathBlock', null, tex ? [this.schema.text(tex)] : [])]
       }
       case 'hr':
         return [this.node('horizontalRule', null)]
