@@ -536,20 +536,17 @@ pub async fn export_note(
     }
 }
 
-/// Opens a file linked from a note (e.g. a PDF in _attachments) with the system's
-/// default program. Only files inside the notes folder can be opened this way.
-#[tauri::command]
-pub async fn open_attachment(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    href: String,
-) -> CmdResult<()> {
-    use tauri_plugin_opener::OpenerExt;
+/// The file a relative link in a note points to (e.g. `../_attachments/x.pdf`),
+/// checked to be inside the notes folder.
+pub(crate) fn attachment_path(
+    state: &AppState,
+    id: &str,
+    href: &str,
+) -> CmdResult<std::path::PathBuf> {
     let (root, dir) = {
         let lib = state.library()?;
         let lib = lib.lock().map_err(err)?;
-        let meta = lib.get(&id).ok_or("Note not found")?;
+        let meta = lib.get(id).ok_or("Note not found")?;
         let abs = lib.abs(&meta.path);
         (
             lib.root().to_path_buf(),
@@ -571,9 +568,23 @@ pub async fn open_attachment(
         .canonicalize()
         .map_err(|_| "That file isn't there any more.".to_string())?;
     let root = root.canonicalize().map_err(err)?;
-    if !path.starts_with(&root) {
+    if !path.starts_with(&root) || !path.is_file() {
         return Err("Only files inside your notes folder can be opened.".into());
     }
+    Ok(path)
+}
+
+/// Opens a file linked from a note (e.g. a PDF in _attachments) with the system's
+/// default program. Only files inside the notes folder can be opened this way.
+#[tauri::command]
+pub async fn open_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    href: String,
+) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = attachment_path(&state, &id, &href)?;
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(err)
