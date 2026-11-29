@@ -18,7 +18,7 @@ import {
 import { groupLabel } from './dates'
 import { matchesFilters, parseQuery, type FilterContext } from './searchFilters'
 import { fillTemplate, noteLinkKey, type NotterEditor, type TemplateCaret } from './editor'
-import { dailyFolder, dailyTitle, findDailyNote, folderTemplate, templateSettingsAfterFolderMove } from './templates'
+import { dailyFolder, dailyTitle, findDailyNote, folderTemplate, relinkAttachments, templateSettingsAfterFolderMove } from './templates'
 import { textStats, type TextStats } from './wordcount'
 
 export type View = { kind: 'all' } | { kind: 'folder'; path: string } | { kind: 'trash' } | { kind: 'tag'; tag: string }
@@ -799,7 +799,7 @@ class Store {
     await this.leaveCurrentNote()
     const template = await this.guard(api.readNote(templateId))
     if (!template) return
-    const filled = fillTemplate(template.body, this.templateOptions())
+    const filled = fillTemplate(relinkAttachments(template.body, template.folder, folder), this.templateOptions())
     const meta = await this.guard(api.createNote(folder, filled.markdown))
     if (!meta) return
     this.upsert(meta)
@@ -877,11 +877,14 @@ class Store {
       return
     }
     await this.leaveCurrentNote()
-    let template = ''
-    const t = s?.dailyTemplate ? this.notes.get(s.dailyTemplate) : undefined
-    if (t && t.deleted == null && !t.locked) template = (await this.guard(api.readNote(t.id)))?.body ?? ''
     const path = await this.ensureFolder(folder)
     if (path === null) return
+    let template = ''
+    const t = s?.dailyTemplate ? this.notes.get(s.dailyTemplate) : undefined
+    if (t && t.deleted == null && !t.locked) {
+      const doc = await this.guard(api.readNote(t.id))
+      if (doc) template = relinkAttachments(doc.body, doc.folder, path)
+    }
     const filled = fillTemplate(template, { ...this.templateOptions(), title, replaceTitle: true })
     const meta = await this.guard(api.createNote(path, filled.markdown))
     if (!meta) return

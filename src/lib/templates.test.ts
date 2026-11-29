@@ -8,6 +8,7 @@ import {
   findDailyNote,
   folderTemplate,
   isTemplate,
+  relinkAttachments,
   templateList,
   templateSettingsAfterFolderMove,
   templatesFolder,
@@ -109,6 +110,20 @@ describe('templates', () => {
     expect(folderTemplate(map, s, 'Old')).toBeNull()
     expect(folderTemplate(map, s, 'Safe')).toBeNull()
     expect(folderTemplate(map, s, '')).toBeNull()
+  })
+})
+
+describe('pictures in templates', () => {
+  const md = '# T\n\n![x](../_attachments/a.png) [f](<../_attachments/my file.pdf>) [w](https://x.org/_attachments/y)\n'
+
+  it('keep working in a note in another folder', () => {
+    expect(relinkAttachments(md, 'Templates', 'Templates')).toBe(md)
+    expect(relinkAttachments(md, 'Templates', 'Work/Meetings')).toBe(
+      '# T\n\n![x](../../_attachments/a.png) [f](<../../_attachments/my file.pdf>) [w](https://x.org/_attachments/y)\n',
+    )
+    expect(relinkAttachments(md, 'Templates', '')).toBe(
+      '# T\n\n![x](_attachments/a.png) [f](<_attachments/my file.pdf>) [w](https://x.org/_attachments/y)\n',
+    )
   })
 })
 

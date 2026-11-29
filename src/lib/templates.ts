@@ -91,6 +91,22 @@ export function folderTemplate(
   return m && m.deleted == null && !m.locked ? m : null
 }
 
+const depth = (folder: string) => (folder ? folder.split('/').length : 0)
+
+/**
+ * A template's text for a note in another folder: pictures and attached files
+ * are linked relative to the note ("../_attachments/x.png" one folder down),
+ * so the number of "../" changes with the folder's depth (like moving a note).
+ */
+export function relinkAttachments(md: string, fromFolder: string, toFolder: string): string {
+  const from = depth(fromFolder)
+  const to = depth(toFolder)
+  if (from === to) return md
+  const old = `${'../'.repeat(from)}_attachments/`
+  const next = `${'../'.repeat(to)}_attachments/`
+  return md.replaceAll(`](${old}`, `](${next}`).replaceAll(`](<${old}`, `](<${next}`)
+}
+
 /**
  * Settings to change after folder `from` was renamed or moved to `to` (null:
  * deleted): per-folder templates move with it (and its subfolders), and the
