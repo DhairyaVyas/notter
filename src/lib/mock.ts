@@ -2,6 +2,7 @@
 // normal browser (development and UI tests). Never shipped in the real app.
 
 import type {
+  BackgroundStatus,
   Bootstrap,
   CaptureInit,
   CaptureStatus,
@@ -660,6 +661,8 @@ const handlers: Record<string, (a: Args) => unknown> = {
     if (a.savedId) mockEmit('library-changed', { changed: [a.savedId], removed: [], foldersChanged: true })
   },
   take_share: (): NoteMeta[] => [],
+  background_status: (): BackgroundStatus => ({ supported: true, tray: settings.keepRunning, trayError: null, loginError: null }),
+  close_main_window: () => undefined,
 }
 
 function captureStatus(): CaptureStatus {

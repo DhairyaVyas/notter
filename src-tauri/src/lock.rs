@@ -3,9 +3,10 @@
 //! password and keys never go back to the UI).
 //!
 //! * One password for all locked notes; entering it once unlocks them all.
-//! * The session locks on "Lock now", when the app quits, and after 15
-//!   minutes without locked-note activity (opening, saving, locking,
-//!   unlocking). A `lock-status` event tells the UI whenever it changes.
+//! * The session locks on "Lock now", when the app quits or its window is
+//!   closed (Notter may keep running in the tray), and after 15 minutes
+//!   without locked-note activity (opening, saving, locking, unlocking). A
+//!   `lock-status` event tells the UI whenever it changes.
 //! * `<app data>/lock.json` holds this device's password check and hint.
 
 use std::path::Path;

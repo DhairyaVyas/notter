@@ -241,6 +241,18 @@ export interface CaptureStatus {
   error: string | null
 }
 
+/** The tray icon and "open at sign-in" (desktop), for Settings. */
+export interface BackgroundStatus {
+  /** This device can keep Notter running in the background (false on Android). */
+  supported: boolean
+  /** The tray icon is there: closing the window keeps Notter running. */
+  tray: boolean
+  /** Why the tray icon couldn't be added (closing the window quits then). */
+  trayError: string | null
+  /** Why "open at sign-in" couldn't be set up. */
+  loginError: string | null
+}
+
 /** What the Quick Note window loads each time it opens. */
 export interface CaptureInit {
   settings: Settings
@@ -388,6 +400,11 @@ export const api = {
   captureClose: (savedId?: string) => call<void>('capture_close', { savedId: savedId ?? null }),
   /** Android: saves text shared from other apps as notes and returns them (each share once). */
   takeShare: () => call<NoteMeta[]>('take_share'),
+  // Keep running in the tray (desktop).
+  backgroundStatus: () => call<BackgroundStatus>('background_status'),
+  /** After the main window was asked to close and the open note is saved: quits,
+   *  or (Notter keeps running in the tray) locks the locked notes. */
+  closeMainWindow: () => call<void>('close_main_window'),
 }
 
 /** Lets the user pick a folder (desktop). Returns null if cancelled. */

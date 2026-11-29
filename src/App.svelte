@@ -55,9 +55,13 @@
     let unlistenClose: (() => void) | undefined
     if (isTauri) {
       void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
-        unlistenClose = await getCurrentWindow().onCloseRequested(async () => {
+        unlistenClose = await getCurrentWindow().onCloseRequested(async (event) => {
+          // The app decides what closing means: quit, or (keep running in the
+          // tray) hide the window, which it has already done.
+          event.preventDefault()
           await store.flushEditor?.()
           await call('sync_flush').catch(() => {})
+          await api.closeMainWindow().catch(() => getCurrentWindow().destroy())
         })
       })
     }

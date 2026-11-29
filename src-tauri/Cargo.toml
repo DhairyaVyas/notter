@@ -17,7 +17,7 @@ tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
 notter-core = { path = "../crates/notter-core" }
-tauri = { version = "2.12.7", features = ["protocol-asset"] }
+tauri = { version = "2.12.7", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-log = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -37,9 +37,15 @@ tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
 # Quick Note: a system-wide shortcut.
 tauri-plugin-global-shortcut = "2.4"
+# Keep running in the tray: open at sign-in, and one copy of the app at a time.
+tauri-plugin-autostart = "2.7"
+tauri-plugin-single-instance = "2.5"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = { version = "1", default-features = false }
+# Quotes the app's path in the "open at sign-in" entry (tauri-plugin-autostart
+# already uses this crate, so it adds nothing to the build).
+windows-registry = "0.6"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
