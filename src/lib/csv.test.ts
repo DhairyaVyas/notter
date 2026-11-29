@@ -174,18 +174,36 @@ describe('sorting and filtering', () => {
 
 describe('tables for notes', () => {
   it('pads rows and refuses what is too big', () => {
-    expect(tableForNote('a,b\n1\n', ',')).toEqual([
-      ['a', 'b'],
-      ['1', ''],
-    ])
-    expect(tableForNote(`h\n${'x\n'.repeat(500)}`, ',')?.length).toBe(501)
+    // A table that fits keeps every column, even an empty one.
+    expect(tableForNote('a,b\n1\n', ',')).toEqual({
+      rows: [
+        ['a', 'b'],
+        ['1', ''],
+      ],
+      dropped: 0,
+    })
+    expect(tableForNote(`h\n${'x\n'.repeat(500)}`, ',')?.rows.length).toBe(501)
     expect(tableForNote(`h\n${'x\n'.repeat(501)}`, ',')).toBeNull()
     const row = (n: number) => Array.from({ length: n }, (_, i) => i).join(',')
-    expect(tableForNote(`${row(50)}\n`, ',')?.[0].length).toBe(50)
+    expect(tableForNote(`${row(50)}\n`, ',')?.rows[0].length).toBe(50)
     expect(tableForNote(`${row(51)}\n`, ',')).toBeNull()
     // 10,000 cells at most, header included: 200 rows × 50 columns fits, 201 rows don't.
-    expect(tableForNote(`${row(50)}\n${`${row(50)}\n`.repeat(199)}`, ',')?.length).toBe(200)
+    expect(tableForNote(`${row(50)}\n${`${row(50)}\n`.repeat(199)}`, ',')?.rows.length).toBe(200)
     expect(tableForNote(`${row(50)}\n${`${row(50)}\n`.repeat(200)}`, ',')).toBeNull()
+  })
+
+  it('leaves out empty columns of a file that is too wide', () => {
+    // 226 columns (like a CRM export), data in only 3 of them.
+    const header = Array.from({ length: 226 }, (_, i) => `Col ${i}`).join(',')
+    const data = (r: number) => Array.from({ length: 226 }, (_, i) => (i === 0 || i === 7 || i === 200 ? `v${r}-${i}` : '')).join(',')
+    const t = tableForNote([header, ...Array.from({ length: 107 }, (_, r) => data(r))].join('\n'), ',')
+    expect(t?.dropped).toBe(223)
+    expect(t?.rows[0]).toEqual(['Col 0', 'Col 7', 'Col 200'])
+    expect(t?.rows[107]).toEqual(['v106-0', 'v106-7', 'v106-200'])
+    expect(t?.rows).toHaveLength(108)
+    // Still too wide once the empty columns are gone: no table.
+    const wide = (r: number) => Array.from({ length: 226 }, (_, i) => (i < 60 ? `v${r}` : '')).join(',')
+    expect(tableForNote([header, wide(1), wide(2)].join('\n'), ',')).toBeNull()
   })
 })
 

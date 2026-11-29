@@ -247,17 +247,34 @@ export function fieldAt(text: string, start: number, delimiter: string, col: num
   return fieldValue(text, i, skipField(text, i, d))
 }
 
-/** Rows (header first) as cells, padded to the same length; null when it doesn't fit NOTE_TABLE. */
-export function tableForNote(text: string, delimiter: string): string[][] | null {
+/**
+ * Rows (header first) as cells, padded to the same length, for a table in a
+ * note; null when it doesn't fit NOTE_TABLE. A file that's too wide loses its
+ * columns with nothing below the header (`dropped` of them): exports often
+ * have hundreds of columns, most of them empty.
+ */
+export function tableForNote(text: string, delimiter: string): { rows: string[][]; dropped: number } | null {
   const index = indexRows(text, delimiter, NOTE_TABLE.rows + 2)
-  if (!index.complete || !index.rows || !fitsInNote(index.rows - 1, index.cols)) return null
-  const out: string[][] = []
+  if (!index.complete || !index.rows || index.rows - 1 > NOTE_TABLE.rows || index.cols > 5000) return null
+  const rows: string[][] = []
   for (let r = 0; r < index.rows; r++) {
     const cells = parseRow(text, index.starts[r], delimiter)
     while (cells.length < index.cols) cells.push('')
-    out.push(cells)
+    rows.push(cells)
   }
-  return out
+  if (fitsInNote(rows.length - 1, index.cols)) return { rows, dropped: 0 }
+  const used = usedColumns(rows)
+  if (!used || !fitsInNote(rows.length - 1, used.length)) return null
+  return { rows: rows.map((r) => used.map((c) => r[c] ?? '')), dropped: index.cols - used.length }
+}
+
+/** Columns with something below the header row; null when there are no data rows or nothing would be dropped. */
+export function usedColumns(rows: string[][]): number[] | null {
+  const width = Math.max(0, ...rows.map((r) => r.length))
+  if (rows.length < 2) return null
+  const used: number[] = []
+  for (let c = 0; c < width; c++) if (rows.some((r, i) => i > 0 && !!r[c]?.trim())) used.push(c)
+  return used.length && used.length < width ? used : null
 }
 
 // --------------------------------------------------------------- numbers

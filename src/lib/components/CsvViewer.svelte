@@ -5,7 +5,7 @@
   // filtered off the UI thread (csvSource.ts).
   import { tick, untrack } from 'svelte'
   import { api, call } from '../api'
-  import { MAX_BYTES, NOTE_TABLE, SYNC_BYTES, fileNameOf, fitsInNote, numericColumns, tooBigMessage, type SortBy } from '../csv'
+  import { MAX_BYTES, NOTE_TABLE, SYNC_BYTES, fileNameOf, fitsInNote, numericColumns, tooBigMessage, usedColumns, type SortBy } from '../csv'
   import { CsvSource } from '../csvSource'
   import { store, type CsvRequest } from '../store.svelte'
   import Icon from './Icon.svelte'
@@ -235,31 +235,52 @@
   const editorReady = $derived(
     !!req && !!store.activeEditor && store.selectedId === req.noteId && store.selected?.deleted == null,
   )
-  const tooWide = $derived(!!cols && cols.n > NOTE_TABLE.cols)
-  const tooLong = $derived(!!cols && !tooWide && !fitsInNote(count, cols.n))
-  const canInsert = $derived.by(() => {
+  /** The rows Insert as Table puts in the note (the ones shown), header first. */
+  function rowsToInsert(s: CsvSource): string[][] {
+    const rows = [s.row(0)]
+    for (let i = 0; i < count; i++) rows.push(s.row(view ? view[i] : i + 1))
+    return rows
+  }
+
+  /**
+   * Whether the rows shown fit in a note as a table; a file that's too wide
+   * leaves out its columns with nothing in them (`keep`: the columns kept).
+   */
+  const fit = $derived.by((): { ok: true; keep: number[] | null } | { ok: false; why: 'rows' | 'cols' | 'cells' } | null => {
     void indexed
-    return !!src && src.complete && !busy && !tooWide && !tooLong && editorReady
+    const s = src
+    if (!s || !s.complete || !cols || busy) return null
+    if (count > NOTE_TABLE.rows) return { ok: false, why: 'rows' }
+    if (fitsInNote(count, cols.n)) return { ok: true, keep: null }
+    const keep = usedColumns(rowsToInsert(s))
+    const n = keep?.length ?? cols.n
+    if (fitsInNote(count, n)) return { ok: true, keep }
+    return { ok: false, why: n > NOTE_TABLE.cols ? 'cols' : 'cells' }
   })
+  const canInsert = $derived(!!fit?.ok && editorReady)
   const hint = $derived.by(() => {
-    void indexed
-    if (!src || !src.complete) return ''
-    if (tooWide)
-      return `Too wide to put in a note as a table (up to ${NOTE_TABLE.cols} columns). It stays attached; open it here any time.`
-    if (tooLong)
-      return count > NOTE_TABLE.rows
-        ? `Too big to put in a note as a table (up to ${fmt(NOTE_TABLE.rows)} rows). Filter it to fewer rows, or keep it attached and open it here any time.`
-        : `Too big to put in a note as a table (up to ${fmt(NOTE_TABLE.cells)} cells). Filter it to fewer rows, or keep it attached and open it here any time.`
-    if (view && count < total) return `Inserts the ${plural(count, 'row')} shown.`
-    return ''
+    if (!fit || !cols) return ''
+    const later = 'Filter it to fewer rows, or keep it attached and open it here any time.'
+    if (!fit.ok) {
+      if (fit.why === 'cols')
+        return `Too wide to put in a note as a table (up to ${NOTE_TABLE.cols} columns with something in them). It stays attached; open it here any time.`
+      if (fit.why === 'rows') return `Too big to put in a note as a table (up to ${fmt(NOTE_TABLE.rows)} rows). ${later}`
+      return `Too big to put in a note as a table (up to ${fmt(NOTE_TABLE.cells)} cells). ${later}`
+    }
+    const parts: string[] = []
+    if (view && count < total) parts.push(`Inserts the ${plural(count, 'row')} shown.`)
+    if (fit.keep) parts.push(`Leaves out ${plural(cols.n - fit.keep.length, 'empty column')}.`)
+    return parts.join(' ')
   })
 
   function insert() {
     const s = src
     const ed = store.activeEditor
-    if (!s || !ed || !canInsert) return
-    const rows = [s.row(0)]
-    for (let i = 0; i < count; i++) rows.push(s.row(view ? view[i] : i + 1))
+    const f = fit
+    if (!s || !ed || !canInsert || !f?.ok) return
+    let rows = rowsToInsert(s)
+    const keep = f.keep
+    if (keep) rows = rows.map((r) => keep.map((c) => r[c] ?? ''))
     const href = req?.href
     close()
     ed.insertTableData(rows, true, href)

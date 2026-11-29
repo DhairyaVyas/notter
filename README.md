@@ -183,8 +183,8 @@ the tray. (On Linux the tray needs `libayatana-appindicator3`, which most deskto
 - **Attach files:** drop any file (PDF, document…) into a note, or ••• → Attach File. It shows as a small chip:
   click (or tap) it to open the file in its usual app; Backspace removes it.
 - **CSV files (spreadsheets):** drop a CSV file into a note, attach it, or type `/csv` (or Ctrl/⌘+/ → Import
-  CSV…). A file that fits (up to 500 rows, 50 columns and 10,000 cells) becomes an editable table in the note;
-  a bigger one is attached instead. Click (or tap) an attached CSV to see it in a fast viewer: click a column
+  CSV…). A file that fits (up to 500 rows, 50 columns and 10,000 cells) becomes an editable table in the note
+  (columns with nothing in them are left out of a very wide file); a bigger one is attached instead. Click (or tap) an attached CSV to see it in a fast viewer: click a column
   name to sort, type to filter, and Insert as Table to put the rows you see into the note. Search also finds
   what's inside attached CSV and TSV files (the first 2 MB of each), showing the matching row; locked notes are
   left out.

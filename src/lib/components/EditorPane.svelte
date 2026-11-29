@@ -377,7 +377,9 @@
     if (f.size > SYNC_BYTES) return null
     const { text } = decode(new Uint8Array(await f.arrayBuffer()))
     if (!text.trim() || looksBinary(text)) return null
-    return tableForNote(text, detectDelimiter(text, f.name))
+    const table = tableForNote(text, detectDelimiter(text, f.name))
+    if (table?.dropped) store.notify(`Left out ${table.dropped} empty columns.`)
+    return table?.rows ?? null
   }
 
   /** "Import CSV…": a file that fits becomes a table in the note; a bigger one is attached and opened in the viewer. */
@@ -397,9 +399,10 @@
           const { text } = decode(bytes)
           if (!text.trim()) throw new Error('This file is empty.')
           if (looksBinary(text)) throw new Error("This doesn't look like a CSV file.")
-          const rows = tableForNote(text, detectDelimiter(text, f.name))
-          if (rows) {
-            if (doc?.id === noteId) editor?.insertTableData(rows)
+          const table = tableForNote(text, detectDelimiter(text, f.name))
+          if (table) {
+            if (doc?.id === noteId) editor?.insertTableData(table.rows)
+            if (table.dropped) store.notify(`Left out ${table.dropped} empty columns.`)
             return
           }
         }
