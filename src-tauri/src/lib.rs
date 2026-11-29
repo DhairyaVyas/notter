@@ -114,6 +114,7 @@ pub fn run() {
             commands::export_note,
             commands::print_page,
             commands::open_attachment,
+            commands::read_attachment,
             commands::ai_status,
             smart::smart_status,
             smart::smart_install,

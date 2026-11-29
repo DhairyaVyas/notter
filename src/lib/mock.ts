@@ -20,6 +20,7 @@ import type {
 } from './api'
 import type { Backlink, OutgoingLink, TagCount } from './api'
 import { BREAK, isLinkableTitle, scanText, tagKey, titleKey as noteLinkKey, type TextLink } from './editor/linkscan'
+import { fileNameOf } from './csv'
 
 const DAY = 86_400_000
 const now = Date.now()
@@ -141,7 +142,7 @@ const welcome = add('', '# Welcome to Notter\n\nNotes are plain Markdown files i
 const budget = add('Personal', '# Budget\n\nrent = 1450\nfood = 600\nrent + food =\n\n15% of 80 =\n5 km to miles =\n', 0.1)
 add('Recipes', '# Crème brûlée\n\n* 4 egg yolks\n* 500 ml cream\n* vanilla\n\nBake at 150 °C for 40 minutes.\n', 2)
 add('Work/Meetings', '# Weekly sync\n\n## Agenda\n\n1. Roadmap\n2. Hiring\n\n| Owner | Task |\n| --- | --- |\n| Ana | Draft plan |\n', 5)
-add('Work', '# Project ideas\n\n- Faster search\n- Calm design\n\n**Bold**, *italic*, <u>underline</u> and ~~strike~~.\n', 12)
+add('Work', '# Project ideas\n\n- Faster search\n- Calm design\n\nLast quarter: [sales.csv](../_attachments/sales.csv)\n\n**Bold**, *italic*, <u>underline</u> and ~~strike~~.\n', 12)
 add('', '# Groceries\n\n- [ ] Milk\n- [ ] Eggs\n- [x] Coffee\n', 20)
 add('Personal', '# Trip to Lisbon\n\nVisit the Musée-like tiles museum, eat pastéis de nata.\n', 45)
 add('', '# Reading list\n\n* Thinking, Fast and Slow\n* The Pragmatic Programmer\n', 75)
@@ -373,6 +374,28 @@ function update(id: string, patch: Partial<NoteMeta>): NoteMeta {
 
 type Args = Record<string, unknown>
 
+// ---- attachments -----------------------------------------------------------
+// Files other than images are kept in memory by name, so the CSV viewer can read
+// them back; "sales.csv" (linked from "Project ideas") is a made-up sample.
+
+const attachments = new Map<string, Uint8Array>()
+let attachmentSeq = 0
+
+function sampleCsv(): Uint8Array {
+  const regions = ['North', 'South', 'East', 'West']
+  const products = ['Notebook', '"Pen, blue"', 'Desk lamp', 'Café mug', 'Stapler']
+  const prices = [2.5, 1.2, 24.99, 8, 6.75]
+  const lines = ['Date,Region,Product,Units,Price,Total,Note']
+  for (let i = 0; i < 240; i++) {
+    const units = ((i * 37) % 50) + 1
+    const price = prices[i % 5]
+    const day = new Date(Date.UTC(2026, 6, 1 + (i % 90))).toISOString().slice(0, 10)
+    const note = i % 9 === 0 ? '"Rush order, ""priority"""' : i % 13 === 0 ? '"Two lines:\nchecked"' : ''
+    lines.push([day, regions[(i * 7) % 4], products[i % 5], units, price.toFixed(2), (units * price).toFixed(2), note].join(','))
+  }
+  return new TextEncoder().encode(lines.join('\n') + '\n')
+}
+
 /** Deletes a note permanently, keeping its last text in history. */
 function purgeMock(id: string): void {
   if (!notes.has(id)) return
@@ -381,7 +404,7 @@ function purgeMock(id: string): void {
   notes.delete(id)
 }
 
-const handlers: Record<string, (a: Args) => unknown> = {
+const handlers: Record<string, (a: Args, headers: Record<string, string>) => unknown> = {
   bootstrap: (): Bootstrap => ({
     info: { name: 'Notter (browser)', version: '0.0.0', platform: 'browser', canChooseFolder: true },
     settings: structuredClone(settings),
@@ -563,7 +586,19 @@ const handlers: Record<string, (a: Args) => unknown> = {
     hits.sort((x, y) => Number(y.titleMatch) - Number(x.titleMatch) || y.u - x.u)
     return hits.map(({ u: _u, ...h }) => h)
   },
-  save_attachment: () => 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
+  save_attachment: (a, headers) => {
+    const ext = headers['x-ext'] ?? 'bin'
+    if (/^(png|jpe?g|gif|webp|svg|bmp|heic|avif)$/i.test(ext)) return 'data:image/gif;base64,R0lGODlhAQABAAAAACw='
+    const name = `mock${++attachmentSeq}.${ext}`
+    attachments.set(name, new Uint8Array(a as unknown as Uint8Array))
+    return `../_attachments/${name}`
+  },
+  read_attachment: (a) => {
+    const name = fileNameOf(a.href as string)
+    const bytes = attachments.get(name) ?? (name === 'sales.csv' ? sampleCsv() : null)
+    if (!bytes) throw new Error("That file isn't there any more.")
+    return bytes.slice().buffer
+  },
   show_notes_folder: () => undefined,
   math_eval: (a) => mockMath(a.lines as string[]),
   sync_status: () => ({ state: 'off', message: null, lastSync: null }),
@@ -853,11 +888,11 @@ function mockMath(lines: string[]): { line: number; result: string }[] {
   return out
 }
 
-export async function mockInvoke<T>(cmd: string, args?: unknown): Promise<T> {
+export async function mockInvoke<T>(cmd: string, args?: unknown, options?: { headers?: HeadersInit }): Promise<T> {
   const h = handlers[cmd]
   if (!h) throw new Error(`mock: unknown command ${cmd}`)
   await new Promise((r) => setTimeout(r, 1))
-  return h((args ?? {}) as Args) as T
+  return h((args ?? {}) as Args, Object.fromEntries(new Headers(options?.headers).entries())) as T
 }
 
 /** For manual testing in the browser console: simulates an external change. */
