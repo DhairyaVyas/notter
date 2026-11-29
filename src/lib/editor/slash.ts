@@ -419,10 +419,10 @@ export function filterCommands<T extends { name: string; label: string; aliases:
 // --------------------------------------------------------------- snippets
 
 /** Marks where {cursor} was while the snippet is inserted (removed afterwards). */
-const CURSOR = ''
+export const CURSOR = ''
 
 /** Copies a fragment with every text node's text passed through `f`. */
-function mapText(fragment: Fragment, f: (text: string) => string): Fragment {
+export function mapText(fragment: Fragment, f: (text: string) => string): Fragment {
   const nodes: PMNode[] = []
   fragment.forEach((node) => {
     if (node.isText) {
@@ -435,7 +435,38 @@ function mapText(fragment: Fragment, f: (text: string) => string): Fragment {
   return Fragment.from(nodes)
 }
 
-const isSingleParagraph = (content: Fragment) => content.childCount === 1 && content.firstChild!.type.name === 'paragraph'
+/**
+ * Fills the placeholders {date}, {time} and {datetime} (in the user's
+ * formats) and any `extra` ones (templates: {title}). The first {cursor}
+ * becomes the CURSOR mark, later ones disappear. One pass, so a value is
+ * never filled in again (a title may contain "{date}").
+ */
+export function placeholderFiller(
+  now: Date,
+  options: Pick<SlashOptions, 'dateFormat' | 'timeFormat'>,
+  extra: Record<string, string> = {},
+): { fill: (text: string) => string; cursorPlaced: () => boolean } {
+  let cursorPlaced = false
+  const names = ['datetime', 'date', 'time', 'cursor', ...Object.keys(extra)].join('|')
+  const re = new RegExp(`\\{(${names})\\}`, 'g')
+  const value = (name: string): string => {
+    switch (name) {
+      case 'datetime':
+        return formatDateTime(now, options.dateFormat, options.timeFormat)
+      case 'date':
+        return formatDate(now, options.dateFormat)
+      case 'time':
+        return formatDate(now, options.timeFormat)
+      case 'cursor':
+        return cursorPlaced ? '' : ((cursorPlaced = true), CURSOR)
+      default:
+        return extra[name] ?? ''
+    }
+  }
+  return { fill: (text) => text.replace(re, (_m, name: string) => value(name)), cursorPlaced: () => cursorPlaced }
+}
+
+const isSingleParagraph =(content: Fragment) => content.childCount === 1 && content.firstChild!.type.name === 'paragraph'
 
 const inlineSnippetCache = new Map<string, boolean>()
 
@@ -457,14 +488,7 @@ function isInlineSnippet(text: string, schema: Schema): boolean {
  * parsing, so a date can never turn into Markdown syntax.
  */
 export function insertSnippet(editor: Editor, range: Range, text: string, options: SlashOptions) {
-  const now = new Date()
-  let cursorPlaced = false
-  const fill = (s: string) =>
-    s
-      .replace(/\{datetime\}/g, () => formatDateTime(now, options.dateFormat, options.timeFormat))
-      .replace(/\{date\}/g, () => formatDate(now, options.dateFormat))
-      .replace(/\{time\}/g, () => formatDate(now, options.timeFormat))
-      .replace(/\{cursor\}/g, () => (cursorPlaced ? '' : ((cursorPlaced = true), CURSOR)))
+  const { fill, cursorPlaced } = placeholderFiller(new Date(), options)
   const parsed = parseMarkdown(text.replaceAll(CURSOR, ''), editor.schema)
   const content = mapText(parsed.content, fill)
   const inline = isSingleParagraph(content)
@@ -486,7 +510,7 @@ export function insertSnippet(editor: Editor, range: Range, text: string, option
         tr.split(range.from, 1, newLine)
       }
       tr.replaceSelection(inline ? new Slice(content.firstChild!.content, 0, 0) : Slice.maxOpen(content))
-      if (cursorPlaced) moveToCursorMark(tr, tr.mapping.map(range.from, -1), tr.selection.to)
+      if (cursorPlaced()) moveToCursorMark(tr, tr.mapping.map(range.from, -1), tr.selection.to)
       tr.scrollIntoView()
       return true
     })

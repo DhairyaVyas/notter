@@ -3,6 +3,7 @@
   import { FILTER_HELP } from '../searchFilters'
   import { shareMenu } from '../share'
   import { store, viewTitle, folderName, type ListItem, type MenuItem } from '../store.svelte'
+  import { templateMenu } from '../templateMenus'
   import { searchTerms } from '../text'
   import Icon from './Icon.svelte'
   import NoteRow from './NoteRow.svelte'
@@ -139,6 +140,13 @@
     store.menu = { x: r.left, y: r.bottom + 4, items }
   }
 
+  /** "New Note from Template": the templates menu under (or, for the round phone button, above) `el`. */
+  function templatesAt(el: HTMLElement, above = false) {
+    const r = el.getBoundingClientRect()
+    if (above) templateMenu(r.right - 220, r.top - 6, true)
+    else templateMenu(r.left - 20, r.bottom + 4)
+  }
+
   async function showInFolder(id: string) {
     await store.flushEditor?.()
     api.showNotesFolder(id).catch((e) => store.showError(e))
@@ -213,9 +221,29 @@
       </button>
     {/if}
     {#if store.view.kind !== 'trash' && !store.narrow}
-      <button class="icon-btn" onclick={() => store.newNote()} aria-label="New note" title="New note (Ctrl+N)">
-        <Icon name="compose" />
-      </button>
+      <div class="new-group">
+        <button
+          class="icon-btn"
+          onclick={() => store.newNote()}
+          oncontextmenu={(e) => {
+            e.preventDefault()
+            templatesAt(e.currentTarget as HTMLElement)
+          }}
+          aria-label="New note"
+          title="New note (Ctrl+N)"
+        >
+          <Icon name="compose" />
+        </button>
+        <button
+          class="icon-btn chevron"
+          onclick={(e) => templatesAt(e.currentTarget as HTMLElement)}
+          aria-label="New note from template"
+          aria-haspopup="menu"
+          title="New note from template"
+        >
+          <Icon name="chevron-down" size={13} stroke={2.4} />
+        </button>
+      </div>
     {/if}
   </header>
 
@@ -349,7 +377,16 @@
   </div>
 
   {#if store.narrow && store.view.kind !== 'trash'}
-    <button class="fab" onclick={() => store.newNote()} aria-label="New note">
+    <!-- A long press (or right-click) offers the templates. -->
+    <button
+      class="fab"
+      onclick={() => store.newNote()}
+      oncontextmenu={(e) => {
+        e.preventDefault()
+        templatesAt(e.currentTarget as HTMLElement, true)
+      }}
+      aria-label="New note (press and hold for templates)"
+    >
       <Icon name="compose" size={24} stroke={2} />
     </button>
   {/if}
@@ -642,5 +679,21 @@
 
   .fab:active {
     transform: scale(0.94);
+  }
+
+  /* New note, and a narrow arrow beside it for templates. */
+  .new-group {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .new-group .chevron {
+    width: 16px;
+    margin-left: -3px;
+  }
+
+  .fab {
+    -webkit-touch-callout: none;
+    user-select: none;
   }
 </style>

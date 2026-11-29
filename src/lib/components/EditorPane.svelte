@@ -132,8 +132,10 @@
     active = editor.active()
     applyHighlight()
     scroller?.scrollTo({ top: 0 })
-    // A brand-new note: put the cursor in it.
-    if (!d.body.trim() && d.deleted == null) editor.focus(true)
+    // A brand-new note: put the cursor in it (where its template says, if it has one).
+    const caret = store.takeCaret(id)
+    if (caret && d.deleted == null) editor.placeCaret(caret)
+    else if (!d.body.trim() && d.deleted == null) editor.focus(true)
   }
 
   function showLockScreen(id: string, error: string | null) {
@@ -534,6 +536,7 @@
             ? { label: 'Remove Lock', icon: 'unlock', action: () => void store.removeLock(id) }
             : { label: 'Lock Note', icon: 'lock', action: () => void store.lockNote(id) },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
+          { label: 'Word Count', icon: 'text', disabled: !editor, action: () => store.showWordCount() },
           { label: 'Version History…', icon: 'history', action: () => { store.history = { kind: 'note', id } } },
           { label: 'Attach File…', icon: 'attach', disabled: !editor, action: () => void pickFile() },
           ...(store.narrow && editor

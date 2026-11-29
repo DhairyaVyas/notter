@@ -75,6 +75,17 @@ pub struct Settings {
     /// Desktop: start Notter, hidden in the tray, when the user signs in to the
     /// computer. Only together with `keep_running`.
     pub open_at_login: bool,
+    /// Daily note ("Today's Note"): the folder it goes in (created when needed).
+    pub daily_folder: String,
+    /// Daily note title, a date pattern like `date_format` ("Sunday, 29 November 2026").
+    pub daily_title_format: String,
+    /// Id of the template note for daily notes ("" = none).
+    pub daily_template: String,
+    /// Folder whose notes are templates ("New Note from Template…").
+    pub templates_folder: String,
+    /// Folder path -> id of the template its new notes start from. Follows
+    /// folder renames and moves like `folder_colors`.
+    pub folder_templates: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -146,6 +157,11 @@ impl Default for Settings {
             capture_folder: String::new(),
             keep_running: true,
             open_at_login: false,
+            daily_folder: "Daily".into(),
+            daily_title_format: "dddd, D MMMM YYYY".into(),
+            daily_template: String::new(),
+            templates_folder: "Templates".into(),
+            folder_templates: Default::default(),
         }
     }
 }
@@ -256,6 +272,26 @@ mod tests {
             .unwrap();
         assert!(!s2.capture_enabled);
         assert_eq!(s2.capture_folder, "Inbox");
+    }
+
+    #[test]
+    fn older_settings_get_daily_note_and_template_defaults() {
+        let s: Settings = serde_json::from_str(r##"{ "accent": "#ff0000" }"##).unwrap();
+        assert_eq!(s.daily_folder, "Daily");
+        assert_eq!(s.daily_title_format, "dddd, D MMMM YYYY");
+        assert_eq!(s.daily_template, "");
+        assert_eq!(s.templates_folder, "Templates");
+        assert!(s.folder_templates.is_empty());
+        // Per-folder templates merge like folder colours: null removes one.
+        let s2 = s
+            .merged(serde_json::json!({ "folderTemplates": { "Work": "01A", "Home": "01B" } }))
+            .unwrap();
+        let s3 = s2
+            .merged(serde_json::json!({ "folderTemplates": { "Work": null, "Job": "01A" } }))
+            .unwrap();
+        let keys: Vec<&str> = s3.folder_templates.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["Home", "Job"]);
+        assert_eq!(s3.folder_templates["Job"], "01A");
     }
 
     #[test]

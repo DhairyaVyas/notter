@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, call, isTauri, pickFolder, type Settings, type Snippet, type SyncSettings } from '../api'
+  import { api, call, pickFolder, type Settings, type Snippet, type SyncSettings } from '../api'
   import { DATE_PRESETS, TIME_PRESETS, formatDate } from '../editor'
   import { store, type SettingsTab } from '../store.svelte'
   import AiSettings from './AiSettings.svelte'
   import CaptureSettings from './CaptureSettings.svelte'
   import Icon from './Icon.svelte'
   import LockSettings from './LockSettings.svelte'
+  import TemplateSettings from './TemplateSettings.svelte'
+  import { backUpAllNotes } from '../backup'
 
   const tabs: { id: SettingsTab; label: string; icon: string }[] = [
     { id: 'general', label: 'General', icon: 'gear' },
@@ -119,25 +121,6 @@
     }
   }
 
-  async function exportZip() {
-    try {
-      if (!isTauri) return store.notify('Export works in the app')
-      const { save } = await import('@tauri-apps/plugin-dialog')
-      const stamp = new Date().toISOString().slice(0, 10)
-      if (store.info?.platform === 'android') {
-        await call('export_zip_share')
-        return
-      }
-      const path = await save({ defaultPath: `${store.info?.name ?? 'Notes'} ${stamp}.zip`, filters: [{ name: 'Zip', extensions: ['zip'] }] })
-      if (!path) return
-      await store.flushEditor?.()
-      const n = await call<number>('export_zip', { path })
-      store.notify(`Exported ${n} notes`)
-    } catch (e) {
-      store.showError(e)
-    }
-  }
-
   async function importFolder() {
     try {
       let n: number
@@ -199,6 +182,19 @@
         {/if}
 
         <CaptureSettings />
+
+        <TemplateSettings />
+
+        <section>
+          <h3>Backup</h3>
+          <p class="muted">
+            One .zip file with every note, folder and attachment, to keep somewhere safe{store.info?.platform === 'android' ? ' (it opens the share sheet)' : ''}.
+            A single folder: right-click it → Export Folder as Zip.
+          </p>
+          <div class="row">
+            <button class="secondary small" onclick={() => backUpAllNotes()}><Icon name="download" size={15} /> Back Up All Notes…</button>
+          </div>
+        </section>
 
         <section>
           <h3>Appearance</h3>
@@ -464,7 +460,7 @@
           <h3>Import &amp; export</h3>
           <p class="muted">Your notes are already plain files in your notes folder, so any backup tool works. These make a copy in one step.</p>
           <div class="row">
-            <button class="secondary small" onclick={exportZip}><Icon name="download" size={15} /> Export Everything as .zip</button>
+            <button class="secondary small" onclick={() => backUpAllNotes()}><Icon name="download" size={15} /> Back Up All Notes…</button>
             <button class="secondary small" onclick={importFolder}><Icon name="upload" size={15} /> Import a Folder of .md Files</button>
           </div>
         </section>

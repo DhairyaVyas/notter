@@ -37,6 +37,7 @@ import { createNoteLinks, type NoteLinkOptions } from './notelinks'
 import { extractOutline, headingDOM, sameOutline, scrollToTop, type OutlineItem } from './outline'
 import { progressiveSelectAll, type SelectAllMode } from './selectall'
 import { createSlash, DEFAULT_SLASH_OPTIONS, type SlashOptions } from './slash'
+import type { TemplateCaret } from './template'
 import { selectCellAt, tableCommand, tableInfo, tableNode, type TableAction, type TableInfo } from './tables'
 
 export { markdownRoundTrip } from './markdown'
@@ -50,6 +51,8 @@ export {
   formatDateTime,
 } from './dateformat'
 export { DEFAULT_SLASH_OPTIONS, slashCommandList } from './slash'
+export { DEFAULT_TEMPLATE_TITLE, fillTemplate } from './template'
+export type { FilledTemplate, TemplateCaret, TemplateOptions } from './template'
 export type { SlashCommandInfo, SlashGroup, SlashOptions, Snippet } from './slash'
 export type { OutlineItem } from './outline'
 export type { TableAction, TableInfo } from './tables'
@@ -170,6 +173,14 @@ export interface NotterEditor {
   goToHeading(pos: number): void
   /** The heading's DOM element (to work out which heading is on screen), or null. */
   headingElement(pos: number): HTMLElement | null
+  /** Puts the caret where a template said (see fillTemplate), focuses and scrolls to it. No undo step. */
+  placeCaret(caret: TemplateCaret): void
+  /**
+   * The text of each text block (line, heading, list item, table cell), for
+   * counting words. `selection`: only the selected part, or null when nothing
+   * is selected. Line breaks inside a block are "\n".
+   */
+  textBlocks(selection?: boolean): string[] | null
   destroy(): void
 }
 
@@ -474,6 +485,47 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       if (el instanceof HTMLElement) scrollToTop(el)
     },
     headingElement: (pos) => headingDOM(editor.view, pos),
+    placeCaret: (caret) => {
+      const { state } = editor
+      const tr = state.tr.setMeta('addToHistory', false)
+      let target: { pos: number; size: number } | null = null
+      if (caret !== 'end') {
+        let k = 0
+        state.doc.descendants((node, pos) => {
+          if (target) return false
+          if (!node.isTextblock) return true
+          if (k++ === caret.block) target = { pos: pos + 1, size: node.content.size }
+          return false
+        })
+        // The caret's empty line was the last one (not saved): add it back.
+        if (!target && editor.isEditable) {
+          tr.insert(tr.doc.content.size, state.schema.nodes.paragraph.create())
+          target = { pos: tr.doc.content.size - 1, size: 0 }
+        }
+      }
+      const t = target as { pos: number; size: number } | null
+      const sel =
+        caret === 'end' || !t
+          ? TextSelection.atEnd(tr.doc)
+          : TextSelection.create(tr.doc, t.pos + Math.min(caret.from, t.size), t.pos + Math.min(caret.to, t.size))
+      editor.view.dispatch(tr.setSelection(sel).scrollIntoView())
+      editor.view.focus()
+    },
+    textBlocks: (selection = false) => {
+      const { doc, selection: sel } = editor.state
+      if (selection && sel.empty) return null
+      const [from, to] = selection ? [sel.from, sel.to] : [0, doc.content.size]
+      const out: string[] = []
+      const leaf = (node: { type: { name: string } }) => (node.type.name === 'hardBreak' ? '\n' : '')
+      doc.nodesBetween(from, to, (node, pos) => {
+        if (!node.isTextblock) return true
+        const start = Math.max(from, pos + 1)
+        const end = Math.min(to, pos + 1 + node.content.size)
+        out.push(end > start ? doc.textBetween(start, end, '\n', leaf) : '')
+        return false
+      })
+      return out
+    },
     destroy: () => {
       listeners.clear()
       outlineListeners.clear()

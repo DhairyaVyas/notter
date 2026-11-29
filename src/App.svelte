@@ -15,6 +15,7 @@
   import SettingsPanel from './lib/components/SettingsPanel.svelte'
   import Sidebar from './lib/components/Sidebar.svelte'
   import Welcome from './lib/components/Welcome.svelte'
+  import WordCount from './lib/components/WordCount.svelte'
 
   let failed = $state<string | null>(null)
   const isMac = $derived(store.info?.platform === 'macos')
@@ -168,7 +169,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (!store.hasLibrary || store.dialog || store.passwordDialog || store.history || store.csv) return
+    if (!store.hasLibrary || store.dialog || store.passwordDialog || store.history || store.csv || store.wordCount) return
     const mod = isMac ? e.metaKey : e.ctrlKey
     // Back / Forward: Alt+←/→ (Windows, Linux), ⌘[ / ⌘] (Mac).
     const back = isMac ? e.metaKey && e.key === '[' : e.altKey && !e.ctrlKey && !e.shiftKey && e.key === 'ArrowLeft'
@@ -201,6 +202,9 @@
     } else if (key === 'n' && !e.shiftKey) {
       e.preventDefault()
       void store.newNote()
+    } else if (key === 'd' && !e.shiftKey && !e.altKey) {
+      e.preventDefault()
+      void store.openDailyNote()
     } else if (key === 'f' && e.shiftKey) {
       e.preventDefault()
       void store.searchAllNotes()
@@ -315,6 +319,7 @@
 <HistoryPanel />
 <CsvViewer />
 <PasswordDialog />
+<WordCount />
 
 <style>
   .boot {

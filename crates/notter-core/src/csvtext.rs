@@ -130,6 +130,27 @@ pub fn append_linked_tables(
 /// percent-encoded). Fenced code blocks are skipped.
 pub fn table_links(body: &str) -> Vec<String> {
     let mut out = Vec::new();
+    scan_links(body, may_link_tables, |dest, image| {
+        let path = dest.split(['?', '#']).next().unwrap_or("");
+        if !image && is_table_name(path) {
+            out.push(dest);
+        }
+    });
+    out
+}
+
+/// Destinations of every Markdown link and image in `body`, in order, as
+/// written (backslash escapes removed, still percent-encoded; resolve them
+/// with [`resolve`]). Fenced code blocks are skipped.
+pub fn link_destinations(body: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    scan_links(body, |line| line.contains("]("), |dest, _| out.push(dest));
+    out
+}
+
+/// Calls `found(destination, is_image)` for each link on the lines that pass
+/// `may_link` (a quick check), outside fenced code blocks.
+fn scan_links(body: &str, may_link: impl Fn(&str) -> bool, mut found: impl FnMut(String, bool)) {
     let mut fence = false;
     for line in body.lines() {
         let t = line.trim_start();
@@ -137,7 +158,7 @@ pub fn table_links(body: &str) -> Vec<String> {
             fence = !fence;
             continue;
         }
-        if fence || !may_link_tables(line) {
+        if fence || !may_link(line) {
             continue;
         }
         let bytes = line.as_bytes();
@@ -158,13 +179,9 @@ pub fn table_links(body: &str) -> Vec<String> {
                 continue; // "text](x)" without "[": not a link
             };
             let image = open > 0 && bytes[open - 1] == b'!';
-            let path = dest.split(['?', '#']).next().unwrap_or("");
-            if !image && is_table_name(path) {
-                out.push(dest);
-            }
+            found(dest, image);
         }
     }
-    out
 }
 
 /// Where the `[` that matches the `]` right after `text` is.

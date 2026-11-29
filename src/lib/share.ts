@@ -98,6 +98,8 @@ export async function printNote(id: string): Promise<void> {
   try {
     if (store.selectedId !== id) await store.selectNote(id)
     await store.flushEditor?.()
+    // Left over from printing a folder (backup.ts) if the webview never said it was done.
+    document.documentElement.classList.remove('printing-folder')
     // The page title is the print header and the PDF's suggested file name.
     appTitle ??= document.title
     const restore = () => {

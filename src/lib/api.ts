@@ -64,6 +64,28 @@ export interface Settings {
   keepRunning: boolean
   /** Desktop: start Notter hidden in the tray at sign-in (only with keepRunning). */
   openAtLogin: boolean
+  /** Today's Note: its folder (made when needed), title pattern and template (note id, "" = none). */
+  dailyFolder: string
+  dailyTitleFormat: string
+  dailyTemplate: string
+  /** Notes in this folder (and its subfolders) are templates. */
+  templatesFolder: string
+  /** Folder path -> template (note id) that New Note in that folder starts from. */
+  folderTemplates: Record<string, string>
+}
+
+/** A finished zip file (backup or folder export). */
+export interface ZipSummary {
+  notes: number
+  files: number
+  /** Size of the zip file. */
+  bytes: number
+}
+
+/** Payload of the `backup-progress` event while a zip is written: files done of total. */
+export interface ZipProgress {
+  done: number
+  total: number
 }
 
 export interface Snippet {
@@ -340,6 +362,10 @@ export const api = {
   readAttachment: (noteId: string, href: string) =>
     call<ArrayBuffer | number[]>('read_attachment', { id: noteId, href }).then((b) => new Uint8Array(b)),
   showNotesFolder: (id?: string) => call<void>('show_notes_folder', { id }),
+  /** Writes a .zip of all notes (no `folder`) or of one folder (with its subfolders and linked attachments) at `path` (desktop). Progress: `backup-progress` events. */
+  exportZip: (path: string, folder?: string) => call<ZipSummary>('export_zip', { path, folder: folder ?? null }),
+  /** Android: the same zip, handed to the share sheet. `name`: file name without ".zip". */
+  exportZipShare: (name: string, folder?: string) => call<ZipSummary>('export_zip_share', { name, folder: folder ?? null }),
 
   // Locked notes. Errors are user-facing strings (e.g. "Wrong password.").
   lockStatus: () => call<LockStatus>('lock_status'),

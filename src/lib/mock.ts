@@ -18,6 +18,7 @@ import type {
   Snapshot,
   VersionDoc,
   VersionReason,
+  ZipSummary,
 } from './api'
 import type { Backlink, OutgoingLink, TagCount } from './api'
 import { BREAK, isLinkableTitle, scanText, tagKey, titleKey as noteLinkKey, type TextLink } from './editor/linkscan'
@@ -72,6 +73,11 @@ const settings: Settings = {
   captureFolder: '',
   keepRunning: true,
   openAtLogin: false,
+  dailyFolder: 'Daily',
+  dailyTitleFormat: 'dddd, D MMMM YYYY',
+  dailyTemplate: '',
+  templatesFolder: 'Templates',
+  folderTemplates: {},
 }
 
 /** Like the Rust side: nested objects merge, null removes a key. */
@@ -84,7 +90,7 @@ function mergePatch(target: Record<string, unknown>, patch: Record<string, unkno
   }
 }
 
-let folders = ['Personal', 'Recipes', 'Work', 'Work/Meetings']
+let folders = ['Personal', 'Recipes', 'Templates', 'Work', 'Work/Meetings']
 const bodies = new Map<string, string>()
 const notes = new Map<string, NoteMeta>()
 let seq = 0
@@ -152,6 +158,8 @@ add('', '# Groceries\n\n- [ ] Milk\n- [ ] Eggs\n- [x] Coffee\n', 20)
 add('Personal', '# Trip to Lisbon\n\nVisit the Musée-like tiles museum, eat pastéis de nata.\n', 45)
 add('', '# Reading list\n\n* Thinking, Fast and Slow\n* The Pragmatic Programmer\n', 75)
 add('', '# Old idea\n\nSomething from last year.\n', 400)
+add('Templates', '# Meeting {date}\n\n**Attendees:** \n\n## Notes\n\n- {cursor}\n\n## Action items\n\n- [ ] \n', 60)
+add('Templates', '# Daily\n\n## Plan for {date}\n\n- [ ] {cursor}\n\n## Journal\n\n&nbsp;\n', 60)
 const fillers = Number(new URLSearchParams(globalThis.location?.search ?? '').get('n') ?? 40)
 for (let i = 0; i < fillers; i++) add(i % 2 ? 'Work' : '', `# Note ${i + 1}\n\nFiller text number ${i + 1} for scrolling.\n`, 30 + (i * 800) / fillers)
 
@@ -682,7 +690,8 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
       })
       .sort((x, y) => y.deleted - x.deleted),
   check_for_update: () => 'Updates are checked in the installed app.',
-  export_zip: () => 0,
+  export_zip: (a) => mockZip(a.folder as string | null),
+  export_zip_share: (a) => mockZip(a.folder as string | null),
   import_folder: () => 0,
   capture_status: (): CaptureStatus => captureStatus(),
   capture_reregister: (a): CaptureStatus => ({ ...captureStatus(), ...(a.pause ? { registered: false } : {}) }),
@@ -701,6 +710,19 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
   take_share: (): NoteMeta[] => [],
   background_status: (): BackgroundStatus => ({ supported: true, tray: settings.keepRunning, trayError: null, loginError: null }),
   close_main_window: () => undefined,
+}
+
+/** A pretend zip (all notes, or one folder with its subfolders), with progress events like the app's. */
+async function mockZip(folder: string | null): Promise<ZipSummary> {
+  if (folder && !folders.includes(folder)) throw new Error(`Folder "${folder}" not found`)
+  const inside = (m: NoteMeta) => !folder || m.folder === folder || m.folder.startsWith(folder + '/')
+  const total = [...notes.values()].filter((m) => m.deleted == null && inside(m)).length
+  for (let done = 0; done < total; done += Math.max(1, Math.ceil(total / 4))) {
+    mockEmit('backup-progress', { done, total })
+    await new Promise((r) => setTimeout(r, 40))
+  }
+  mockEmit('backup-progress', { done: total, total })
+  return { notes: total, files: total, bytes: total * 900 }
 }
 
 function captureStatus(): CaptureStatus {

@@ -56,6 +56,11 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Add and delete table rows and columns (table button, right-click, `/row`, `/column`) | 0.3 | ✅ | ✅ | ✅ | ✅ table button |
 | Wide tables scroll sideways | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | Click or tap a math result to keep it (phones have no Tab key) | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| Today's Note: one note per day, opened with one key | 0.4 | ✅ Ctrl+D | ✅ ⌘D | ✅ Ctrl+D | ✅ sidebar button |
+| Templates (`{date}`, `{title}`, `{cursor}` …) and a template per folder | 0.4 | ✅ | ✅ | ✅ | ✅ |
+| Back up all notes, or one folder, as a .zip | 0.4 | ✅ | ✅ | ✅ | ✅ share sheet |
+| Print a whole folder, or save it as one PDF | 0.4 | ✅ | ✅ | ✅ | — |
+| Word count (words, characters, reading time; also for selected text) | 0.4 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -110,6 +115,7 @@ Download the file for your system from the **Releases** page of this repository.
 |---|---|---|
 | **All commands and shortcuts** | **Ctrl+/** | **⌘/** |
 | New note | Ctrl+N | ⌘N |
+| Today's note | Ctrl+D | ⌘D |
 | New folder | Ctrl+Shift+N | ⌘⇧N |
 | Find in this note | Ctrl+F | ⌘F |
 | Search all notes (from any folder) | Ctrl+Shift+F | ⌘⇧F |
@@ -162,6 +168,23 @@ Download the file for your system from the **Releases** page of this repository.
 - **Smart search (optional):** Settings → AI → Smart search → Turn On (a one-time 31 MB download). Searches then also
   show notes with a **similar meaning** ("ideas for the trip" finds "Lisbon plans"). Runs offline on your device.
 
+### Today's note, templates and backups
+- **Today's note:** press **Ctrl+D** (Mac: ⌘D) or the calendar button at the top of the sidebar. It opens today's note,
+  or makes it in the **Daily** folder, titled like "Sunday, 29 November 2026". The folder, the title and a template
+  for daily notes are in **Settings → General**.
+- **Templates:** every note in the **Templates** folder is a template. Click the small arrow next to the new-note button
+  (or right-click the button; on a phone, press and hold the round + button) and pick one. In a template, `{date}`,
+  `{time}`, `{datetime}` and `{title}` are filled in, and `{cursor}` is where typing starts. Templates are ordinary notes
+  (they sync, and search finds them with a small "Template" label). Right-click a folder → **Template for New Notes…**
+  to have New Note in that folder always start from a template.
+- **Back up:** **Settings → General → Back Up All Notes…** (or Ctrl+/) saves one .zip with every note, folder and
+  attachment, named like `Notter backup 2026-11-29.zip` (on Android it opens the share sheet). For one folder,
+  right-click it → **Export Folder as Zip…** (it takes along the pictures and files its notes use).
+- **Print a folder:** right-click a folder → **Print Folder or Save as PDF…**: every note in it (and its subfolders)
+  on its own page.
+- **Word count:** ••• → **Word Count** shows words, characters, paragraphs and reading time for the note, and for the
+  selected text when there is some. Chinese and Japanese characters count as one word each.
+
 ### Version history
 Every note keeps earlier versions: ••• → **Version History…** shows them with a preview; **Restore** puts one back
 (and keeps today's text too). Versions are saved about every 10 minutes of editing and before sync, AI edits,
@@ -206,7 +229,7 @@ terminal. Claude can then search and read your notes (and, if you allow it, crea
 ### Where your notes are
 - **Desktop:** the folder you chose on first start (default: `Documents/Notter`).
   Use **Settings → Show Notes Folder** to open it. You can change it anytime.
-- **Android:** inside the app's private storage. Use **Settings → Export Everything as .zip**
+- **Android:** inside the app's private storage. Use **Settings → General → Back Up All Notes…**
   to save or share a copy.
 
 Each note looks like this on disk. Only the few lines at the top are added by the app:

@@ -343,11 +343,53 @@ pub async fn show_notes_folder(
     }
 }
 
-/// Writes the whole notes folder into a .zip file. Returns the number of notes.
-#[tauri::command]
-pub async fn export_zip(state: State<'_, AppState>, path: String) -> CmdResult<usize> {
+#[derive(Clone, Serialize)]
+struct ZipProgress {
+    done: usize,
+    total: usize,
+}
+
+/// Reports how far a zip is as `backup-progress` events (a few a second).
+fn zip_progress(app: &AppHandle) -> impl FnMut(usize, usize) + Send + 'static {
+    use tauri::Emitter;
+    let app = app.clone();
+    let mut last: Option<std::time::Instant> = None;
+    move |done, total| {
+        if done == total || last.is_none_or(|t| t.elapsed().as_millis() >= 150) {
+            last = Some(std::time::Instant::now());
+            let _ = app.emit("backup-progress", ZipProgress { done, total });
+        }
+    }
+}
+
+/// Writes a zip of the notes folder (or, with `folder`, of one folder in it,
+/// e.g. "Work/Projects") on a background thread.
+async fn write_zip(
+    app: &AppHandle,
+    state: &AppState,
+    folder: Option<String>,
+    dest: PathBuf,
+) -> CmdResult<notter_core::archive::ZipSummary> {
     let root = state.library()?.lock().map_err(err)?.root().to_path_buf();
-    notter_core::archive::export_zip(&root, std::path::Path::new(&path)).map_err(err)
+    let progress = zip_progress(app);
+    tauri::async_runtime::spawn_blocking(move || {
+        notter_core::archive::write_zip(&root, folder.as_deref(), &dest, progress)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// "Back Up All Notes…" (no `folder`) and "Export Folder as Zip…": writes the
+/// .zip file chosen in the save dialog.
+#[tauri::command]
+pub async fn export_zip(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    folder: Option<String>,
+) -> CmdResult<notter_core::archive::ZipSummary> {
+    write_zip(&app, &state, folder, PathBuf::from(path)).await
 }
 
 /// Copies a folder of Markdown files into the notes folder. Returns the number of notes.
@@ -450,23 +492,31 @@ pub async fn math_eval(
     .map_err(err)?
 }
 
-/// Android: exports a .zip into the app's cache and opens the share sheet.
+/// Android: writes the .zip (all notes, or one `folder`) into the app's cache
+/// and opens the share sheet. `name` is the file name without ".zip".
 #[tauri::command]
-pub async fn export_zip_share(app: AppHandle, state: State<'_, AppState>) -> CmdResult<usize> {
-    let root = state.library()?.lock().map_err(err)?.root().to_path_buf();
-    let dir = app.path().app_cache_dir().map_err(err)?;
+pub async fn export_zip_share(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder: Option<String>,
+    name: Option<String>,
+) -> CmdResult<notter_core::archive::ZipSummary> {
+    // One zip at a time in the cache (the last one shared is removed now).
+    let dir = app.path().app_cache_dir().map_err(err)?.join("backup");
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(err)?;
-    let date = chrono_date();
-    let path = dir.join(format!("{} {date}.zip", app.package_info().name));
-    let _ = std::fs::remove_file(&path);
-    let n = notter_core::archive::export_zip(&root, &path).map_err(err)?;
+    let name = name
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| format!("{} backup {}", app.package_info().name, chrono_date()));
+    let path = dir.join(format!("{}.zip", notter_core::names::safe_name(&name)));
+    let summary = write_zip(&app, &state, folder, path.clone()).await?;
     #[cfg(target_os = "android")]
     {
         let handle = app
             .state::<crate::mobile::NotterMobile<tauri::Wry>>()
             .0
             .clone();
-        let args = serde_json::json!({ "path": path.to_string_lossy(), "mime": "application/zip", "title": "Export notes" });
+        let args = serde_json::json!({ "path": path.to_string_lossy(), "mime": "application/zip", "title": name });
         tauri::async_runtime::spawn_blocking(move || {
             handle.run_mobile_plugin::<()>("shareFile", args)
         })
@@ -474,7 +524,9 @@ pub async fn export_zip_share(app: AppHandle, state: State<'_, AppState>) -> Cmd
         .map_err(err)?
         .map_err(err)?;
     }
-    Ok(n)
+    #[cfg(not(target_os = "android"))]
+    let _ = path;
+    Ok(summary)
 }
 
 /// Saves one note as a file (Markdown, text or HTML made by the UI). Desktop:

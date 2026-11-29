@@ -6,6 +6,8 @@ import { shortcutKeys } from './capture'
 import { formatDate, slashCommandList } from './editor'
 import { copyNote, exportNote, printNote, canPrint } from './share'
 import { store } from './store.svelte'
+import { backUpAllNotes } from './backup'
+import { templateMenuCentered } from './templateMenus'
 
 export interface Command {
   id: string
@@ -51,6 +53,8 @@ export function buildCommands(): Command[] {
     ...(store.info?.canChooseFolder
       ? [{ id: 'quick-note', group: 'Notes', label: 'New Quick Note', keys: s?.captureEnabled ? shortcutKeys(s.captureShortcut, mac) : undefined, keywords: 'capture jot window shortcut anywhere', run: () => void api.captureOpen().catch((e) => store.showError(e)) }]
       : []),
+    { id: 'today-note', group: 'Notes', label: "Today's Note", keys: 'Mod+D', keywords: 'daily journal diary date', run: () => void store.openDailyNote() },
+    { id: 'from-template', group: 'Notes', label: 'New Note from Template…', keywords: 'templates', run: () => templateMenuCentered() },
     { id: 'new-folder', group: 'Notes', label: 'New Folder', keys: 'Mod+Shift+N', run: () => void store.newFolder(store.view.kind === 'folder' ? store.view.path : '') },
     { id: 'search', group: 'Notes', label: 'Search All Notes', keys: 'Mod+Shift+F', run: () => void store.searchAllNotes() },
     { id: 'find', group: 'Notes', label: 'Find in Note', keys: 'Mod+F', run: onNote(() => (store.findOpen = true)) },
@@ -58,6 +62,7 @@ export function buildCommands(): Command[] {
       ? [
           { id: 'pin', group: 'Notes', label: note.pinned ? 'Unpin Note' : 'Pin Note', run: onNote((id) => void store.togglePin(id)) },
           { id: 'history', group: 'Notes', label: 'Version History…', keywords: 'versions undo restore older backup', run: onNote((id) => (store.history = { kind: 'note', id })) },
+          { id: 'word-count', group: 'Notes', label: 'Word Count', keywords: 'words characters statistics reading time length', run: editor(() => store.showWordCount()) },
           { id: 'duplicate', group: 'Notes', label: 'Duplicate Note', keywords: 'copy', run: onNote((id) => void store.duplicateNote(id)) },
           { id: 'move', group: 'Notes', label: 'Move Note to…', keywords: 'folder', run: onNote((id) => (store.moveTarget = id)) },
           { id: 'copy-text', group: 'Notes', label: 'Copy Note as Text', keywords: 'share clipboard', run: onNote((id) => void copyNote(id, 'text')) },
@@ -118,6 +123,7 @@ export function buildCommands(): Command[] {
     { id: 'table', group: 'Formatting', label: 'Insert Table', keywords: 'grid', run: editor((ed) => ed.insertTable(3, 3)) },
     // App
     { id: 'sync', group: 'App', label: 'Sync Now', keywords: 'cloud', run: s?.sync.provider !== 'none' ? () => void call('sync_now').catch((e) => store.showError(e)) : undefined },
+    { id: 'backup', group: 'App', label: 'Back Up All Notes…', keywords: 'backup export zip archive save copy', run: () => void backUpAllNotes() },
     ...(store.info?.canChooseFolder
       ? [
           { id: 'show-folder', group: 'App', label: 'Show Notes Folder', keywords: 'explorer finder files', run: () => void api.showNotesFolder(store.selectedId ?? undefined).catch((e) => store.showError(e)) },

@@ -1,5 +1,8 @@
 <script lang="ts">
   import { FOLDER_COLORS, store, type FolderNode, type MenuItem, type View } from '../store.svelte'
+  import { exportFolderZip, printFolder } from '../backup'
+  import { canPrint } from '../share'
+  import { folderTemplateMenu } from '../templateMenus'
   import Icon from './Icon.svelte'
   import SyncStatus from './SyncStatus.svelte'
 
@@ -54,6 +57,9 @@
         ...(path.includes('/')
           ? [{ label: 'Move to Top Level', icon: 'move', action: () => void store.moveFolder(path, '') }]
           : []),
+        { label: 'Template for New Notes…', icon: 'notes', action: () => folderTemplateMenu(path, e.clientX, e.clientY) },
+        { label: 'Export Folder as Zip…', icon: 'download', action: () => void exportFolderZip(path) },
+        ...(canPrint() ? [{ label: 'Print Folder or Save as PDF…', icon: 'print', action: () => void printFolder(path) }] : []),
         { label: 'Delete Folder', icon: 'trash', danger: true, action: () => void store.deleteFolder(path) },
       ],
     }
@@ -149,6 +155,14 @@
 <nav class="sidebar" aria-label="Folders">
   <div class="top">
     <span class="app-name">{store.info?.name ?? ''}</span>
+    <button
+      class="icon-btn today"
+      onclick={() => store.openDailyNote()}
+      aria-label="Today's note"
+      title="Today's note ({store.info?.platform === 'macos' ? '⌘D' : 'Ctrl+D'})"
+    >
+      <Icon name="calendar" />
+    </button>
     {#if !store.narrow}
       <button class="icon-btn" onclick={() => store.updateSettings({ sidebarCollapsed: true })} aria-label="Hide folders" title="Hide folders">
         <Icon name="sidebar" />
@@ -330,6 +344,11 @@
     font-size: 0.95rem;
     color: var(--text-muted);
     letter-spacing: 0.01em;
+  }
+
+  /* Today's note: next to the hide-folders button. */
+  .today {
+    margin-left: auto;
   }
 
   .scroll {

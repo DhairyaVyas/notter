@@ -17,7 +17,9 @@ import {
 } from './api'
 import { groupLabel } from './dates'
 import { matchesFilters, parseQuery, type FilterContext } from './searchFilters'
-import { noteLinkKey, type NotterEditor } from './editor'
+import { fillTemplate, noteLinkKey, type NotterEditor, type TemplateCaret } from './editor'
+import { dailyFolder, dailyTitle, findDailyNote, folderTemplate, templateSettingsAfterFolderMove } from './templates'
+import { textStats, type TextStats } from './wordcount'
 
 export type View = { kind: 'all' } | { kind: 'folder'; path: string } | { kind: 'trash' } | { kind: 'tag'; tag: string }
 
@@ -213,6 +215,10 @@ class Store {
   importCsv: (() => void) | null = null
   /** The open note's editor (set by the editor pane), for commands like "Insert date". */
   activeEditor: NotterEditor | null = null
+  /** The Word Count window: the open note's counts, and the selection's when text is selected. */
+  wordCount = $state.raw<{ title: string; note: TextStats; selection: TextStats | null } | null>(null)
+  /** Where the caret goes once a note made from a template is open (taken by the editor pane). */
+  private pendingCaret: { id: string; caret: TemplateCaret } | null = null
 
   private searchSeq = 0
   private createdHere = new Set<string>()
@@ -768,8 +774,11 @@ class Store {
   // -- notes -------------------------------------------------------------------------
 
   async newNote(): Promise<void> {
-    await this.leaveCurrentNote()
     const folder = this.view.kind === 'folder' ? this.view.path : ''
+    // "Template for New Notes…" was set for this folder.
+    const template = folderTemplate(this.notes, this.settings, folder)
+    if (template) return this.newNoteFromTemplate(template.id, folder)
+    await this.leaveCurrentNote()
     if (this.view.kind === 'trash' || this.view.kind === 'tag') this.view = { kind: 'all' }
     if (this.query) this.setQuery('')
     const meta = await this.guard(api.createNote(folder, ''))
@@ -778,6 +787,120 @@ class Store {
     this.upsert(meta)
     this.selectedId = meta.id
     if (this.narrow) this.pane = 'editor'
+  }
+
+  /** Placeholder formats for templates: the same as for snippets. */
+  private templateOptions() {
+    return { dateFormat: this.settings?.dateFormat || 'D MMM YYYY', timeFormat: this.settings?.timeFormat || 'HH:mm' }
+  }
+
+  /** A new note in `folder` (default: the open folder) with the text of the template note `templateId`. */
+  async newNoteFromTemplate(templateId: string, folder = this.view.kind === 'folder' ? this.view.path : ''): Promise<void> {
+    await this.leaveCurrentNote()
+    const template = await this.guard(api.readNote(templateId))
+    if (!template) return
+    const filled = fillTemplate(template.body, this.templateOptions())
+    const meta = await this.guard(api.createNote(folder, filled.markdown))
+    if (!meta) return
+    this.upsert(meta)
+    await this.openCreated(meta, filled.caret)
+  }
+
+  /** Shows a note just made (from a template, or today's note), its caret where the template says. */
+  private async openCreated(meta: NoteMeta, caret: TemplateCaret): Promise<void> {
+    if (this.query) this.setQuery('')
+    if (!inView(meta, this.view, this.tagIds)) {
+      this.clearMulti()
+      this.view = meta.folder ? { kind: 'folder', path: meta.folder } : { kind: 'all' }
+    }
+    this.pendingCaret = { id: meta.id, caret }
+    await this.selectNote(meta.id)
+    if (this.narrow) this.pane = 'editor'
+  }
+
+  /** For the editor pane, once note `id` is open: where its caret goes (once), if it was just made from a template. */
+  takeCaret(id: string): TemplateCaret | null {
+    const p = this.pendingCaret
+    if (!p || p.id !== id) return null
+    this.pendingCaret = null
+    return p.caret
+  }
+
+  /**
+   * The folder `path` ("Journal/Daily"), made if it isn't there yet (an
+   * existing folder with another case counts). Returns its path, or null if it
+   * couldn't be made.
+   */
+  async ensureFolder(path: string): Promise<string | null> {
+    let parent = ''
+    for (const name of path.split('/').filter(Boolean)) {
+      const want = parent ? `${parent}/${name}` : name
+      const existing = this.folders.find((f) => f.toLowerCase() === want.toLowerCase())
+      if (existing) {
+        parent = existing
+        continue
+      }
+      const before = new Set(this.folders)
+      const snap = await this.guard(api.createFolder(parent, name))
+      if (!snap) return null
+      this.applySnapshot(snap)
+      parent = snap.folders.find((f) => !before.has(f)) ?? want
+    }
+    return parent
+  }
+
+  private makingDaily = false
+
+  /** Ctrl/⌘+D, "Today's Note": opens today's daily note, or makes it (from the daily template, if one is set). */
+  async openDailyNote(): Promise<void> {
+    // Pressed twice quickly: one note, not two.
+    if (this.makingDaily) return
+    this.makingDaily = true
+    try {
+      await this.openOrMakeDailyNote()
+    } finally {
+      this.makingDaily = false
+    }
+  }
+
+  private async openOrMakeDailyNote(): Promise<void> {
+    const s = this.settings
+    const title = dailyTitle(new Date(), s)
+    const wanted = dailyFolder(s)
+    const folder = this.folders.find((f) => f.toLowerCase() === wanted.toLowerCase()) ?? wanted
+    const existing = findDailyNote(this.notes.values(), folder, title)
+    if (existing) {
+      this.settingsOpen = false
+      if (this.query) this.setQuery('')
+      if (!inView(existing, this.view, this.tagIds)) await this.selectView({ kind: 'folder', path: existing.folder })
+      await this.selectNote(existing.id)
+      return
+    }
+    await this.leaveCurrentNote()
+    let template = ''
+    const t = s?.dailyTemplate ? this.notes.get(s.dailyTemplate) : undefined
+    if (t && t.deleted == null && !t.locked) template = (await this.guard(api.readNote(t.id)))?.body ?? ''
+    const path = await this.ensureFolder(folder)
+    if (path === null) return
+    const filled = fillTemplate(template, { ...this.templateOptions(), title, replaceTitle: true })
+    const meta = await this.guard(api.createNote(path, filled.markdown))
+    if (!meta) return
+    this.upsert(meta)
+    this.settingsOpen = false
+    await this.openCreated(meta, filled.caret)
+  }
+
+  /** "Word Count" (••• menu): counts the open note, and the selection if there is one. */
+  showWordCount(): void {
+    const ed = this.activeEditor
+    const note = this.selected
+    if (!ed || !note) return
+    const selection = ed.textBlocks(true)
+    this.wordCount = {
+      title: note.title || 'New Note',
+      note: textStats(ed.textBlocks() ?? []),
+      selection: selection ? textStats(selection) : null,
+    }
   }
 
   async duplicateNote(id: string): Promise<void> {
@@ -1005,8 +1128,9 @@ class Store {
     void this.updateSettings({ favoriteFolders: favs.includes(path) ? favs.filter((f) => f !== path) : [...favs, path] })
   }
 
-  /** Folder colours and favourites follow a folder (and its subfolders) when it's
-   *  renamed or moved, and go away when it's deleted (to = null). */
+  /** Folder colours, favourites and per-folder templates follow a folder (and its
+   *  subfolders) when it's renamed or moved, and go away when it's deleted (to =
+   *  null). So do the daily notes and templates folders (not deleted with it). */
   private moveFolderColors(from: string, to: string | null): void {
     const inside = (path: string) => path === from || path.startsWith(from + '/')
     const moved = (path: string) => (to === null ? null : to + path.slice(from.length))
@@ -1024,6 +1148,7 @@ class Store {
     if (favs.some(inside)) {
       patch.favoriteFolders = favs.flatMap((f) => (inside(f) ? (moved(f) === null ? [] : [moved(f) as string]) : [f]))
     }
+    if (this.settings) Object.assign(patch, templateSettingsAfterFolderMove(this.settings, from, to))
     if (Object.keys(patch).length) void this.updateSettings(patch)
   }
 

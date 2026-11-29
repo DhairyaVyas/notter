@@ -2,6 +2,7 @@
   import type { NoteMeta } from '../api'
   import { daysLeft, rowDate } from '../dates'
   import { store } from '../store.svelte'
+  import { inFolder, isTemplate, templatesFolder } from '../templates'
   import { highlight } from '../text'
   import Icon from './Icon.svelte'
 
@@ -39,6 +40,10 @@
   )
   const folderPath = $derived(note.folder ? note.folder.split('/').join(' › ') : 'Notes')
   const folderColor = $derived(note.folder ? store.folderColor(note.folder) : null)
+  /** Notes in the templates folder are marked (in All Notes, search, …; not in the templates folder itself). */
+  const template = $derived(
+    isTemplate(note, store.settings) && !(store.view.kind === 'folder' && inFolder(store.view.path, templatesFolder(store.settings))),
+  )
 
   // Swipe (touch): right = pin, left = delete.
   let dx = $state(0)
@@ -129,6 +134,7 @@
     <div class="title">
       {#if note.pinned && note.deleted == null}<span class="pin-dot" aria-label="Pinned"><Icon name="pin" size={12} stroke={2} /></span>{/if}
       {#if note.locked}<span class="pin-dot" aria-label="Locked"><Icon name="lock" size={12} stroke={2} /></span>{/if}
+      {#if template}<span class="template-label">Template</span>{/if}
       {#each highlight(title, terms) as seg, i (i)}{#if seg.match}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
     </div>
     <div class="meta">
@@ -226,6 +232,21 @@
     display: inline-flex;
     color: var(--accent);
     flex-shrink: 0;
+  }
+
+  .template-label {
+    display: inline-block;
+    margin-right: 5px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1.5;
+    vertical-align: 1px;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
   }
 
   .folder-path {
