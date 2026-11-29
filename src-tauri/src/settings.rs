@@ -21,6 +21,9 @@ pub struct Settings {
     pub device_name: String,
     pub sidebar_collapsed: bool,
     pub list_collapsed: bool,
+    /// Widths of the Folders and Notes columns in pixels (dragged by their edges).
+    pub sidebar_width: u16,
+    pub list_width: u16,
     /// Non-secret sync settings (secrets live in the OS keychain).
     pub sync: SyncSettings,
     /// Note list order: "updated", "created" or "title".
@@ -109,6 +112,8 @@ impl Default for Settings {
             device_name: default_device_name(),
             sidebar_collapsed: false,
             list_collapsed: false,
+            sidebar_width: 230,
+            list_width: 320,
             sync: SyncSettings {
                 provider: "none".into(),
                 s3_region: "auto".into(),

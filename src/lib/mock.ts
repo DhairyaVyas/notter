@@ -35,6 +35,8 @@ const settings: Settings = {
   deviceName: 'Browser',
   sidebarCollapsed: false,
   listCollapsed: false,
+  sidebarWidth: 230,
+  listWidth: 320,
   sync: {
     provider: 'none',
     s3Endpoint: '',

@@ -3,6 +3,7 @@
   import { api, call, isTauri } from './lib/api'
   import { store, type Pane } from './lib/store.svelte'
   import BulkPanel from './lib/components/BulkPanel.svelte'
+  import ColumnResizer from './lib/components/ColumnResizer.svelte'
   import { watchShares } from './lib/receiveShare'
   import CommandPalette from './lib/components/CommandPalette.svelte'
   import HistoryPanel from './lib/components/HistoryPanel.svelte'
@@ -218,9 +219,33 @@
 
   const sidebarHidden = $derived(!!store.settings?.sidebarCollapsed)
   const listHidden = $derived(!!store.settings?.listCollapsed)
+
+  // Column widths: dragged by their right edges, saved in settings. The note
+  // always keeps at least EDITOR_MIN pixels, so a small window caps the columns.
+  const SIDEBAR = { min: 160, max: 420, reset: 230 }
+  const LIST = { min: 220, max: 640, reset: 320 }
+  const EDITOR_MIN = 380
+  let winW = $state(window.innerWidth)
+  /** Widths while an edge is being dragged (saved when it's let go). */
+  let dragging = $state<{ sidebar?: number; list?: number }>({})
+  const fit = (w: number, min: number, max: number) => Math.round(Math.min(Math.max(min, max), Math.max(min, w)))
+  const sidebarMax = $derived(Math.min(SIDEBAR.max, winW * 0.3))
+  const sidebarW = $derived(fit(dragging.sidebar ?? store.settings?.sidebarWidth ?? SIDEBAR.reset, SIDEBAR.min, sidebarMax))
+  const listMax = $derived(Math.min(LIST.max, winW - (sidebarHidden ? 0 : sidebarW) - EDITOR_MIN))
+  const listW = $derived(fit(dragging.list ?? store.settings?.listWidth ?? LIST.reset, LIST.min, listMax))
+
+  async function saveWidth(which: 'sidebar' | 'list', width: number) {
+    // Hold the new width until it's saved (no jump back to the old one meanwhile).
+    dragging = { [which]: width }
+    try {
+      await store.updateSettings(which === 'sidebar' ? { sidebarWidth: width } : { listWidth: width })
+    } finally {
+      dragging = {}
+    }
+  }
 </script>
 
-<svelte:window onkeydown={onKey} onpopstate={onPopState} onmousedown={onMouseButton} onmouseup={onMouseButton} onauxclick={onMouseButton} />
+<svelte:window bind:innerWidth={winW} onkeydown={onKey} onpopstate={onPopState} onmousedown={onMouseButton} onmouseup={onMouseButton} onauxclick={onMouseButton} />
 
 {#if failed}
   <main class="fatal">
@@ -246,10 +271,41 @@
     {/each}
   </div>
 {:else}
-  <div class="shell" class:no-sidebar={sidebarHidden} class:no-list={listHidden}>
+  <div
+    class="shell"
+    class:no-sidebar={sidebarHidden}
+    class:no-list={listHidden}
+    class:resizing={dragging.sidebar !== undefined || dragging.list !== undefined}
+    style:--sidebar-w={sidebarHidden ? null : `${sidebarW}px`}
+    style:--list-w={listHidden ? null : `${listW}px`}
+  >
     <div class="col sidebar-col" inert={sidebarHidden}><Sidebar /></div>
     <div class="col list-col" inert={listHidden}><NoteList /></div>
     <div class="col editor-col"><EditorPane />{#if store.multi.size > 1}<BulkPanel />{/if}</div>
+    {#if !sidebarHidden}
+      <ColumnResizer
+        value={sidebarW}
+        min={SIDEBAR.min}
+        max={Math.max(SIDEBAR.min, Math.round(sidebarMax))}
+        reset={SIDEBAR.reset}
+        left="var(--sidebar-w)"
+        label="Folders column width"
+        onchange={(w) => (dragging = { sidebar: w })}
+        oncommit={(w) => saveWidth('sidebar', w)}
+      />
+    {/if}
+    {#if !listHidden}
+      <ColumnResizer
+        value={listW}
+        min={LIST.min}
+        max={Math.max(LIST.min, Math.round(listMax))}
+        reset={LIST.reset}
+        left="calc(var(--sidebar-w) + var(--list-w))"
+        label="Notes column width"
+        onchange={(w) => (dragging = { list: w })}
+        oncommit={(w) => saveWidth('list', w)}
+      />
+    {/if}
   </div>
 {/if}
 
@@ -274,10 +330,15 @@
   .shell {
     --sidebar-w: 230px;
     --list-w: 320px;
+    position: relative;
     display: grid;
     grid-template-columns: var(--sidebar-w) var(--list-w) minmax(0, 1fr);
     height: 100%;
     transition: grid-template-columns 220ms ease;
+  }
+
+  .shell.resizing {
+    transition: none;
   }
 
   .shell.no-sidebar {

@@ -32,6 +32,9 @@ export interface Settings {
   deviceName: string
   sidebarCollapsed: boolean
   listCollapsed: boolean
+  /** Widths of the Folders and Notes columns in pixels (dragged by their edges). */
+  sidebarWidth: number
+  listWidth: number
   sync: SyncSettings
   sortBy: 'updated' | 'created' | 'title'
   sortReverse: boolean
