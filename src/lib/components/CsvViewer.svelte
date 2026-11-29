@@ -67,7 +67,8 @@
         if (src === s) indexed++
       })
       src = s
-      if (!store.narrow) void tick().then(() => filterInput?.focus())
+      // Keys go to the viewer, not the note behind it; phones get no keyboard popping up.
+      void tick().then(() => (store.narrow ? grid : filterInput)?.focus({ preventScroll: true }))
     } catch (e) {
       if (seq === openSeq) error = e instanceof Error ? e.message : String(e)
     } finally {
