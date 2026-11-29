@@ -75,6 +75,8 @@ pub struct Settings {
     /// Desktop: start Notter, hidden in the tray, when the user signs in to the
     /// computer. Only together with `keep_running`.
     pub open_at_login: bool,
+    /// Reminders (`⏰ 2026-12-01 09:00` in a note) pop up as system notifications.
+    pub reminder_notifications: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -146,6 +148,7 @@ impl Default for Settings {
             capture_folder: String::new(),
             keep_running: true,
             open_at_login: false,
+            reminder_notifications: true,
         }
     }
 }
@@ -256,6 +259,16 @@ mod tests {
             .unwrap();
         assert!(!s2.capture_enabled);
         assert_eq!(s2.capture_folder, "Inbox");
+    }
+
+    #[test]
+    fn reminder_notifications_are_on_by_default() {
+        let s: Settings = serde_json::from_str(r##"{ "accent": "#ff0000" }"##).unwrap();
+        assert!(s.reminder_notifications);
+        let off = s
+            .merged(serde_json::json!({ "reminderNotifications": false }))
+            .unwrap();
+        assert!(!off.reminder_notifications);
     }
 
     #[test]

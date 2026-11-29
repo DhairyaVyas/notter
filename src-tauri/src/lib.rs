@@ -6,6 +6,7 @@ mod history;
 mod links;
 mod lock;
 mod mobile;
+mod reminders;
 mod secrets;
 mod settings;
 mod smart;
@@ -48,6 +49,8 @@ pub fn run() {
         builder = builder
             .plugin(tauri_plugin_updater::Builder::new().build())
             .plugin(tauri_plugin_process::init())
+            // Reminders (desktop): system notifications.
+            .plugin(tauri_plugin_notification::init())
             .plugin(
                 tauri_plugin_window_state::Builder::default()
                     .with_state_flags(WINDOW_STATE)
@@ -98,6 +101,7 @@ pub fn run() {
             sync::start(app.handle().clone());
             smart::start(app.handle().clone());
             lock::start(app.handle().clone());
+            reminders::start(app.handle().clone());
 
             // The window starts hidden and is shown once the UI has drawn
             // (unless Notter started at sign-in: then it waits in the tray).
@@ -196,6 +200,10 @@ pub fn run() {
             capture::take_share,
             background::background_status,
             background::close_main_window,
+            reminders::list_reminders,
+            reminders::reminder_permission,
+            reminders::open_notification_settings,
+            reminders::take_reminder_tap,
         ])
         .build(tauri::generate_context!())
         .expect("error while starting the app")

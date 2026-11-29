@@ -24,6 +24,8 @@ pub struct AppState {
     pub smart: Arc<crate::smart::SmartSearch>,
     /// Locked notes: the in-memory key session.
     pub lock: crate::lock::LockState,
+    /// Reminder notifications.
+    pub reminders: Arc<crate::reminders::Reminders>,
     library: RwLock<Option<SharedLibrary>>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
     progress: Mutex<ScanProgress>,
@@ -45,6 +47,7 @@ impl AppState {
             math: RwLock::new(math),
             sync: Arc::new(crate::sync::SyncManager::default()),
             smart: Arc::new(crate::smart::SmartSearch::default()),
+            reminders: Arc::new(crate::reminders::Reminders::default()),
             library: RwLock::new(None),
             watcher: Mutex::new(None),
             progress: Mutex::new(ScanProgress {
@@ -100,6 +103,9 @@ impl AppState {
             Ok(h) => lib.set_history(Some(h)),
             Err(e) => log::warn!("version history unavailable: {e}"),
         }
+        // Edits, scans and sync that change reminders re-plan the notifications.
+        let reminders = self.reminders.clone();
+        lib.set_reminders_hook(Some(Arc::new(move || reminders.kick())));
         let shared: SharedLibrary = Arc::new(Mutex::new(lib));
 
         // Images in notes are shown through the asset protocol; allow this folder only.
@@ -114,6 +120,7 @@ impl AppState {
             .name("notes-initial-scan".into())
             .spawn(move || {
                 full_rescan(&app, &shared, &root);
+                app.state::<AppState>().reminders.scanned();
                 if let Ok(purged) = shared.lock().expect("library").purge_expired(30) {
                     if !purged.is_empty() {
                         emit_changes(

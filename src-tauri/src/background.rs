@@ -55,10 +55,8 @@ pub async fn close_main_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-pub use desktop::show_main;
 #[cfg(desktop)]
-pub use desktop::{apply, before_restart, setup, single_instance, starts_hidden};
+pub use desktop::{apply, before_restart, setup, show_main, single_instance, starts_hidden};
 
 #[cfg(desktop)]
 mod desktop {
