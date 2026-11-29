@@ -367,6 +367,13 @@
   opacity: 0.75;
 }
 
+/* Ctrl/⌘ held (openCursorPlugin): a hand over what Ctrl/⌘+click opens. */
+.notter-mod-held .notter-editor .notter-note-link,
+.notter-mod-held .notter-editor .notter-tag,
+.notter-mod-held .notter-editor a[href] {
+  cursor: pointer;
+}
+
 .notter-editor .notter-tag {
   color: var(--accent);
   border-radius: 4px;

@@ -22,6 +22,7 @@ import {
   imageFilesPlugin,
   attachmentClickPlugin,
   linkClickPlugin,
+  openCursorPlugin,
   listTypeOf,
   setBlock,
   toggleList,
@@ -221,6 +222,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
         ...(opts.evaluateMath ? [mathPlugin(opts.evaluateMath, () => mathEnabled)] : []),
         imageFilesPlugin(() => opts.onImageFile, () => opts.fileAsTable),
         linkClickPlugin(() => opts.openLink),
+        openCursorPlugin(),
         attachmentClickPlugin(() => opts.openLink),
       ]
     },

@@ -79,6 +79,9 @@ interface BlockText {
 
 const blockTexts = new WeakMap<PMNode, BlockText>()
 
+/** For tooltips: the key that opens links with a click. */
+const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
+
 /** The textblock's text, with inline code and Markdown links as BREAK and inline objects as OBJECT. */
 function blockText(block: PMNode): BlockText {
   let cached = blockTexts.get(block)
@@ -126,11 +129,21 @@ function blockDecorations(block: PMNode, start: number, host: Host): Decoration[
   for (const f of scanText(text)) {
     if (!sameMarks(segments, f.from, f.to)) continue
     if (f.kind === 'tag') {
-      out.push(Decoration.inline(start + f.from, start + f.to, { class: 'notter-tag', 'data-tag': f.tag }))
+      out.push(
+        Decoration.inline(start + f.from, start + f.to, {
+          class: 'notter-tag',
+          'data-tag': f.tag,
+          title: `${MOD}+click to see the notes tagged #${f.tag}`,
+        }),
+      )
       continue
     }
     const resolved = exists ? safe(() => exists(f.target), true) : true
-    const attrs = (cls: string) => ({ class: resolved ? cls : `${cls} is-unresolved`, 'data-note-link': f.target })
+    const attrs = (cls: string) => ({
+      class: resolved ? cls : `${cls} is-unresolved`,
+      'data-note-link': f.target,
+      title: resolved ? `${MOD}+click to open “${f.target}”` : `${MOD}+click to create the note “${f.target}”`,
+    })
     const a = start + f.from
     const b = start + f.to
     // The whole link, to find it at the caret.

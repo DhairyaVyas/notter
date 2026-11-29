@@ -301,6 +301,38 @@ export function attachmentClickPlugin(getOpen: () => ((href: string, name?: stri
 }
 
 /** Ctrl/Cmd+click on a link opens it through the app (plain clicks just edit). */
+/**
+ * While Ctrl (⌘ on a Mac) is held, links, [[note links]] and #tags show a
+ * hand cursor, since Ctrl/⌘+click opens them (see editor.css).
+ */
+export function openCursorPlugin(): Plugin {
+  return new Plugin({
+    key: new PluginKey('notterOpenCursor'),
+    view() {
+      const root = document.documentElement
+      const set = (on: boolean) => {
+        if (root.classList.contains('notter-mod-held') !== on) root.classList.toggle('notter-mod-held', on)
+      }
+      const onKey = (e: KeyboardEvent) => set(e.ctrlKey || e.metaKey)
+      const onMove = (e: MouseEvent) => set(e.ctrlKey || e.metaKey)
+      const off = () => set(false)
+      window.addEventListener('keydown', onKey, true)
+      window.addEventListener('keyup', onKey, true)
+      window.addEventListener('mousemove', onMove, true)
+      window.addEventListener('blur', off)
+      return {
+        destroy() {
+          window.removeEventListener('keydown', onKey, true)
+          window.removeEventListener('keyup', onKey, true)
+          window.removeEventListener('mousemove', onMove, true)
+          window.removeEventListener('blur', off)
+          off()
+        },
+      }
+    },
+  })
+}
+
 export function linkClickPlugin(getOpen: () => ((href: string) => void) | undefined): Plugin {
   const linkAt = (event: MouseEvent) =>
     event.target instanceof Element ? event.target.closest('a[href]') : null
