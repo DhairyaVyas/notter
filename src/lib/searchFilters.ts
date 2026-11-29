@@ -3,7 +3,8 @@
 //   in:Work            notes in the folder "Work" (and its subfolders); in:"Work/Old Stuff"
 //   #recipes           notes with that tag
 //   is:pinned          is:locked, is:unpinned
-//   has:checklist      has:todo (unticked items), has:image, has:link, has:attachment
+//   has:checklist      has:todo (unticked items), has:image, has:link, has:attachment,
+//                      has:reminder (a reminder not ticked off)
 //   edited:today       edited:yesterday, edited:week, edited:month, edited:year,
 //                      edited:2026-11-01, edited:>2026-11-01, edited:<2026-11-01
 //   created:…          same as edited
@@ -17,7 +18,7 @@ export type Filter =
   | { kind: 'in'; folder: string; not: boolean }
   | { kind: 'tag'; tag: string; not: boolean }
   | { kind: 'is'; what: 'pinned' | 'unpinned' | 'locked'; not: boolean }
-  | { kind: 'has'; what: 'checklist' | 'todo' | 'image' | 'link' | 'attachment'; not: boolean }
+  | { kind: 'has'; what: 'checklist' | 'todo' | 'image' | 'link' | 'attachment' | 'reminder'; not: boolean }
   | { kind: 'date'; field: 'updated' | 'created'; from: number; to: number; not: boolean }
 
 export interface ParsedQuery {
@@ -85,7 +86,7 @@ export function parseQuery(query: string, now = Date.now()): ParsedQuery {
       filters.push({ kind: 'in', folder: fold(value.replace(/^\/+|\/+$/g, '')), not })
     } else if (key === 'is' && ['pinned', 'unpinned', 'locked'].includes(value.toLowerCase())) {
       filters.push({ kind: 'is', what: value.toLowerCase() as 'pinned' | 'unpinned' | 'locked', not })
-    } else if (key === 'has' && ['checklist', 'todo', 'image', 'link', 'attachment'].includes(value.toLowerCase())) {
+    } else if (key === 'has' && ['checklist', 'todo', 'image', 'link', 'attachment', 'reminder'].includes(value.toLowerCase())) {
       filters.push({ kind: 'has', what: value.toLowerCase() as 'checklist', not })
     } else if ((key === 'edited' || key === 'created') && dateRange(value, now)) {
       const [from, to] = dateRange(value, now)!
@@ -114,7 +115,7 @@ export function folderMatches(folder: string, wanted: string): boolean {
 export interface FilterContext {
   /** Note ids having each tag (folded), for #tag filters. */
   tagged?: (tag: string) => Set<string> | undefined
-  /** Content flags of a note (checklist, todo, image, link, attachment), if known. */
+  /** Content flags of a note (checklist, todo, image, link, attachment, reminder), if known. */
   has?: (id: string, what: string) => boolean | undefined
 }
 
@@ -156,6 +157,7 @@ export const FILTER_HELP: { example: string; meaning: string }[] = [
   { example: '#idea', meaning: 'with a tag' },
   { example: 'is:pinned', meaning: 'pinned (or is:locked)' },
   { example: 'has:todo', meaning: 'unticked to-dos (has:image, has:link)' },
+  { example: 'has:reminder', meaning: 'with a reminder (⏰)' },
   { example: 'edited:week', meaning: 'edited lately (today, month, year)' },
   { example: 'created:2026-11', meaning: 'created in a month or on a day' },
   { example: '-in:Archive', meaning: '“-” leaves out' },

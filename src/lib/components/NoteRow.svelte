@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { NoteMeta } from '../api'
   import { daysLeft, rowDate } from '../dates'
-  import { store } from '../store.svelte'
+  import { store, type ReminderLabel } from '../store.svelte'
   import { inFolder, isTemplate, templatesFolder } from '../templates'
   import { highlight } from '../text'
   import Icon from './Icon.svelte'
@@ -13,6 +13,7 @@
     terms,
     swipeable,
     showFolder = false,
+    when = undefined,
     onselect,
     onmenu,
     onpin,
@@ -25,6 +26,9 @@
     swipeable: boolean
     /** Show the note's folder path on a third line (search results, All Notes). */
     showFolder?: boolean
+    /** The Reminders list: when its next reminder goes off (shown instead of the date). */
+    when?: ReminderLabel
+
     onselect: (e?: MouseEvent) => void
     onmenu: (x: number, y: number) => void
     onpin: () => void
@@ -138,7 +142,13 @@
       {#each highlight(title, terms) as seg, i (i)}{#if seg.match}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
     </div>
     <div class="meta">
-      <span class="date">{date}</span>
+      {#if when}
+        <span class="date when" class:overdue={when.overdue} title={when.overdue ? 'Overdue' : 'Reminder'}>
+          <Icon name="alarm" size={12} stroke={2} />{when.label}
+        </span>
+      {:else}
+        <span class="date">{date}</span>
+      {/if}
       <span class="preview">
         {#each highlight(secondLine, terms) as seg, i (i)}{#if seg.match}<mark>{seg.text}</mark>{:else}{seg.text}{/if}{/each}
       </span>
@@ -258,6 +268,19 @@
     color: var(--text);
     opacity: 0.75;
     flex-shrink: 0;
+  }
+
+  .date.when {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--accent);
+    opacity: 1;
+    font-weight: 500;
+  }
+
+  .date.when.overdue {
+    color: var(--danger, #d6453d);
   }
 
   .preview {

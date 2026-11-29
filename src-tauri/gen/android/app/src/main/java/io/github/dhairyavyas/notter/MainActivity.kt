@@ -10,7 +10,11 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     // Opened with "Share -> Notter". Not when Android re-creates the activity
     // (after the app was in the background): that share was saved already.
-    if (savedInstanceState == null) ShareInbox.offer(intent)
+    if (savedInstanceState == null) {
+      ShareInbox.offer(intent)
+      // Opened by tapping a reminder notification.
+      ReminderAlarms.offer(intent)
+    }
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -18,6 +22,7 @@ class MainActivity : TauriActivity() {
     // about the intent, so NotterPlugin can tell the app right away.
     setIntent(intent)
     ShareInbox.offer(intent)
+    ReminderAlarms.offer(intent)
     super.onNewIntent(intent)
   }
 }

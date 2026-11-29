@@ -1,0 +1,209 @@
+package io.github.dhairyavyas.notter
+
+import android.annotation.SuppressLint
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Reminder notifications (the "⏰ 2026-12-01 09:00" lines in notes).
+ *
+ * The app (src-tauri/src/reminders.rs) hands over the reminders coming up
+ * whenever it starts and whenever they change (edits, sync). They're kept in
+ * SharedPreferences and armed as exact alarms (AlarmManager), so Android shows
+ * them on time also when Notter is closed or the phone sleeps. After a phone
+ * restart (or an app update) they're armed again, and the ones that came due
+ * while the phone was off are shown then (if at most a day old). Tapping a
+ * notification opens Notter at its note (MainActivity -> offer -> takeTapped).
+ *
+ * Exact alarms: Android 13+ grants USE_EXACT_ALARM when the app is installed
+ * (a reminder app is what it's for); Android 12 grants SCHEDULE_EXACT_ALARM.
+ * Without either, alarms fall back to "about then" (Android may delay them).
+ */
+object ReminderAlarms {
+    class Alarm(val id: Int, val at: Long, val title: String, val body: String, val note: String)
+
+    private const val PREFS = "notter_reminders"
+    private const val KEY = "alarms"
+    private const val CHANNEL = "reminders"
+    const val ACTION_FIRE = "io.github.dhairyavyas.notter.REMINDER_DUE"
+    private const val ACTION_OPEN = "io.github.dhairyavyas.notter.OPEN_REMINDER"
+    const val EXTRA_AT = "at"
+    private const val EXTRA_NOTE = "notterNote"
+    private const val MISSED_MS = 24L * 60 * 60 * 1000
+
+    /** The note of a tapped notification, until the app takes it. */
+    private var tapped: String? = null
+
+    /** The reminders coming up, replacing the ones handed over before. */
+    @Synchronized
+    fun replace(context: Context, alarms: List<Alarm>) {
+        val keep = alarms.map { it.at }.toSet()
+        for (old in load(context)) {
+            if (old.at !in keep) cancel(context, old.at)
+        }
+        save(context, alarms)
+        for (at in keep) arm(context, at)
+    }
+
+    /** An alarm went off: shows the reminders due at `at`. */
+    @Synchronized
+    fun fire(context: Context, at: Long) {
+        val (due, rest) = load(context).partition { it.at == at }
+        save(context, rest)
+        for (a in due) show(context, a)
+    }
+
+    /** After a restart: arms the alarms again and shows the ones missed meanwhile. */
+    @Synchronized
+    fun restore(context: Context) {
+        val now = System.currentTimeMillis()
+        val (past, future) = load(context).partition { it.at <= now }
+        save(context, future)
+        for (a in past) if (now - a.at <= MISSED_MS) show(context, a)
+        for (at in future.map { it.at }.toSet()) arm(context, at)
+    }
+
+    /** Keeps the note of a tapped notification (ignores other intents and Android replaying one). */
+    fun offer(intent: Intent?) {
+        if (intent == null || intent.action != ACTION_OPEN) return
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val note = intent.getStringExtra(EXTRA_NOTE) ?: return
+        synchronized(this) { tapped = note }
+    }
+
+    fun hasTapped(): Boolean = synchronized(this) { tapped != null }
+
+    fun takeTapped(): String? = synchronized(this) {
+        val note = tapped
+        tapped = null
+        note
+    }
+
+    // ---- storage ----
+
+    private fun load(context: Context): List<Alarm> {
+        val text = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return emptyList()
+        return try {
+            val list = JSONArray(text)
+            (0 until list.length()).map { i ->
+                val o = list.getJSONObject(i)
+                Alarm(o.getInt("id"), o.getLong("at"), o.optString("title"), o.optString("body"), o.optString("note"))
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun save(context: Context, alarms: List<Alarm>) {
+        val list = JSONArray()
+        for (a in alarms) {
+            list.put(
+                JSONObject()
+                    .put("id", a.id)
+                    .put("at", a.at)
+                    .put("title", a.title)
+                    .put("body", a.body)
+                    .put("note", a.note),
+            )
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, list.toString()).apply()
+    }
+
+    // ---- alarms ----
+
+    /** One alarm per minute (reminders are per minute); extras don't tell PendingIntents apart. */
+    private fun alarmIntent(context: Context, at: Long, flag: Int): PendingIntent? {
+        val intent = Intent(context, ReminderReceiver::class.java).setAction(ACTION_FIRE).putExtra(EXTRA_AT, at)
+        return PendingIntent.getBroadcast(context, (at / 60_000L).toInt(), intent, flag or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun arm(context: Context, at: Long) {
+        val am = context.getSystemService(AlarmManager::class.java) ?: return
+        val pi = alarmIntent(context, at, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            } else {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            }
+        } catch (e: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        }
+    }
+
+    private fun cancel(context: Context, at: Long) {
+        val pi = alarmIntent(context, at, PendingIntent.FLAG_NO_CREATE) ?: return
+        context.getSystemService(AlarmManager::class.java)?.cancel(pi)
+        pi.cancel()
+    }
+
+    // ---- notifications ----
+
+    private fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CHANNEL) != null) return
+        val channel = NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH)
+        channel.description = "Reminders you set in your notes (⏰)"
+        nm.createNotificationChannel(channel)
+    }
+
+    @SuppressLint("MissingPermission") // checked: areNotificationsEnabled
+    private fun show(context: Context, a: Alarm) {
+        val nm = NotificationManagerCompat.from(context)
+        if (!nm.areNotificationsEnabled()) return
+        ensureChannel(context)
+        val open = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_OPEN
+            putExtra(EXTRA_NOTE, a.note)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val tap = PendingIntent.getActivity(
+            context,
+            a.id,
+            open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_reminder)
+            .setContentTitle(a.title)
+            .setContentText(a.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(a.body))
+            .setWhen(a.at)
+            .setShowWhen(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(tap)
+            .build()
+        try {
+            nm.notify(a.id, notification)
+        } catch (e: SecurityException) {
+            // Notifications were just turned off.
+        }
+    }
+}
+
+/** Alarms going off, and re-arming them after a restart or an app update. */
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext
+        when (intent.action) {
+            ReminderAlarms.ACTION_FIRE -> ReminderAlarms.fire(app, intent.getLongExtra(ReminderAlarms.EXTRA_AT, 0L))
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" -> ReminderAlarms.restore(app)
+        }
+    }
+}

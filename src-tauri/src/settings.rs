@@ -86,6 +86,8 @@ pub struct Settings {
     /// Folder path -> id of the template its new notes start from. Follows
     /// folder renames and moves like `folder_colors`.
     pub folder_templates: std::collections::BTreeMap<String, String>,
+    /// Reminders (`⏰ 2026-12-01 09:00` in a note) pop up as system notifications.
+    pub reminder_notifications: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -162,6 +164,7 @@ impl Default for Settings {
             daily_template: String::new(),
             templates_folder: "Templates".into(),
             folder_templates: Default::default(),
+            reminder_notifications: true,
         }
     }
 }
@@ -292,6 +295,16 @@ mod tests {
         let keys: Vec<&str> = s3.folder_templates.keys().map(String::as_str).collect();
         assert_eq!(keys, ["Home", "Job"]);
         assert_eq!(s3.folder_templates["Job"], "01A");
+    }
+
+    #[test]
+    fn reminder_notifications_are_on_by_default() {
+        let s: Settings = serde_json::from_str(r##"{ "accent": "#ff0000" }"##).unwrap();
+        assert!(s.reminder_notifications);
+        let off = s
+            .merged(serde_json::json!({ "reminderNotifications": false }))
+            .unwrap();
+        assert!(!off.reminder_notifications);
     }
 
     #[test]

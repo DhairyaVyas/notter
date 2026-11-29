@@ -15,11 +15,13 @@ use crate::csvtext::LinkedTable;
 use crate::fold::{fold, fold_with_map};
 use crate::library::NoteMeta;
 use crate::links::{self, Backlink, NoteLinks, OutgoingLink, TagCount};
+use crate::reminders::{NoteReminder, Reminder};
 
 // 3: note links and tags (note_tags, note_links).
 // 5: text of linked CSV/TSV files in `body` (note_tables). A new version wipes
 //    the index, so existing notes are indexed again once.
-const SCHEMA_VERSION: &str = "5";
+// 6: reminders (note_reminders), and the has:reminder flag.
+const SCHEMA_VERSION: &str = "6";
 
 pub struct Index {
     conn: Connection,
@@ -80,7 +82,8 @@ impl Index {
                  DROP TABLE IF EXISTS folders;
                  DROP TABLE IF EXISTS note_tags;
                  DROP TABLE IF EXISTS note_links;
-                 DROP TABLE IF EXISTS note_tables;",
+                 DROP TABLE IF EXISTS note_tables;
+                 DROP TABLE IF EXISTS note_reminders;",
             )?;
         }
         conn.execute_batch(
@@ -152,6 +155,22 @@ impl Index {
                 DELETE FROM note_tags WHERE note = old.rowid;
                 DELETE FROM note_links WHERE note = old.rowid;
                 DELETE FROM note_tables WHERE note = old.rowid;
+             END;
+             -- Reminders (see crate::reminders), in order (`pos`). `due` is the
+             -- local time as written (\"2026-12-01 09:00\", sorts by time).
+             -- Notes in Recently Deleted and locked notes have none.
+             CREATE TABLE IF NOT EXISTS note_reminders(
+                note INTEGER NOT NULL,
+                pos INTEGER NOT NULL,
+                due TEXT NOT NULL,
+                timed INTEGER NOT NULL,
+                done INTEGER NOT NULL,
+                text TEXT NOT NULL,
+                PRIMARY KEY(note, pos)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS note_reminders_due ON note_reminders(done, due);
+             CREATE TRIGGER IF NOT EXISTS notes_reminders_ad AFTER DELETE ON notes BEGIN
+                DELETE FROM note_reminders WHERE note = old.rowid;
              END;",
         )?;
         conn.execute(
@@ -584,6 +603,102 @@ impl Index {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(out)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reminders (see crate::reminders).
+// ---------------------------------------------------------------------------
+
+impl Index {
+    /// Replaces the reminders stored for note `m` (call after [`Index::upsert`],
+    /// also when only `deleted` changed). Notes in Recently Deleted and locked
+    /// notes get none. Returns whether they changed.
+    pub fn set_reminders(&self, m: &NoteMeta, found: &[NoteReminder]) -> Result<bool> {
+        let rowid: Option<i64> = self
+            .conn
+            .prepare_cached("SELECT rowid FROM notes WHERE id=?1")?
+            .query_row([&m.id], |r| r.get(0))
+            .optional()?;
+        let Some(rowid) = rowid else {
+            return Ok(false);
+        };
+        let rows: &[NoteReminder] = if m.deleted.is_some() || m.locked {
+            &[]
+        } else {
+            found
+        };
+        let before = self
+            .conn
+            .prepare_cached(
+                "SELECT due, timed, text, done FROM note_reminders WHERE note=?1 ORDER BY pos",
+            )?
+            .query_map([rowid], |r| {
+                Ok(NoteReminder {
+                    due: r.get(0)?,
+                    timed: r.get::<_, i64>(1)? != 0,
+                    text: r.get(2)?,
+                    done: r.get::<_, i64>(3)? != 0,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if before == rows {
+            return Ok(false);
+        }
+        self.conn
+            .prepare_cached("DELETE FROM note_reminders WHERE note=?1")?
+            .execute([rowid])?;
+        let mut stmt = self.conn.prepare_cached(
+            "INSERT INTO note_reminders(note, pos, due, timed, done, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?;
+        for (pos, r) in rows.iter().enumerate() {
+            stmt.execute(params![
+                rowid,
+                pos as i64,
+                r.due,
+                r.timed as i64,
+                r.done as i64,
+                r.text
+            ])?;
+        }
+        Ok(true)
+    }
+
+    /// Reminders not ticked off, soonest first; with `range`, only those due
+    /// from `range.0` to `range.1` (both included, as written in the index).
+    pub fn reminders(&self, range: Option<(String, String)>) -> Result<Vec<Reminder>> {
+        let (from, to) = range.unwrap_or_else(|| (String::new(), "~".into()));
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT n.id, n.title, n.folder, r.due, r.timed, r.text, r.done
+             FROM note_reminders r JOIN notes n ON n.rowid = r.note
+             WHERE r.done = 0 AND r.due >= ?1 AND r.due <= ?2 AND n.deleted IS NULL
+             ORDER BY r.due, n.id, r.pos",
+        )?;
+        let out = stmt
+            .query_map(params![from, to], |r| {
+                Ok(Reminder {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    folder: r.get(2)?,
+                    due: r.get(3)?,
+                    timed: r.get::<_, i64>(4)? != 0,
+                    text: r.get(5)?,
+                    done: r.get::<_, i64>(6)? != 0,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(out)
+    }
+
+    /// The due time of the next reminder not ticked off, after `after` (as written in the index).
+    pub fn next_reminder_after(&self, after: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT min(r.due) FROM note_reminders r JOIN notes n ON n.rowid = r.note
+                 WHERE r.done = 0 AND r.due > ?1 AND n.deleted IS NULL",
+            )?
+            .query_row([after], |r| r.get(0))?)
     }
 }
 

@@ -12,6 +12,7 @@
     unpin: 'M9 4h6l-1 6 3 3H7l3-3ZM12 13v8M4 4l16 16',
     sidebar: 'M4 5h16v14H4ZM9.5 5v14',
     list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+    alarm: 'M12 21a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM12 9.8v3.7l2.4 1.5M4.2 6.2l3.2-2.7M19.8 6.2l-3.2-2.7',
     'chevron-right': 'M9 6l6 6-6 6',
     'chevron-left': 'M15 6l-6 6 6 6',
     'chevron-down': 'M6 9l6 6 6-6',

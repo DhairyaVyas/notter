@@ -1,0 +1,321 @@
+// Reminders (⏰) and countdowns (⏳): the scanner (same rules as the Rust
+// core), the chips drawn with decorations (the Markdown never changes),
+// changing one with a click, and the /remind and /countdown commands (jsdom).
+
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { EditorView } from '@tiptap/pm/view'
+import { formatDate } from './dateformat'
+import { markdownRoundTrip as rt, type EditorOptions } from './index'
+import { BREAK } from './linkscan'
+import { countdownLabel, reminderLabel, reminderText, scanWhen, shortTimeFormat } from './reminders'
+import { typedTime } from './slash-ui'
+import { flush, key, mount, select, stubLayout, typeText, unmountAll } from './test-utils'
+
+beforeAll(stubLayout)
+afterEach(() => {
+  unmountAll()
+  vi.useRealTimers()
+})
+
+/** Saturday 28 November 2026, 14:05. */
+const NOW = new Date(2026, 10, 28, 14, 5)
+const fixDate = (at = NOW, more: ('setInterval' | 'clearInterval')[] = []) => {
+  vi.useFakeTimers({ toFake: ['Date', ...more] })
+  vi.setSystemTime(at)
+}
+
+const found = (text: string) =>
+  scanWhen(text).map((m) => `${m.kind} ${formatDate(m.date, 'YYYY-MM-DD HH:mm')}${m.timed ? '' : ' (no time)'} "${text.slice(m.from, m.to)}"`)
+
+const chips = () => [...document.querySelectorAll<HTMLElement>('.notter-editor .notter-when')]
+const chipTexts = () => chips().map((c) => c.textContent)
+const picker = () => document.querySelector<HTMLElement>('.notter-date-picker')
+const click = (el: Element | null) => {
+  if (!el) throw new Error('nothing to click')
+  el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+}
+
+describe('scanning text', () => {
+  it('finds reminders and countdowns like the core does', () => {
+    expect(found('Call the dentist ⏰ 2026-12-01 09:00 please')).toEqual(['reminder 2026-12-01 09:00 "⏰ 2026-12-01 09:00"'])
+    expect(found('⏳ 2026-12-25')).toEqual(['countdown 2026-12-25 00:00 (no time) "⏳ 2026-12-25"'])
+    expect(found('⏰2026-12-01 9:05')).toEqual(['reminder 2026-12-01 09:05 "⏰2026-12-01 9:05"'])
+    expect(found('⏰\uFE0F 2026-12-01 18:30')).toEqual(['reminder 2026-12-01 18:30 "⏰\uFE0F 2026-12-01 18:30"'])
+    expect(found('Bins ⏰ 2026-12-01')).toEqual(['reminder 2026-12-01 09:00 (no time) "⏰ 2026-12-01"'])
+    expect(found('⏳ 2026-12-25 18:00')).toEqual(['countdown 2026-12-25 00:00 (no time) "⏳ 2026-12-25"'])
+    expect(found('(⏰ 2026-12-01 09:00), then ⏳ 2027-01-01.')).toEqual([
+      'reminder 2026-12-01 09:00 "⏰ 2026-12-01 09:00"',
+      'countdown 2027-01-01 00:00 (no time) "⏳ 2027-01-01"',
+    ])
+  })
+
+  it('knows what is not one', () => {
+    for (const t of ['⏰ 2026-02-30 09:00', '⏰ 2026-13-01', '⏰ 26-12-01', '⏰ 2026-12-1', '⏰ 2026/12/01', '⏰ 2026-12-011', '⏰ tomorrow', '⌚ 2026-12-01'])
+      expect(found(t)).toEqual([])
+    // A time that isn't one: the date alone counts (9:00).
+    for (const t of ['⏰ 2026-12-01 24:00', '⏰ 2026-12-01 9:60', '⏰ 2026-12-01 9am', '⏰ 2026-12-01 09:00:30', '⏰ 2026-12-01 09:000'])
+      expect(found(t)).toEqual(['reminder 2026-12-01 09:00 (no time) "⏰ 2026-12-01"'])
+    // Inline code and link text arrive as BREAK characters.
+    expect(found(`${BREAK.repeat(20)} ⏰${BREAK}2026-12-01`)).toEqual([])
+    expect(found('⏰ 2028-02-29 23:59')).toEqual(['reminder 2028-02-29 23:59 "⏰ 2028-02-29 23:59"'])
+  })
+
+  it('writes and labels them', () => {
+    expect(reminderText(new Date(2026, 11, 1, 9, 5))).toBe('⏰ 2026-12-01 09:05')
+    expect(reminderLabel(new Date(2026, 11, 1, 9, 0), NOW)).toBe('Tue 1 Dec, 9:00')
+    expect(reminderLabel(new Date(2027, 0, 4, 17, 30), NOW)).toBe('Mon 4 Jan 2027, 17:30')
+    expect(reminderLabel(new Date(2026, 11, 1, 21, 0), NOW, 'h:mm A')).toBe('Tue 1 Dec, 9:00 PM')
+    expect(shortTimeFormat('HH:mm:ss')).toBe('H:mm')
+    expect(countdownLabel(new Date(2026, 11, 25), NOW)).toBe('25 Dec · in 27 days')
+    expect(countdownLabel(new Date(2026, 10, 28), NOW)).toBe('28 Nov · today')
+    expect(countdownLabel(new Date(2026, 10, 29), NOW)).toBe('29 Nov · tomorrow')
+    expect(countdownLabel(new Date(2026, 10, 27), NOW)).toBe('27 Nov · yesterday')
+    expect(countdownLabel(new Date(2026, 10, 25), NOW)).toBe('25 Nov · 3 days ago')
+    expect(countdownLabel(new Date(2027, 5, 1), NOW)).toBe('1 Jun 2027 · in 185 days')
+  })
+
+  it('reads typed times', () => {
+    expect(typedTime('9')).toEqual([9, 0])
+    expect(typedTime('17')).toEqual([17, 0])
+    expect(typedTime('93')).toEqual([9, 30])
+    expect(typedTime('930')).toEqual([9, 30])
+    expect(typedTime('173')).toEqual([17, 30])
+    expect(typedTime('1745')).toEqual([17, 45])
+    expect(typedTime('2460')).toBeNull()
+    expect(typedTime('')).toBeNull()
+  })
+})
+
+describe('Markdown round trip', () => {
+  it('keeps reminders and countdowns exactly as written', () => {
+    for (const md of [
+      'Call the dentist ⏰ 2026-12-01 09:00\n',
+      '- [ ] Pay rent ⏰ 2026-12-01 9:00\n- [x] Done ⏰ 2026-11-01\n',
+      '# Trip ⏳ 2026-12-25\n',
+      '| Task | When |\n| --- | --- |\n| Bins | ⏰ 2026-12-01 07:00 |\n',
+    ]) {
+      expect(rt(md)).toBe(md)
+    }
+  })
+})
+
+describe('chips', () => {
+  const NOTE =
+    '# Errands\n\nCall the dentist ⏰ 2026-12-01 09:00\n\nLate ⏰ 2026-11-28 09:00\n\n- [x] Paid ⏰ 2026-11-20 10:00\n\nHoliday ⏳ 2026-12-25 and ⏳ 2026-11-20\n\n`⏰ 2026-12-01 08:00` is code\n'
+
+  it('show reminders and countdowns readably, without changing the note', () => {
+    fixDate()
+    const { editor, view } = mount(NOTE)
+    // The caret starts in the title, away from all of them.
+    expect(view.state.selection.from).toBe(1)
+    expect(chipTexts()).toEqual([
+      '⏰ Tue 1 Dec, 9:00',
+      '⏰ Sat 28 Nov, 9:00',
+      '⏰ Fri 20 Nov, 10:00',
+      '⏳ 25 Dec · in 27 days',
+      '⏳ 20 Nov · 8 days ago',
+    ])
+    expect(chips().map((c) => c.className.replace(/notter-when-?|ProseMirror-widget/g, '').replace(/\s+/g, ' ').trim())).toEqual([
+      'reminder',
+      'reminder is-overdue',
+      'reminder is-done',
+      'countdown',
+      'countdown is-past',
+    ])
+    expect(chips()[0].title).toBe('Reminder: Tuesday 1 December 2026 at 9:00 · click to change')
+    // The text is still there (hidden), and saved as it was.
+    expect(document.querySelectorAll('.notter-when-raw:not(.is-editing)')).toHaveLength(5)
+    expect(editor.getMarkdown()).toBe(NOTE)
+  })
+
+  it('show the text instead while the caret is next to it', () => {
+    fixDate()
+    const { view } = mount(NOTE)
+    select(view, '2026-12-01 09:00', { atEnd: true })
+    expect(chips()).toHaveLength(4)
+    const editing = [...document.querySelectorAll('.notter-when-raw.is-editing')].map((e) => e.textContent)
+    expect(editing).toEqual(['⏰ 2026-12-01 09:00'])
+    // One character away also counts (arrowing in reveals it first).
+    select(view, 'Late', { collapse: true })
+    select(view, 'Call the dentist ', { atEnd: true })
+    expect(document.querySelectorAll('.notter-when-raw.is-editing')).toHaveLength(1)
+    select(view, 'Errands', { collapse: true })
+    expect(chips()).toHaveLength(5)
+  })
+
+  it('follow typing and ticking', () => {
+    fixDate()
+    const { view, tiptap } = mount('- [ ] Bins\n')
+    select(view, 'Bins', { atEnd: true })
+    typeText(view, ' ⏰ 2026-12-02 7:30')
+    select(view, 'Bins', { collapse: true }) // move away (two characters)
+    expect(chipTexts()).toEqual(['⏰ Wed 2 Dec, 7:30'])
+    expect(chips()[0].classList.contains('is-done')).toBe(false)
+    // Tick the box.
+    tiptap.chain().command(({ tr }) => {
+      tr.doc.descendants((node, pos) => {
+        if (node.type.name === 'taskItem') tr.setNodeMarkup(pos, undefined, { ...node.attrs, checked: true })
+      })
+      return true
+    }).run()
+    expect(chips()[0].classList.contains('is-done')).toBe(true)
+  })
+
+  it('turn overdue when the time comes, without an edit', () => {
+    fixDate(new Date(2026, 11, 1, 8, 59, 50), ['setInterval', 'clearInterval'])
+    const { onChange } = mount('Dentist ⏰ 2026-12-01 09:00\n\nTrip ⏳ 2026-12-02\n')
+    expect(chips()[0].classList.contains('is-overdue')).toBe(false)
+    vi.advanceTimersByTime(30_000)
+    expect(chips()[0].classList.contains('is-overdue')).toBe(true)
+    expect(chipTexts()[1]).toBe('⏳ 2 Dec · tomorrow')
+    // After midnight.
+    vi.setSystemTime(new Date(2026, 11, 2, 0, 0, 5))
+    vi.advanceTimersByTime(30_000)
+    expect(chipTexts()[1]).toBe('⏳ 2 Dec · today')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('open the picker on a click and change the text in place', async () => {
+    fixDate()
+    const onReminderSet = vi.fn()
+    const { editor, onChange } = mount('Call the dentist ⏰ 2026-12-01 09:00 soon\n', { onReminderSet })
+    click(chips()[0])
+    expect(picker()).not.toBeNull()
+    expect(picker()!.querySelector('.notter-date-title')!.textContent).toBe('December 2026')
+    expect(picker()!.querySelector('.notter-date-day.is-active')!.textContent).toBe('1')
+    expect(picker()!.querySelector('.notter-date-time-value')!.textContent).toBe('9:00')
+    // A day is selected (not picked yet), then a time, then Set.
+    click(picker()!.querySelector('[data-date="2026-12-3"]'))
+    expect(picker()).not.toBeNull()
+    click(picker()!.querySelector('[data-time="18:00"]'))
+    click(picker()!.querySelector('.notter-date-step[aria-label="15 minutes later"]'))
+    expect(picker()!.querySelector('.notter-date-time-value')!.textContent).toBe('18:15')
+    click(picker()!.querySelector('.notter-date-set'))
+    expect(picker()).toBeNull()
+    expect(editor.getMarkdown()).toBe('Call the dentist ⏰ 2026-12-03 18:15 soon\n')
+    expect(onChange).toHaveBeenCalled()
+    expect(onReminderSet).toHaveBeenCalledTimes(1)
+    expect(chipTexts()).toEqual(['⏰ Thu 3 Dec, 18:15'])
+  })
+
+  it('can be removed from the picker, and countdowns changed with one click', () => {
+    fixDate()
+    const { editor } = mount('Bins ⏰ 2026-12-01 07:00 today\n\nTrip ⏳ 2026-12-25\n')
+    click(chips()[0])
+    click(picker()!.querySelector('.notter-date-remove'))
+    expect(editor.getMarkdown()).toBe('Bins today\n\nTrip ⏳ 2026-12-25\n')
+    click(chips()[0])
+    expect(picker()!.querySelector('.notter-date-time')).toBeNull()
+    click(picker()!.querySelector('[data-date="2026-12-24"]'))
+    expect(picker()).toBeNull()
+    expect(editor.getMarkdown()).toBe('Bins today\n\nTrip ⏳ 2026-12-24\n')
+  })
+
+  it('close the picker on Escape, a click elsewhere or an edit', async () => {
+    fixDate()
+    const { view, editor } = mount('Dentist ⏰ 2026-12-01 09:00\n')
+    click(chips()[0])
+    // Keys work although the editor has no focus.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await new Promise((r) => setTimeout(r, 0))
+    click(chips()[0])
+    await new Promise((r) => setTimeout(r, 0))
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(picker()).toBeNull()
+    click(chips()[0])
+    await new Promise((r) => setTimeout(r, 0))
+    click(document.body)
+    expect(picker()).toBeNull()
+    click(chips()[0])
+    view.dispatch(view.state.tr.insertText('x', 1))
+    expect(picker()).toBeNull()
+    expect(editor.getMarkdown()).toBe('xDentist ⏰ 2026-12-01 09:00\n')
+  })
+
+  it("don't open the picker in a read-only note", () => {
+    fixDate()
+    const { editor } = mount('Dentist ⏰ 2026-12-01 09:00\n')
+    editor.setEditable(false)
+    click(chips()[0])
+    expect(picker()).toBeNull()
+  })
+})
+
+describe('/remind and /countdown', () => {
+  /** A note "Title" with the caret on a new empty line below it. */
+  function onNewLine(extra: Partial<EditorOptions> = {}) {
+    const m = mount('Title\n', extra)
+    select(m.view, 'Title', { atEnd: true })
+    key(m.view, { key: 'Enter' })
+    return m
+  }
+
+  async function slash(view: EditorView, typed: string) {
+    typeText(view, typed)
+    await flush()
+    expect(document.querySelector('.notter-slash-menu')).not.toBeNull()
+    expect(key(view, { key: 'Enter' })).toBe(true)
+    await flush()
+  }
+
+  it('/remind picks a day and a time (typed) and inserts the reminder', async () => {
+    fixDate()
+    const onReminderSet = vi.fn()
+    const { view, editor } = onNewLine({ onReminderSet })
+    await slash(view, '/remind')
+    expect(picker()).not.toBeNull()
+    expect(picker()!.getAttribute('aria-label')).toBe('Remind me on')
+    // Today, at the next full hour.
+    expect(picker()!.querySelector('.notter-date-day.is-active')!.textContent).toBe('28')
+    expect(picker()!.querySelector('.notter-date-time-value')!.textContent).toBe('15:00')
+    key(view, { key: 'ArrowRight' }) // tomorrow
+    for (const d of '1730') key(view, { key: d })
+    expect(picker()!.querySelector('.notter-date-time-value')!.textContent).toBe('17:30')
+    key(view, { key: 'Enter' })
+    expect(picker()).toBeNull()
+    expect(editor.getMarkdown()).toBe('Title\n\n⏰ 2026-11-29 17:30\n')
+    expect(onReminderSet).toHaveBeenCalledTimes(1)
+  })
+
+  it('/reminder and /alarm work too, after text on the line', async () => {
+    fixDate()
+    const { view, editor } = mount('Call the dentist\n')
+    select(view, 'dentist', { atEnd: true })
+    await slash(view, ' /alarm')
+    click(picker()!.querySelector('[data-date="2026-12-1"]'))
+    click(picker()!.querySelector('[data-time="9:00"], [data-time="09:00"]'))
+    click(picker()!.querySelector('.notter-date-set'))
+    expect(editor.getMarkdown()).toBe('Call the dentist ⏰ 2026-12-01 09:00\n')
+    select(view, 'Call', { collapse: true })
+    await slash(view, '/reminder')
+    expect(picker()).not.toBeNull()
+    key(view, { key: 'Escape' })
+    expect(picker()).toBeNull()
+    expect(editor.getMarkdown()).toBe('Call the dentist ⏰ 2026-12-01 09:00\n')
+  })
+
+  it('/countdown picks a day with one click', async () => {
+    fixDate()
+    const onReminderSet = vi.fn()
+    const { view, editor } = onNewLine({ onReminderSet })
+    typeText(view, 'Holiday ')
+    await slash(view, '/countdown')
+    expect(picker()!.getAttribute('aria-label')).toBe('Count down to')
+    expect(picker()!.querySelector('.notter-date-time')).toBeNull()
+    click(picker()!.querySelector('.notter-date-nav[aria-label="Next month"]'))
+    click(picker()!.querySelector('[data-date="2026-12-25"]'))
+    expect(editor.getMarkdown()).toBe('Title\n\nHoliday ⏳ 2026-12-25\n')
+    expect(onReminderSet).not.toHaveBeenCalled()
+  })
+
+  it('adds spaces between the reminder and the words around it', async () => {
+    fixDate()
+    const { view, editor } = mount('Pay rent\n')
+    select(view, 'Pay', { atEnd: true })
+    // Run by name (the command list), with text right before and after the caret.
+    editor.runSlash('remind')
+    key(view, { key: 'Enter' })
+    expect(editor.getMarkdown()).toBe('Pay ⏰ 2026-11-28 15:00 rent\n')
+  })
+})

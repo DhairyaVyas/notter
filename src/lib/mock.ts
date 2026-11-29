@@ -20,8 +20,10 @@ import type {
   VersionReason,
   ZipSummary,
 } from './api'
-import type { Backlink, OutgoingLink, TagCount } from './api'
+import type { Backlink, NotificationPermission, OutgoingLink, Reminder, TagCount } from './api'
 import { BREAK, isLinkableTitle, scanText, tagKey, titleKey as noteLinkKey, type TextLink } from './editor/linkscan'
+import { formatDate } from './editor/dateformat'
+import { scanWhen } from './editor/whenscan'
 import { fileNameOf } from './csv'
 
 const DAY = 86_400_000
@@ -78,6 +80,7 @@ const settings: Settings = {
   dailyTemplate: '',
   templatesFolder: 'Templates',
   folderTemplates: {},
+  reminderNotifications: true,
 }
 
 /** Like the Rust side: nested objects merge, null removes a key. */
@@ -114,9 +117,10 @@ function derive(body: string): { title: string; preview: string; flags: number }
   return { title: lines[0] ?? '', preview: shown.slice(1).join(' ').slice(0, 160), flags: contentFlags(body) }
 }
 
-/** Same markers as note::flags in Rust (has:checklist/todo/image/link/attachment). */
+/** Same markers as note::flags in Rust (has:checklist/todo/image/link/attachment/reminder). */
 function contentFlags(body: string): number {
   let f = 0
+  if (bodyReminders(body).some((r) => !r.done)) f |= 32
   if (/^\s*[-*+] \[[ xX]\]/m.test(body)) f |= 1
   if (/^\s*[-*+] \[ \]/m.test(body)) f |= 2
   if (/!\[[^\]]*\]\(/.test(body)) f |= 4
@@ -763,6 +767,42 @@ function captureStatus(): CaptureStatus {
   return { supported: true, enabled, shortcut: settings.captureShortcut, registered: enabled, error: null }
 }
 
+// ---- reminders ----------------------------------------------------------------
+// Same answers as the Rust index (crates/notter-core/src/reminders.rs).
+
+const TICKED = /^\s*(?:>\s*)*(?:[-*+]|\d{1,9}[.)])\s+\[[xX]\]/
+
+/** The reminders in a body (code and Markdown links don't count). */
+function bodyReminders(body: string): Omit<Reminder, 'id' | 'title' | 'folder'>[] {
+  if (!body.includes('\u23F0')) return []
+  const out: Omit<Reminder, 'id' | 'title' | 'folder'>[] = []
+  const blanked = linkText(body).split('\n')
+  body.split('\n').forEach((line, i) => {
+    const marks = scanWhen(blanked[i] ?? '')
+    if (!marks.some((m) => m.kind === 'reminder')) return
+    let rest = line
+    for (const m of [...marks].reverse()) rest = rest.slice(0, m.from) + rest.slice(m.to)
+    const text = strip(showLinks(rest)).replace(/\s+/g, ' ').trim()
+    for (const m of marks) {
+      if (m.kind === 'reminder') out.push({ due: formatDate(m.date, 'YYYY-MM-DD HH:mm'), timed: m.timed, text, done: TICKED.test(line) })
+    }
+  })
+  return out
+}
+
+const reminderHandlers: Record<string, (a: Args) => unknown> = {
+  list_reminders: (): Reminder[] =>
+    [...notes.values()]
+      .filter((m) => m.deleted == null && !m.locked)
+      .flatMap((m) => bodyReminders(bodies.get(m.id) ?? '').map((r) => ({ id: m.id, title: m.title, folder: m.folder, ...r })))
+      .filter((r) => !r.done)
+      .sort((x, y) => (x.due < y.due ? -1 : x.due > y.due ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0)),
+  reminder_permission: (): NotificationPermission => ({ granted: true, canOpenSettings: false }),
+  open_notification_settings: () => undefined,
+  take_reminder_tap: (): string | null => null,
+}
+Object.assign(handlers, reminderHandlers)
+
 // ---- [[note links]] and #tags -------------------------------------------------
 // Same answers as the Rust index (crates/notter-core/src/links.rs), computed
 // from the bodies on every call (the mock has few notes).
@@ -917,6 +957,20 @@ const linkHandlers: Record<string, (a: Args) => unknown> = {
 Object.assign(handlers, linkHandlers)
 
 add('Work/Meetings', '# Standup notes\n\nFollow-up from [[Weekly sync]]; see [[Project ideas|the ideas list]].\n\n#work/meetings #todo\n', 3)
+{
+  // Reminders relative to today, so the sample stays current.
+  const day = (n: number, h: number, m = 0) => {
+    const d = new Date()
+    d.setDate(d.getDate() + n)
+    d.setHours(h, m, 0, 0)
+    return formatDate(d, 'YYYY-MM-DD HH:mm')
+  }
+  add(
+    'Personal',
+    `# Errands\n\n- [ ] Call the dentist \u23F0 ${day(1, 9)}\n- [ ] Renew the passport \u23F0 ${day(10, 17, 30)}\n- [ ] Water the plants \u23F0 ${day(-1, 8)}\n- [x] Pay rent \u23F0 ${day(-3, 10)}\n\nHoliday \u23F3 ${day(26, 0).slice(0, 10)}\n`,
+    0.5,
+  )
+}
 add(
   '',
   '# Links and tags\n\nLink notes with [[Groceries]] or [[Trip to Lisbon|other text]]. A link to a note that doesn’t exist yet: [[Someday list]].\n\nTag notes like this: #ideas #work/meetings #travel\n',

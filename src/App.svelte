@@ -5,6 +5,7 @@
   import BulkPanel from './lib/components/BulkPanel.svelte'
   import ColumnResizer from './lib/components/ColumnResizer.svelte'
   import { watchShares } from './lib/receiveShare'
+  import { watchReminderTaps } from './lib/reminderTaps'
   import CommandPalette from './lib/components/CommandPalette.svelte'
   import HistoryPanel from './lib/components/HistoryPanel.svelte'
   import CsvViewer from './lib/components/CsvViewer.svelte'
@@ -31,9 +32,14 @@
 
     // Android: text shared to Notter from other apps becomes a note.
     let unwatchShares: (() => void) | undefined
+    // A clicked reminder notification opens its note.
+    let unwatchTaps: (() => void) | undefined
     store
       .init()
-      .then(() => (unwatchShares = watchShares()))
+      .then(() => {
+        unwatchShares = watchShares()
+        unwatchTaps = watchReminderTaps()
+      })
       .catch((e) => (failed = String(e)))
       .finally(async () => {
         await tick()
@@ -74,6 +80,7 @@
       window.removeEventListener('blur', onBlur)
       unlistenClose?.()
       unwatchShares?.()
+      unwatchTaps?.()
     }
   })
 

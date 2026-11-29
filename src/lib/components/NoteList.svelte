@@ -215,7 +215,7 @@
       <h2>{viewTitle(store.view)}</h2>
       <span class="count">{noteCount} {noteCount === 1 ? 'note' : 'notes'}</span>
     </div>
-    {#if store.view.kind !== 'trash'}
+    {#if store.view.kind !== 'trash' && store.view.kind !== 'reminders'}
       <button class="icon-btn" onclick={sortMenu} aria-label="Sort notes" title="Sort: {sortLabels[store.settings?.sortBy ?? 'updated']}">
         <Icon name="sort" />
       </button>
@@ -341,6 +341,8 @@
           No results for “{store.query}”
         {:else if store.view.kind === 'trash'}
           Nothing here. Deleted notes stay for 30 days.
+        {:else if store.view.kind === 'reminders'}
+          No reminders. Type /remind in a note to add one.
         {:else if store.scan}
           <span class="spinner" aria-hidden="true"></span>
           Loading your notes…
@@ -362,6 +364,7 @@
               {terms}
               swipeable={store.narrow}
               showFolder={showFolders}
+              when={item.when}
               onselect={(e) =>
                 store.narrow
                   ? store.selectNote(item.note.id)

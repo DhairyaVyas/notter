@@ -1,6 +1,6 @@
 // Central app state (Svelte 5 runes) and the actions the UI performs.
 
-import { tick } from 'svelte'
+import { tick, untrack } from 'svelte'
 import {
   api,
   listen,
@@ -8,6 +8,7 @@ import {
   type Changes,
   type LockStatus,
   type NoteMeta,
+  type Reminder,
   type ScanProgress,
   type SearchHit,
   type Settings,
@@ -18,15 +19,30 @@ import {
 } from './api'
 import { groupLabel } from './dates'
 import { matchesFilters, parseQuery, type FilterContext } from './searchFilters'
-import { fillTemplate, noteLinkKey, type NotterEditor, type TemplateCaret } from './editor'
+import { fillTemplate, noteLinkKey, parseDue, reminderLabel, type NotterEditor, type TemplateCaret } from './editor'
 import { dailyFolder, dailyTitle, findDailyNote, folderTemplate, relinkAttachments, templateSettingsAfterFolderMove } from './templates'
 import { textStats, type TextStats } from './wordcount'
 
-export type View = { kind: 'all' } | { kind: 'folder'; path: string } | { kind: 'trash' } | { kind: 'tag'; tag: string }
+export type View =
+  | { kind: 'all' }
+  | { kind: 'folder'; path: string }
+  | { kind: 'trash' }
+  | { kind: 'tag'; tag: string }
+  | { kind: 'reminders' }
 
 export type ListItem =
   | { kind: 'header'; key: string; label: string }
-  | { kind: 'note'; key: string; note: NoteMeta; snippet: string | null }
+  | { kind: 'note'; key: string; note: NoteMeta; snippet: string | null; when?: ReminderLabel }
+
+/** The Reminders list: when a note's next reminder goes off. */
+export interface ReminderLabel {
+  /** "Tue 1 Dec, 9:00". */
+  label: string
+  overdue: boolean
+}
+
+/** NoteMeta.flags: has a reminder not ticked off. */
+const HAS_REMINDER = 32
 
 export interface MenuItem {
   label: string
@@ -113,10 +129,11 @@ export const FOLDER_COLORS: { name: string; value: string }[] = [
   { name: 'Grey', value: '#8b8d98' },
 ]
 
-function inView(m: NoteMeta, view: View, tagged?: Set<string>): boolean {
+function inView(m: NoteMeta, view: View, tagged?: Set<string>, reminded?: Set<string>): boolean {
   if (view.kind === 'trash') return m.deleted != null
   if (m.deleted != null) return false
   if (view.kind === 'tag') return tagged?.has(m.id) ?? false
+  if (view.kind === 'reminders') return reminded?.has(m.id) ?? false
   return view.kind === 'all' || m.folder === view.path
 }
 
@@ -128,6 +145,7 @@ export function viewTitle(view: View): string {
   if (view.kind === 'all') return 'All Notes'
   if (view.kind === 'trash') return 'Recently Deleted'
   if (view.kind === 'tag') return `#${view.tag}`
+  if (view.kind === 'reminders') return 'Reminders'
   return folderName(view.path)
 }
 
@@ -192,6 +210,16 @@ class Store {
   tags = $state.raw<TagCount[]>([])
   /** Notes in the tag view that's open. */
   tagIds = $state.raw<Set<string>>(new Set())
+  /** Reminders not ticked off, soonest first (the Reminders list). */
+  reminders = $state.raw<Reminder[]>([])
+  /** Notes with a reminder not ticked off. */
+  reminderIds = $derived(new Set(this.reminders.map((r) => r.id)))
+  /** The time, updated every minute (reminders going from upcoming to overdue). */
+  clock = $state(Date.now())
+  /** Reminders still to come (the sidebar's count). */
+  upcomingReminders = $derived(this.reminders.filter((r) => (parseDue(r.due)?.getTime() ?? 0) > this.clock).length)
+  private remindersTimer: ReturnType<typeof setTimeout> | undefined
+  private askedNotifications = false
   /** Folded titles of all notes, so the editor can dim [[links]] to notes that don't exist. */
   linkKeys = $derived(new Set([...this.notes.values()].filter((m) => m.deleted == null && m.title).map((m) => noteLinkKey(m.title))))
   private tagsTimer: ReturnType<typeof setTimeout> | undefined
@@ -266,7 +294,7 @@ class Store {
       const meaning: ListItem[] = []
       for (const h of this.hits) {
         const note = this.notes.get(h.id)
-        if (!note || !inView(note, view, this.tagIds)) continue
+        if (!note || !inView(note, view, this.tagIds, this.reminderIds)) continue
         ;(h.meaning ? meaning : h.titleMatch ? top : rest).push({ kind: 'note', key: note.id, note, snippet: h.snippet })
       }
       if (top.length) out.push({ kind: 'header', key: 'h-top', label: 'Top Hits' }, ...top)
@@ -274,6 +302,7 @@ class Store {
       if (meaning.length) out.push({ kind: 'header', key: 'h-meaning', label: 'Similar Meaning' }, ...meaning)
       return out
     }
+    if (view.kind === 'reminders') return this.reminderItems()
     const list = [...this.notes.values()].filter((m) => inView(m, view, this.tagIds))
     const sortBy = this.settings?.sortBy ?? 'updated'
     const sign = this.settings?.sortReverse ? -1 : 1
@@ -314,6 +343,35 @@ class Store {
     return out
   })
 
+  /** The Reminders list: each note once, at its next reminder (overdue ones first), soonest first. */
+  private reminderItems(): ListItem[] {
+    const out: ListItem[] = []
+    const now = new Date(this.clock)
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    const day = 86_400_000
+    const timeFormat = this.settings?.timeFormat ?? 'HH:mm'
+    const seen = new Set<string>()
+    let last = ''
+    for (const r of this.reminders) {
+      const note = this.notes.get(r.id)
+      const due = parseDue(r.due)
+      if (!note || note.deleted != null || !due || seen.has(r.id)) continue
+      seen.add(r.id)
+      const t = due.getTime()
+      const overdue = t <= now.getTime()
+      // Calendar days (a clock change makes one 23 or 25 hours long).
+      const days = Math.round((new Date(due.getFullYear(), due.getMonth(), due.getDate()).getTime() - today) / day)
+      const group = overdue ? 'Overdue' : days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : days < 7 ? 'Next 7 Days' : 'Later'
+      if (group !== last) {
+        out.push({ kind: 'header', key: `h-${group}`, label: group })
+        last = group
+      }
+      const label = reminderLabel(due, now, timeFormat)
+      out.push({ kind: 'note', key: note.id, note, snippet: r.text || null, when: { label, overdue } })
+    }
+    return out
+  }
+
   /** Note ids in list order (for keyboard navigation). */
   orderedIds = $derived(this.items.flatMap((i) => (i.kind === 'note' ? [i.note.id] : [])))
 
@@ -331,7 +389,8 @@ class Store {
     await listen<ScanProgress>('scan-progress', (p) => (this.scan = p.finished ? null : p))
     await listen<LockStatus>('lock-status', (st) => (this.lockStatus = st))
     await listen<SmartStatus>('smart-status', (st) => (this.smart = st))
-    this.refreshTags(0)
+    this.refreshTags(0) // and the reminders
+    setInterval(() => (this.clock = Date.now()), 60_000)
     void api.smartStatus().then((st) => (this.smart = st)).catch(() => {})
     await listen<AddonStatus[]>('addons-status', (st) => (this.addons = st))
     void api.addonsStatus().then((st) => (this.addons = st)).catch(() => {})
@@ -388,9 +447,12 @@ class Store {
   // -- helpers -------------------------------------------------------------------
 
   upsert(meta: NoteMeta): void {
+    const old = this.notes.get(meta.id)
     const next = new Map(this.notes)
     next.set(meta.id, meta)
     this.notes = next
+    // A reminder added, changed, ticked off or moved to Recently Deleted.
+    if (((old?.flags ?? 0) | meta.flags) & HAS_REMINDER || untrack(() => this.reminderIds.has(meta.id))) this.refreshReminders()
   }
 
   private remove(id: string): void {
@@ -398,6 +460,7 @@ class Store {
     next.delete(id)
     this.notes = next
     if (this.selectedId === id) this.selectedId = null
+    if (untrack(() => this.reminderIds.has(id))) this.refreshReminders()
   }
 
   showError(e: unknown): void {
@@ -472,7 +535,7 @@ class Store {
       if (view.kind === 'folder' && !this.folders.includes(view.path)) view = { kind: 'all' }
       const note = e.noteId ? this.notes.get(e.noteId) : undefined
       if (view.kind === 'tag') await this.loadTag(view.tag)
-      if (note && !inView(note, view, this.tagIds)) view = note.deleted != null ? { kind: 'trash' } : { kind: 'all' }
+      if (note && !inView(note, view, this.tagIds, this.reminderIds)) view = note.deleted != null ? { kind: 'trash' } : { kind: 'all' }
       this.view = view
       this.selectedId = note ? note.id : null
       this.findOpen = false
@@ -494,6 +557,62 @@ class Store {
       if (tags) this.tags = tags
       if (this.view.kind === 'tag') await this.loadTag(this.view.tag)
     }, delay)
+    this.refreshReminders(delay)
+  }
+
+  /** Reloads the reminders a moment after notes change. */
+  refreshReminders(delay = 600): void {
+    clearTimeout(this.remindersTimer)
+    this.remindersTimer = setTimeout(async () => {
+      const list = await api.listReminders().catch(() => null)
+      if (list) this.reminders = list
+    }, delay)
+  }
+
+  /** A reminder notification was clicked (or tapped): open its note. */
+  async openReminderNote(id: string): Promise<void> {
+    let m = this.notes.get(id)
+    if (!m) {
+      const snap = await this.guard(api.listNotes())
+      if (snap) this.applySnapshot(snap)
+      m = this.notes.get(id)
+    }
+    if (!m) return this.notify('That note isn’t here any more.')
+    this.settingsOpen = false
+    this.paletteOpen = false
+    this.menu = null
+    if (!inView(m, this.view, this.tagIds, this.reminderIds)) {
+      await this.leaveCurrentNote()
+      this.view = m.deleted != null ? { kind: 'trash' } : { kind: 'all' }
+    }
+    if (this.query) this.setQuery('')
+    await this.selectNote(id)
+  }
+
+  /** The editor set a reminder with its picker: on a phone, make sure it can pop up (asked once per session). */
+  reminderSet(): void {
+    this.refreshReminders()
+    if (this.info?.platform !== 'android' || !this.settings?.reminderNotifications || this.askedNotifications) return
+    this.askedNotifications = true
+    void this.ensureNotifications()
+  }
+
+  /**
+   * Android: asks for the notification permission if it isn't granted (Android
+   * 13+ shows its question at most twice); when notifications stay off, says
+   * how to turn them on. Returns whether reminders can pop up.
+   */
+  async ensureNotifications(): Promise<boolean> {
+    const p = await this.guard(api.reminderPermission(true))
+    if (!p || p.granted) return !!p?.granted
+    const open = await this.ask({
+      title: 'Turn on notifications?',
+      message:
+        'Notifications are off for Notter on this phone, so your reminders can’t pop up. In the settings that open next, turn on “Allow notifications” for Notter.',
+      confirm: 'Open Settings',
+    })
+    if (open !== null && p.canOpenSettings) await this.guard(api.openNotificationSettings())
+    return false
   }
 
   private async loadTag(tag: string): Promise<void> {
@@ -506,7 +625,7 @@ class Store {
     const id = await this.guard(api.resolveLink(title))
     if (id) {
       const m = this.notes.get(id)
-      if (m && !inView(m, this.view, this.tagIds)) {
+      if (m && !inView(m, this.view, this.tagIds, this.reminderIds)) {
         this.view = { kind: 'all' }
         if (this.query) this.setQuery('')
       }
@@ -524,7 +643,7 @@ class Store {
     const meta = await this.guard(api.createNote(folder, `# ${title}\n\n`))
     if (!meta) return
     this.upsert(meta)
-    if (this.view.kind === 'trash' || this.view.kind === 'tag') this.view = { kind: 'all' }
+    if (this.view.kind === 'trash' || this.view.kind === 'tag' || this.view.kind === 'reminders') this.view = { kind: 'all' }
     await this.selectNote(meta.id)
   }
 
@@ -745,7 +864,7 @@ class Store {
     await Promise.all(
       tags.map(async (t) => tagged.set(t, new Set((await api.notesWithTag(t).catch(() => [])) as string[]))),
     )
-    const bits: Record<string, number> = { checklist: 1, todo: 2, image: 4, link: 8, attachment: 16 }
+    const bits: Record<string, number> = { checklist: 1, todo: 2, image: 4, link: 8, attachment: 16, reminder: HAS_REMINDER }
     return {
       tagged: (t) => tagged.get(t),
       has: (id, what) => {
@@ -784,7 +903,7 @@ class Store {
     const template = folderTemplate(this.notes, this.settings, folder)
     if (template) return this.newNoteFromTemplate(template.id, folder)
     await this.leaveCurrentNote()
-    if (this.view.kind === 'trash' || this.view.kind === 'tag') this.view = { kind: 'all' }
+    if (this.view.kind === 'trash' || this.view.kind === 'tag' || this.view.kind === 'reminders') this.view = { kind: 'all' }
     if (this.query) this.setQuery('')
     const meta = await this.guard(api.createNote(folder, ''))
     if (!meta) return

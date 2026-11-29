@@ -10,6 +10,7 @@
   import LockSettings from './LockSettings.svelte'
   import TemplateSettings from './TemplateSettings.svelte'
   import { backUpAllNotes } from '../backup'
+  import ReminderSettings from './ReminderSettings.svelte'
 
   const tabs: { id: SettingsTab; label: string; icon: string }[] = [
     { id: 'general', label: 'General', icon: 'gear' },
@@ -197,6 +198,7 @@
             <button class="secondary small" onclick={() => backUpAllNotes()}><Icon name="download" size={15} /> Back Up All Notes…</button>
           </div>
         </section>
+        <ReminderSettings />
 
         <section>
           <h3>Appearance</h3>

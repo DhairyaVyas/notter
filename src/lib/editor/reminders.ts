@@ -1,0 +1,496 @@
+// Reminders (⏰ 2026-12-01 09:00) and countdowns (⏳ 2026-12-25) in the editor.
+// The syntax (the same as the Rust core's) is in whenscan.ts; nothing counts
+// in code or in the text of Markdown links, and a reminder on a checklist
+// item is done once the box is ticked.
+//
+// Shown with decorations only, so the note keeps exactly the text above.
+// Away from the caret the text is hidden and a chip shows it readably
+// ("⏰ Tue 1 Dec, 9:00", "⏳ 25 Dec · in 26 days"); with the caret next to it
+// the text shows, to edit by hand. Clicking (or tapping) a chip opens the
+// date picker to change it. /remind and /countdown (slash.ts) open the picker
+// to insert one at the caret. Chips are redrawn when a reminder becomes
+// overdue and after midnight.
+
+import './reminders.css'
+import { Extension, type Editor } from '@tiptap/core'
+import type { Node as PMNode } from '@tiptap/pm/model'
+import { Plugin, PluginKey, type EditorState, type Selection, type Transaction } from '@tiptap/pm/state'
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
+import { formatDate } from './dateformat'
+import { blockText } from './notelinks'
+import { DatePicker, placePopup, placePopupAt } from './slash-ui'
+import {
+  COUNTDOWN,
+  DEFAULT_HOUR,
+  REMINDER,
+  countdownLabel,
+  countdownText,
+  daysBetween,
+  reminderLabel,
+  reminderText,
+  scanWhen,
+  shortTimeFormat,
+  type WhenKind,
+} from './whenscan'
+
+export * from './whenscan'
+
+// ------------------------------------------------------------- decorations
+
+export interface ReminderHost {
+  options(): { weekStartsOn: 0 | 1; timeFormat: string }
+  /** A reminder was set or changed with the picker (e.g. to ask for the notification permission). */
+  onReminderSet?: () => void
+}
+
+interface WhenState {
+  set: DecorationSet
+  /** When the chips next look different (a reminder goes off, the day changes). */
+  next: number
+}
+
+export const remindersKey = new PluginKey<WhenState>('notterReminders')
+
+/** Is the textblock at `pos` the line of a ticked checklist item? */
+function inTickedItem(doc: PMNode, pos: number): boolean {
+  const $pos = doc.resolve(pos)
+  const parent = $pos.parent
+  return parent.type.name === 'taskItem' && $pos.index() === 0 && parent.attrs.checked === true
+}
+
+const nextMidnight = (now: Date) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime()
+
+function blockDecorations(
+  doc: PMNode,
+  block: PMNode,
+  pos: number,
+  host: ReminderHost,
+  now: Date,
+  next: { at: number },
+): Decoration[] {
+  const { text } = blockText(block)
+  const marks = scanWhen(text)
+  if (!marks.length) return []
+  const start = pos + 1
+  const done = inTickedItem(doc, pos)
+  const timeFormat = host.options().timeFormat
+  const out: Decoration[] = []
+  for (const m of marks) {
+    let label: string
+    let state = ''
+    let title: string
+    if (m.kind === 'reminder') {
+      label = `${REMINDER} ${reminderLabel(m.date, now, timeFormat)}`
+      const when = formatDate(m.date, `dddd D MMMM YYYY [at] ${shortTimeFormat(timeFormat)}`)
+      if (done) {
+        state = 'is-done'
+        title = `Done (was ${when})`
+      } else if (m.date.getTime() <= now.getTime()) {
+        state = 'is-overdue'
+        title = `Overdue: ${when}`
+      } else {
+        title = `Reminder: ${when}`
+        next.at = Math.min(next.at, m.date.getTime())
+      }
+    } else {
+      label = `${COUNTDOWN} ${countdownLabel(m.date, now)}`
+      const n = daysBetween(now, m.date)
+      state = n < 0 ? 'is-past' : n === 0 ? 'is-today' : ''
+      title = `Countdown to ${formatDate(m.date, 'dddd D MMMM YYYY')}`
+    }
+    const kind = m.kind
+    const from = start + m.from
+    const to = start + m.to
+    // The text itself (hidden unless the caret is next to it).
+    out.push(Decoration.inline(from, to, { class: 'notter-when-raw' }, { when: true }))
+    out.push(
+      Decoration.widget(
+        from,
+        (view, getPos) => chip(view, getPos, { kind, label, state, title }),
+        { key: `when|${kind}|${label}|${state}`, ignoreSelection: true, whenChip: true, side: -1 },
+      ),
+    )
+  }
+  return out
+}
+
+interface ChipInfo {
+  kind: WhenKind
+  label: string
+  /** is-overdue, is-done, is-past, is-today or "". */
+  state: string
+  title: string
+}
+
+/** The chip shown instead of the text. A click opens the picker (see WhenPicker). */
+function chip(view: EditorView, getPos: () => number | undefined, info: ChipInfo): HTMLElement {
+  const el = document.createElement('span')
+  el.className = `notter-when notter-when-${info.kind}${info.state ? ` ${info.state}` : ''}`
+  el.contentEditable = 'false'
+  el.setAttribute('role', 'button')
+  el.title = view.editable ? `${info.title} · click to change` : info.title
+  el.textContent = info.label
+  // Keep the caret (and, on a phone, the keyboard) where it is.
+  el.addEventListener('mousedown', (event) => event.preventDefault())
+  el.addEventListener('click', (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const pos = getPos()
+    if (pos === undefined || !view.editable) return
+    pickers.get(view)?.openAt(pos, el)
+  })
+  return el
+}
+
+function allDecorations(state: EditorState, host: ReminderHost, now: Date): WhenState {
+  const decos: Decoration[] = []
+  const next = { at: nextMidnight(now) }
+  state.doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true
+    if (!node.type.spec.code) decos.push(...blockDecorations(state.doc, node, pos, host, now, next))
+    return false
+  })
+  return { set: DecorationSet.create(state.doc, decos), next: next.at }
+}
+
+/** Ranges of the new document touched by the transaction (null: anything may have changed). */
+function changedRanges(tr: Transaction): [number, number][] | null {
+  const ranges: [number, number][] = []
+  for (let i = 0; i < tr.steps.length; i++) {
+    const step = tr.steps[i] as unknown as { from?: unknown; to?: unknown; pos?: unknown }
+    const rest = tr.mapping.slice(i)
+    if (typeof step.from === 'number' && typeof step.to === 'number') {
+      ranges.push([rest.map(step.from, -1), rest.map(step.to, 1)])
+    } else if (typeof step.pos === 'number') {
+      ranges.push([rest.map(step.pos, -1), rest.map(step.pos + 1, 1)])
+    } else return null
+  }
+  return ranges
+}
+
+/** Pickers by editor view (chips find theirs here). */
+const pickers = new WeakMap<EditorView, WhenPicker>()
+
+function decorationsPlugin(host: ReminderHost, picker: WhenPicker): Plugin<WhenState> {
+  let active: { set: DecorationSet; from: number; to: number; out: DecorationSet } | null = null
+  return new Plugin<WhenState>({
+    key: remindersKey,
+    state: {
+      init: (_config, state) => allDecorations(state, host, new Date()),
+      apply(tr, value, _old, state) {
+        if (tr.getMeta(remindersKey)?.refresh) return allDecorations(state, host, new Date())
+        if (!tr.docChanged) return value
+        const ranges = changedRanges(tr)
+        if (!ranges) return allDecorations(state, host, new Date())
+        const now = new Date()
+        const next = { at: value.next }
+        let set = value.set.map(tr.mapping, tr.doc)
+        const blocks = new Map<number, PMNode>()
+        const size = state.doc.content.size
+        for (const [from, to] of ranges) {
+          state.doc.nodesBetween(Math.max(0, from - 1), Math.min(size, to + 1), (node, pos) => {
+            if (!node.isTextblock) return true
+            blocks.set(pos, node)
+            return false
+          })
+        }
+        for (const [pos, node] of blocks) {
+          const start = pos + 1
+          set = set.remove(set.find(start, start + node.content.size))
+          if (!node.type.spec.code) set = set.add(state.doc, blockDecorations(state.doc, node, pos, host, now, next))
+        }
+        return { set, next: next.at }
+      },
+    },
+    props: {
+      decorations(state: EditorState) {
+        const { set } = remindersKey.getState(state)!
+        const { from, to } = state.selection
+        if (active && active.set === set && active.from === from && active.to === to) return active.out
+        // Next to the caret (or one character away, so arrowing in reveals it
+        // first): the text instead of the chip, to edit it.
+        const near = set.find(from - 1, to + 1, (spec) => spec.when === true)
+        let out = set
+        if (near.length) {
+          const chips = near.flatMap((d) => set.find(d.from, d.from, (spec) => spec.whenChip === true))
+          out = set.remove(chips).add(
+            state.doc,
+            near.map((d) => Decoration.inline(d.from, d.to, { class: 'notter-when-raw is-editing' })),
+          )
+        }
+        active = { set, from, to, out }
+        return out
+      },
+      handleKeyDown: (_view, event) => picker.onKeyDown(event),
+      handleDOMEvents: {
+        blur: () => {
+          picker.closeIfFromCaret()
+          return false
+        },
+      },
+    },
+    view: (view) => {
+      pickers.set(view, picker)
+      picker.attach(view)
+      // Redraw when a reminder goes off or the day changes (checked twice a
+      // minute; timers in hidden tabs may run late, that's fine).
+      const check = () => {
+        if (view.isDestroyed) return
+        const st = remindersKey.getState(view.state)
+        if (st && Date.now() >= st.next) view.dispatch(view.state.tr.setMeta(remindersKey, { refresh: true }).setMeta('addToHistory', false))
+      }
+      const timer = setInterval(check, 30_000)
+      const onVisible = () => document.visibilityState === 'visible' && check()
+      document.addEventListener('visibilitychange', onVisible)
+      return {
+        update: (v) => picker.update(v),
+        destroy: () => {
+          clearInterval(timer)
+          document.removeEventListener('visibilitychange', onVisible)
+          picker.close()
+          pickers.delete(view)
+        },
+      }
+    },
+  })
+}
+
+// ------------------------------------------------------------------- picker
+
+/** Where the picker writes: a marker to change, or the caret to insert at. */
+interface Target {
+  kind: WhenKind
+  /** The marker's text (changing one), or null (inserting at the caret). */
+  range: { from: number; to: number } | null
+  doc: PMNode
+  selection: Selection
+  /** Opened from a chip (else from the caret, with the editor focused). */
+  chip: HTMLElement | null
+}
+
+/** The date (and time) picker for reminders and countdowns. */
+class WhenPicker {
+  private view: EditorView | null = null
+  private picker: DatePicker | null = null
+  private target: Target | null = null
+  private listening = false
+
+  constructor(private host: ReminderHost) {}
+
+  attach(view: EditorView) {
+    this.view = view
+  }
+
+  /** /remind, /countdown: a new one at the caret. */
+  openNew(kind: WhenKind) {
+    const view = this.view
+    if (!view || view.isDestroyed || !view.editable) return
+    const now = new Date()
+    let initial = now
+    let hour = now.getHours() + 1
+    if (kind === 'reminder' && hour > 23) {
+      initial = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      hour = DEFAULT_HOUR
+    }
+    this.open({ kind, range: null, doc: view.state.doc, selection: view.state.selection, chip: null }, initial, hour, 0, false)
+  }
+
+  /** A click on a chip: change the marker whose widget is at `pos`. */
+  openAt(pos: number, chipEl: HTMLElement) {
+    const view = this.view
+    if (!view || view.isDestroyed || !view.editable) return
+    const $pos = view.state.doc.resolve(pos)
+    const block = $pos.parent
+    if (!block.isTextblock) return
+    const offset = $pos.parentOffset
+    const mark = scanWhen(blockText(block).text).find((m) => m.from === offset)
+    if (!mark) return
+    const start = pos - offset
+    this.open(
+      {
+        kind: mark.kind,
+        range: { from: start + mark.from, to: start + mark.to },
+        doc: view.state.doc,
+        selection: view.state.selection,
+        chip: chipEl,
+      },
+      mark.date,
+      mark.date.getHours(),
+      mark.date.getMinutes(),
+      true,
+    )
+  }
+
+  private open(target: Target, initial: Date, hour: number, minute: number, existing: boolean) {
+    this.close()
+    const view = this.view!
+    const { weekStartsOn, timeFormat } = this.host.options()
+    this.target = target
+    this.picker = new DatePicker({
+      weekStartsOn,
+      initial,
+      label: target.kind === 'reminder' ? 'Remind me on' : 'Count down to',
+      time: target.kind === 'reminder' ? { hour, minute, format: shortTimeFormat(timeFormat) } : undefined,
+      onPick: (date) => this.write(date),
+      onRemove: existing ? () => this.remove() : undefined,
+      onCancel: () => this.close(),
+    })
+    this.picker.el.classList.add(`notter-when-picker-${target.kind}`)
+    document.body.appendChild(this.picker.el)
+    this.listen(true)
+    this.reposition()
+    if (target.chip) {
+      // Opened by a click, maybe without the editor focused: a click
+      // elsewhere closes it, and the keys work too.
+      setTimeout(() => {
+        if (this.target !== target) return
+        document.addEventListener('mousedown', this.outside, true)
+        document.addEventListener('keydown', this.keys, true)
+      })
+    }
+  }
+
+  close() {
+    if (!this.picker) return
+    this.picker.destroy()
+    this.picker = null
+    this.target = null
+    this.listen(false)
+    document.removeEventListener('mousedown', this.outside, true)
+    document.removeEventListener('keydown', this.keys, true)
+  }
+
+  /** The editor lost the focus: closes a picker opened from the caret. */
+  closeIfFromCaret() {
+    if (this.target && !this.target.chip) this.close()
+  }
+
+  /**
+   * Any edit closes the picker (positions would be stale), and so does moving
+   * the caret when it was opened at the caret. (Opened from a chip, a click
+   * elsewhere closes it; a tap may move the caret on its way.)
+   */
+  update(view: EditorView) {
+    const t = this.target
+    if (t && (view.state.doc !== t.doc || (!t.chip && !view.state.selection.eq(t.selection)))) this.close()
+  }
+
+  onKeyDown(event: KeyboardEvent): boolean {
+    return this.picker ? this.picker.onKeyDown(event) : false
+  }
+
+  private outside = (event: MouseEvent) => {
+    if (this.picker && !(event.target instanceof Node && this.picker.el.contains(event.target))) this.close()
+  }
+
+  /** Keys while the editor doesn't have the focus (picker opened from a chip). */
+  private keys = (event: KeyboardEvent) => {
+    if (!this.picker || (this.view && this.view.hasFocus())) return
+    if (this.picker.onKeyDown(event)) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+  }
+
+  private write(date: Date) {
+    const view = this.view
+    const t = this.target
+    if (!view || !t || view.isDestroyed) return this.close()
+    const text = t.kind === 'reminder' ? reminderText(date) : countdownText(date)
+    this.close()
+    const { state } = view
+    let tr = state.tr
+    if (t.range) {
+      tr = tr.insertText(text, t.range.from, t.range.to)
+    } else {
+      // At the caret: apart from the words around it.
+      const { from, to, $from } = state.selection
+      const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 1), $from.parentOffset, '\n', '\n')
+      const $to = state.doc.resolve(to)
+      const after = $to.parent.textBetween($to.parentOffset, Math.min($to.parent.content.size, $to.parentOffset + 1), '\n', '\n')
+      const lead = before && !/\s/.test(before) ? ' ' : ''
+      const tail = after && !/\s/.test(after) ? ' ' : ''
+      tr = tr.insertText(lead + text + tail, from, to)
+      tr.scrollIntoView()
+    }
+    view.dispatch(tr)
+    if (!t.chip) view.focus()
+    if (t.kind === 'reminder') this.host.onReminderSet?.()
+  }
+
+  /** "Remove": deletes the marker (and a space before it). */
+  private remove() {
+    const view = this.view
+    const t = this.target
+    this.close()
+    if (!view || !t?.range || view.isDestroyed) return
+    let { from, to } = t.range
+    const $from = view.state.doc.resolve(from)
+    const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 1), $from.parentOffset, '\n', '\n')
+    if (before === ' ') from -= 1
+    else {
+      const $to = view.state.doc.resolve(to)
+      const after = $to.parent.textBetween($to.parentOffset, Math.min($to.parent.content.size, $to.parentOffset + 1), '\n', '\n')
+      if (after === ' ') to += 1
+    }
+    view.dispatch(view.state.tr.delete(from, to))
+  }
+
+  private listen(on: boolean) {
+    if (on === this.listening) return
+    this.listening = on
+    if (on) {
+      window.addEventListener('scroll', this.reposition, true)
+      window.addEventListener('resize', this.reposition)
+      window.visualViewport?.addEventListener('resize', this.reposition)
+    } else {
+      window.removeEventListener('scroll', this.reposition, true)
+      window.removeEventListener('resize', this.reposition)
+      window.visualViewport?.removeEventListener('resize', this.reposition)
+    }
+  }
+
+  private reposition = () => {
+    const view = this.view
+    const t = this.target
+    if (!view || view.isDestroyed || !this.picker || !t) return
+    if (t.chip?.isConnected) placePopupAt(this.picker.el, t.chip.getBoundingClientRect(), false)
+    else placePopup(this.picker.el, view, t.range?.from ?? t.selection.from, false)
+  }
+}
+
+// ---------------------------------------------------------------- extension
+
+export interface Reminders {
+  extension: Extension
+  /** Opens the picker to insert a reminder or countdown at the caret (/remind, /countdown). */
+  open(kind: WhenKind): void
+  /** Redraws the chips (e.g. after the time format changed). */
+  refresh(): void
+  /** Closes the picker. */
+  close(): void
+}
+
+export function createReminders(host: ReminderHost): Reminders {
+  const picker = new WhenPicker(host)
+  let editor: Editor | null = null
+  const extension = Extension.create({
+    name: 'notterReminders',
+    // With the slash menu (1100) and link popups (1050): the open picker gets
+    // Enter, the arrows and digits before the other keymaps.
+    priority: 1060,
+    addProseMirrorPlugins() {
+      editor = this.editor
+      return [decorationsPlugin(host, picker)]
+    },
+  })
+  return {
+    extension,
+    open: (kind) => picker.openNew(kind),
+    refresh: () => {
+      const view = editor?.view
+      if (view && !view.isDestroyed) view.dispatch(view.state.tr.setMeta(remindersKey, { refresh: true }).setMeta('addToHistory', false))
+    },
+    close: () => picker.close(),
+  }
+}

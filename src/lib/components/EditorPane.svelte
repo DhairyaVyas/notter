@@ -126,6 +126,7 @@
       visuals,
       onSketchRequest: () => void openSketch(null),
       onSketchEdit: (src) => void editSketch(src),
+      onReminderSet: () => store.reminderSet(),
     })
     if (folds.length) editor.setFolds(folds)
     editor.setEditable(d.deleted == null)

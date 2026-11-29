@@ -192,6 +192,23 @@
           {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
         </div>
       </li>
+      <li role="treeitem" aria-selected={isActive({ kind: 'reminders' })}>
+        <div
+          class="item"
+          class:active={isActive({ kind: 'reminders' })}
+          onclick={() => store.selectView({ kind: 'reminders' })}
+          onkeydown={(e) => e.key === 'Enter' && store.selectView({ kind: 'reminders' })}
+          role="button"
+          tabindex="0"
+          title="Notes with reminders (⏰), soonest first"
+        >
+          <span class="disclosure-space"></span>
+          <span class="icon"><Icon name="alarm" /></span>
+          <span class="label">Reminders</span>
+          <span class="badge" title="Upcoming">{store.upcomingReminders || ''}</span>
+          {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
+        </div>
+      </li>
     </ul>
 
     {#if favorites.length}
