@@ -5,7 +5,7 @@
   // filtered off the UI thread (csvSource.ts).
   import { tick, untrack } from 'svelte'
   import { api, call } from '../api'
-  import { MAX_BYTES, NOTE_TABLE, SYNC_BYTES, fileNameOf, numericColumns, tooBigMessage, type SortBy } from '../csv'
+  import { MAX_BYTES, NOTE_TABLE, SYNC_BYTES, fileNameOf, fitsInNote, numericColumns, tooBigMessage, type SortBy } from '../csv'
   import { CsvSource } from '../csvSource'
   import { store, type CsvRequest } from '../store.svelte'
   import Icon from './Icon.svelte'
@@ -236,7 +236,7 @@
     !!req && !!store.activeEditor && store.selectedId === req.noteId && store.selected?.deleted == null,
   )
   const tooWide = $derived(!!cols && cols.n > NOTE_TABLE.cols)
-  const tooLong = $derived(count > NOTE_TABLE.rows)
+  const tooLong = $derived(!!cols && !tooWide && !fitsInNote(count, cols.n))
   const canInsert = $derived.by(() => {
     void indexed
     return !!src && src.complete && !busy && !tooWide && !tooLong && editorReady
@@ -247,7 +247,9 @@
     if (tooWide)
       return `Too wide to put in a note as a table (up to ${NOTE_TABLE.cols} columns). It stays attached; open it here any time.`
     if (tooLong)
-      return `Too big to put in a note as a table (up to ${NOTE_TABLE.rows} rows). It stays attached; open it here any time.`
+      return count > NOTE_TABLE.rows
+        ? `Too big to put in a note as a table (up to ${fmt(NOTE_TABLE.rows)} rows). Filter it to fewer rows, or keep it attached and open it here any time.`
+        : `Too big to put in a note as a table (up to ${fmt(NOTE_TABLE.cells)} cells). Filter it to fewer rows, or keep it attached and open it here any time.`
     if (view && count < total) return `Inserts the ${plural(count, 'row')} shown.`
     return ''
   })

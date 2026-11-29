@@ -53,6 +53,8 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Text size, font, line width, zoom | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | Attach any file (PDF, document, …); click or tap to open it | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | CSV files: view, sort and filter big ones; small ones become a table | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| Add and delete table rows and columns (table button, right-click, `/row`, `/column`) | 0.3 | ✅ | ✅ | ✅ | ✅ table button |
+| Wide tables scroll sideways | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | Click or tap a math result to keep it (phones have no Tab key) | 0.3 | ✅ | ✅ | ✅ | ✅ |
 
 ---
@@ -110,7 +112,7 @@ Download the file for your system from the **Releases** page of this repository.
 | New note | Ctrl+N | ⌘N |
 | New folder | Ctrl+Shift+N | ⌘⇧N |
 | Find in this note | Ctrl+F | ⌘F |
-| Search all notes | Ctrl+Shift+F | ⌘⇧F |
+| Search all notes (from any folder) | Ctrl+Shift+F | ⌘⇧F |
 | Back / Forward (last notes you opened) | Alt+← / Alt+→, or the mouse's back/forward buttons | ⌘[ / ⌘] |
 | Show or hide the outline | Ctrl+Shift+O | ⌘⇧O |
 | Insert anything (date, table, checklist, your snippets) | type `/` in a note | type `/` in a note |
@@ -134,8 +136,12 @@ Download the file for your system from the **Releases** page of this repository.
 - **Where is this note?** The folder path is shown above the open note (click a part to open that folder), and
   search results show each note's folder. Both can be changed in Settings → General.
 - **Slash commands:** type `/` in a note for a menu: `/today`, `/date` (calendar), `/time`, `/datetime`,
-  `/checklist`, `/table`, `/code`, `/quote`, `/divider`, headings and more. Make your own in **Settings → Snippets**
+  `/checklist`, `/table`, `/note` (link to a note), `/code`, `/quote`, `/divider`, headings and more. Make your own in **Settings → Snippets**
   (for example `/sig` for your signature). Date and time formats are in Settings → Editor.
+- **Tables:** click the table button (or type `/table`) for a new table. With the cursor in a table, the same
+  button opens a menu to add or delete rows and columns (on a computer, right-click a cell for it too), or type
+  `/row`, `/column`, `/deleterow`, `/deletecolumn` in a cell. Tab moves to the next cell (and adds a row at the
+  end). Wide tables scroll sideways. There's no limit on columns.
 - **Outline:** the list icon at the top of a note shows its headings on the left or right (Settings → Editor).
 - **Recently Deleted** keeps deleted notes for 30 days. Open one to restore it.
 - **On a phone:** swipe a note right to pin it, left to delete it. The back gesture goes back.
@@ -145,11 +151,14 @@ Download the file for your system from the **Releases** page of this repository.
   (or click/tap the grey answer) to write a result into the note. Turn math off in Settings, or for one note in its ••• menu.
 
 ### Links, tags and search
-- **Link notes:** type `[[` and pick a note (or type a new title). Ctrl/⌘+click a link to open it. Under each note,
+- **Link notes:** type `[[` (or `/note`) and pick a note (or type a new title). Ctrl/⌘+click a link to open it. Under each note,
   **Linked from** lists the notes that link to it. Renaming a note updates the links to it.
 - **Tags:** write `#idea`, `#work/meetings` anywhere in a note. Tags appear in the sidebar; click one to see its notes.
 - **Search filters:** `in:Work`, `#idea`, `is:pinned`, `is:locked`, `has:todo`, `has:image`, `has:attachment`,
-  `edited:week`, `created:2026-11`, and `-` to exclude (`-in:Archive`). Click the search box to see them all.
+  `edited:week`, `created:2026-11`, and `-` to exclude (`-in:Archive`). Click the search box to see them all
+  (the ↓ and ↑ keys move through them, Enter picks one).
+- **Where search looks:** the search box searches the folder (or tag) that's open; "Search All Notes" under it,
+  or Ctrl+Shift+F (Mac: ⌘⇧F), searches everything.
 - **Smart search (optional):** Settings → AI → Smart search → Turn On (a one-time 31 MB download). Searches then also
   show notes with a **similar meaning** ("ideas for the trip" finds "Lisbon plans"). Runs offline on your device.
 
@@ -173,10 +182,11 @@ the tray. (On Linux the tray needs `libayatana-appindicator3`, which most deskto
 ### More
 - **Attach files:** drop any file (PDF, document…) into a note, or ••• → Attach File. It shows as a small chip:
   click (or tap) it to open the file in its usual app; Backspace removes it.
-- **CSV files (spreadsheets):** type `/csv` in a note (or Ctrl/⌘+/ → Import CSV…). A small file (up to 500
-  rows and 20 columns) becomes an editable table in the note; a bigger one is attached instead. Click (or tap)
-  an attached CSV to see it in a fast viewer: click a column name to sort, type to filter, and Insert as Table
-  to put the rows you see into the note.
+- **CSV files (spreadsheets):** drop a CSV file into a note, attach it, or type `/csv` (or Ctrl/⌘+/ → Import
+  CSV…). A file that fits (up to 500 rows, 50 columns and 10,000 cells) becomes an editable table in the note,
+  so search finds its contents; a bigger one is attached instead. Click (or tap) an attached CSV to see it in a
+  fast viewer: click a column name to sort, type to filter, and Insert as Table to put the rows you see into the
+  note.
 - **Several notes at once:** Ctrl/⌘-click or Shift-click notes in the list, then move, pin or delete them together.
 - **Favourite folders:** right-click a folder → Add to Favourites.
 - **Text size, font and line width:** Settings → Editor.

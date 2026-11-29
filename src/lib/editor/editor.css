@@ -207,18 +207,25 @@
 
 /* --------------------------------------------------------------- tables */
 
-.notter-editor table {
+/* Wide tables scroll sideways instead of being cut off. */
+.notter-editor .tableWrapper {
   margin: 0.5em 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.notter-editor table {
+  margin: 0;
   border-collapse: collapse;
   table-layout: auto;
+  /* Columns as wide as their text, up to the cap on cell paragraphs below. */
+  width: max-content;
   min-width: 40%;
-  max-width: 100%;
-  overflow: hidden;
 }
 .notter-editor th,
 .notter-editor td {
   position: relative;
-  min-width: 3em;
+  min-width: 4.5em;
   padding: 0.35em 0.6em;
   border: 1px solid var(--border);
   vertical-align: top;
@@ -231,6 +238,7 @@
 .notter-editor th > p,
 .notter-editor td > p {
   min-height: 0;
+  max-width: min(20em, 62vw);
 }
 .notter-editor .selectedCell::after {
   content: '';

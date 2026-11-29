@@ -22,6 +22,22 @@
   const noteCount = $derived(store.orderedIds.length)
   const sortLabels: Record<string, string> = { updated: 'Date Edited', created: 'Date Created', title: 'Title' }
 
+  // Recent searches and filter examples under the empty search box; the arrow
+  // keys move through them (the caret stays in the box), Enter picks one.
+  const helpOpen = $derived(searchFocused && !store.query)
+  const helpRows = $derived([
+    ...store.recentSearches.map((r) => () => store.setQuery(r)),
+    ...FILTER_HELP.map((f) => () => {
+      store.setQuery(f.example + ' ')
+      searchInput?.focus()
+    }),
+  ])
+  let helpIndex = $state(-1)
+  $effect(() => {
+    if (!helpOpen) helpIndex = -1
+  })
+  const helpId = (i: number) => `search-help-${i}`
+
   store.focusSearch = () => {
     searchInput?.focus()
     searchInput?.select()
@@ -149,6 +165,20 @@
   }
 
   function searchKey(e: KeyboardEvent) {
+    if (helpOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault()
+      const last = helpRows.length - 1
+      helpIndex = e.key === 'ArrowDown' ? Math.min(last, helpIndex + 1) : Math.max(-1, helpIndex - 1)
+      const i = helpIndex
+      queueMicrotask(() => document.getElementById(helpId(i))?.scrollIntoView({ block: 'nearest' }))
+      return
+    }
+    if (helpOpen && e.key === 'Enter' && helpIndex >= 0) {
+      e.preventDefault()
+      helpRows[helpIndex]?.()
+      helpIndex = -1
+      return
+    }
     if (e.key === 'Escape') {
       store.setQuery('')
       searchInput?.blur()
@@ -201,32 +231,45 @@
       onfocus={() => (searchFocused = true)}
       onblur={() => setTimeout(() => (searchFocused = false), 150)}
       aria-label="Search notes"
+      aria-controls={helpOpen ? 'search-help' : undefined}
+      aria-activedescendant={helpOpen && helpIndex >= 0 ? helpId(helpIndex) : undefined}
       spellcheck="false"
       autocomplete="off"
     />
     {#if store.query}
       <button class="clear" onclick={() => store.setQuery('')} aria-label="Clear search"><Icon name="x" size={14} /></button>
     {/if}
-    {#if searchFocused && !store.query}
-      <div class="search-help" role="listbox" aria-label="Recent searches and filters">
+    {#if helpOpen}
+      <div class="search-help" id="search-help" role="listbox" aria-label="Recent searches and filters">
         {#if store.recentSearches.length}
           <div class="help-head">
             <span>Recent</span>
             <button class="link-btn" onmousedown={(e) => e.preventDefault()} onclick={() => store.clearRecentSearches()}>Clear</button>
           </div>
-          {#each store.recentSearches as r (r)}
-            <button class="help-row" onmousedown={(e) => e.preventDefault()} onclick={() => store.setQuery(r)}><Icon name="search" size={13} /> {r}</button>
+          {#each store.recentSearches as r, i (r)}
+            <button
+              class="help-row"
+              class:active={helpIndex === i}
+              id={helpId(i)}
+              role="option"
+              aria-selected={helpIndex === i}
+              tabindex="-1"
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => helpRows[i]?.()}><Icon name="search" size={13} /> {r}</button>
           {/each}
         {/if}
         <div class="help-head"><span>Filters</span></div>
-        {#each FILTER_HELP as f (f.example)}
+        {#each FILTER_HELP as f, j (f.example)}
+          {@const i = store.recentSearches.length + j}
           <button
             class="help-row"
+            class:active={helpIndex === i}
+            id={helpId(i)}
+            role="option"
+            aria-selected={helpIndex === i}
+            tabindex="-1"
             onmousedown={(e) => e.preventDefault()}
-            onclick={() => {
-              store.setQuery(f.example + ' ')
-              searchInput?.focus()
-            }}
+            onclick={() => helpRows[i]?.()}
           >
             <code>{f.example}</code> <span>{f.meaning}</span>
           </button>
@@ -234,6 +277,13 @@
       </div>
     {/if}
   </div>
+
+  {#if store.query && store.view.kind !== 'all'}
+    <div class="scope">
+      <span>Only in {viewTitle(store.view)}</span>
+      <button class="link-btn" onclick={() => store.searchAllNotes()}>Search All Notes</button>
+    </div>
+  {/if}
 
   {#if store.scan}
     <div class="loading" role="status" aria-live="polite">
@@ -398,6 +448,23 @@
     cursor: pointer;
   }
 
+  .scope {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: -2px 16px 6px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+
+  .scope span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .trash-note {
     display: flex;
     align-items: center;
@@ -468,6 +535,10 @@
 
   .help-row:hover {
     background: var(--hover);
+  }
+
+  .help-row.active {
+    background: var(--accent-soft);
   }
 
   .help-row code {

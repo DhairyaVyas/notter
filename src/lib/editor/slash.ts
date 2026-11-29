@@ -17,6 +17,7 @@ import type { EditorView } from '@tiptap/pm/view'
 import { findList, listTypeOf, setBlock, toggleList, type BlockType, type ListType } from './commands'
 import { DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, formatDate, formatDateTime } from './dateformat'
 import { parseMarkdown } from './markdown'
+import { tableCommand, type TableAction } from './tables'
 import { DatePicker, SlashMenu, placePopup, type IconName } from './slash-ui'
 
 export interface Snippet {
@@ -42,7 +43,7 @@ export const DEFAULT_SLASH_OPTIONS: SlashOptions = {
   weekStartsOn: 1,
 }
 
-export type SlashGroup = 'Text' | 'Lists' | 'Insert' | 'Date & time' | 'Snippets'
+export type SlashGroup = 'Text' | 'Lists' | 'Insert' | 'Table' | 'Date & time' | 'Snippets'
 
 export interface SlashCommandInfo {
   name: string
@@ -66,6 +67,8 @@ interface SlashCommand extends SlashCommandInfo {
   /** Markdown of a user snippet. */
   snippet?: string
   needs?: 'link' | 'image' | 'csv'
+  /** Only shown with the caret in a table (adding/removing rows and columns). */
+  tableOnly?: boolean
   run: (ctx: RunContext, range: Range) => void
 }
 
@@ -122,6 +125,14 @@ const textCommand = (text: (o: SlashOptions) => string) => (ctx: RunContext, ran
     })
     .run()
 }
+
+const tableAction = (action: TableAction) => (ctx: RunContext, range: Range) => {
+  removeQuery(ctx.editor, range).run()
+  tableCommand(action)(ctx.editor.state, ctx.editor.view.dispatch)
+}
+
+const tableCmd = (name: string, label: string, icon: IconName, action: TableAction, aliases: string[] = []): SlashCommand =>
+  cmd({ name, label, group: 'Table', icon, aliases, inline: true, tableOnly: true, run: tableAction(action) })
 
 const dayOffset = (days: number) => {
   const d = new Date()
@@ -242,6 +253,18 @@ const BUILT_INS: SlashCommand[] = [
     },
   }),
   cmd({
+    name: 'note',
+    label: 'Link to note',
+    group: 'Insert',
+    icon: 'note',
+    aliases: ['notelink', 'wikilink', 'linknote', 'backlink'],
+    inline: true,
+    run: ({ editor }, range) => {
+      // "[[" opens the list of notes (notelinks.ts), as if typed.
+      removeQuery(editor, range, false).insertContent('[[').run()
+    },
+  }),
+  cmd({
     name: 'csv',
     label: 'CSV file as table',
     group: 'Insert',
@@ -253,6 +276,15 @@ const BUILT_INS: SlashCommand[] = [
       host.onCsvRequest?.()
     },
   }),
+
+  // Table (only with the caret in a table)
+  tableCmd('row', 'Add row below', 'rowBelow', 'rowBelow', ['addrow', 'rowbelow']),
+  tableCmd('rowabove', 'Add row above', 'rowAbove', 'rowAbove', ['addrowabove']),
+  tableCmd('column', 'Add column right', 'colRight', 'colRight', ['col', 'addcolumn', 'columnright']),
+  tableCmd('columnleft', 'Add column left', 'colLeft', 'colLeft', ['colleft', 'addcolumnleft']),
+  tableCmd('deleterow', 'Delete row', 'deleteRow', 'deleteRow', ['removerow']),
+  tableCmd('deletecolumn', 'Delete column', 'deleteCol', 'deleteCol', ['deletecol', 'removecolumn']),
+  tableCmd('deletetable', 'Delete table', 'deleteTable', 'deleteTable', ['removetable']),
 
   // Date & time
   cmd({
@@ -481,13 +513,14 @@ function moveToCursorMark(tr: Transaction, from: number, to: number) {
 export const slashKey = new PluginKey('notterSlash')
 const datePickerKey = new PluginKey('notterDatePicker')
 
-const inTableCell = (doc: PMNode, pos: number) => {
+/** null outside a table cell; `inHeader`: the cell is in the table's first row. */
+const tableCellAt = (doc: PMNode, pos: number): { inHeader: boolean } | null => {
   const $pos = doc.resolve(pos)
-  for (let d = $pos.depth; d > 0; d--) {
+  for (let d = $pos.depth; d > 1; d--) {
     const role = $pos.node(d).type.spec.tableRole
-    if (role === 'cell' || role === 'header_cell') return true
+    if (role === 'cell' || role === 'header_cell') return { inHeader: $pos.index(d - 2) === 0 }
   }
-  return false
+  return null
 }
 
 /** Where a "/" may open the menu: not in code, and after a space or at the start of a line. */
@@ -537,9 +570,15 @@ class SlashController {
       image: !!this.host.onImageRequest,
       csv: !!this.host.onCsvRequest,
     })
-    const usable = inTableCell(doc, pos)
-      ? commands.filter((c) => c.inline || (c.snippet !== undefined && isInlineSnippet(c.snippet, this.editor.schema)))
-      : commands
+    const cell = tableCellAt(doc, pos)
+    const usable = cell
+      ? commands.filter(
+          (c) =>
+            (c.inline || (c.snippet !== undefined && isInlineSnippet(c.snippet, this.editor.schema))) &&
+            // Markdown tables start with their one header row: nothing goes above it.
+            !(c.name === 'rowabove' && cell.inHeader),
+        )
+      : commands.filter((c) => !c.tableOnly)
     return filterCommands(usable, query)
   }
 

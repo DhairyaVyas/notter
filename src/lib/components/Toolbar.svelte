@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ActiveState, BlockType, ListType, NotterEditor } from '../editor'
   import { store } from '../store.svelte'
+  import { tableMenuItems } from '../tableMenu'
   import Icon from './Icon.svelte'
 
   let {
@@ -49,6 +50,20 @@
     }
   }
 
+  /** In a table: its menu (add/delete rows and columns); elsewhere: a new 3×3 table. */
+  function tableButton(e: MouseEvent) {
+    if (!editor) return
+    if (!active?.table) {
+      editor.insertTable(3, 3)
+      return
+    }
+    const button = e.currentTarget as HTMLElement
+    const r = button.getBoundingClientRect()
+    // At the bottom of a phone screen the menu opens upwards, above the bar.
+    const top = (button.closest('[role="toolbar"]')?.parentElement ?? button).getBoundingClientRect().top
+    store.menu = { x: r.left, y: compact ? top - 4 : r.bottom + 4, above: compact, items: tableMenuItems(editor) }
+  }
+
   function run(fn: (ed: NotterEditor) => void) {
     return () => {
       if (editor) fn(editor)
@@ -73,7 +88,13 @@
     <button class="icon-btn" class:active={active?.list === l.type} onclick={run((ed) => ed.toggleList(l.type))} aria-label={l.label} aria-pressed={active?.list === l.type} title={l.label}><Icon name={l.icon} /></button>
   {/each}
   <span class="sep"></span>
-  <button class="icon-btn" onclick={run((ed) => ed.insertTable(3, 3))} aria-label="Insert table" title="Table"><Icon name="table" /></button>
+  <button
+    class="icon-btn"
+    class:active={!!active?.table}
+    onclick={tableButton}
+    aria-label={active?.table ? 'Table options' : 'Insert table'}
+    aria-haspopup={active?.table ? 'menu' : undefined}
+    title={active?.table ? 'Table: add or delete rows and columns' : 'Table'}><Icon name="table" /></button>
   <button class="icon-btn" class:active={active?.link} onclick={onlink} aria-label="Link" title="Link"><Icon name="link" /></button>
   <button class="icon-btn" onclick={onimage} aria-label="Insert image" title="Image"><Icon name="image" /></button>
   {#if !compact}

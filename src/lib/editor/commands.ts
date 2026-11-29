@@ -5,6 +5,7 @@ import type { Editor } from '@tiptap/core'
 import { Fragment, type Node as PMNode, type NodeType, type ResolvedPos } from '@tiptap/pm/model'
 import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
+import { tableNode } from './tables'
 
 export type BlockType = 'title' | 'heading' | 'subheading' | 'body' | 'mono'
 export type ListType = 'bulleted' | 'dashed' | 'numbered' | 'checklist'
@@ -199,22 +200,35 @@ const isImageFile = (file: File) => file.type.startsWith('image/')
 
 /** Pasted/dropped files: images are shown in the note, other files (PDFs, …) become
  *  a link to the saved copy in _attachments. */
-function insertFiles(view: EditorView, files: File[], at: number | null, save: (file: File) => Promise<string | null>) {
+type AsTable = ((file: File) => Promise<string[][] | null>) | undefined
+
+function insertFiles(
+  view: EditorView,
+  files: File[],
+  at: number | null,
+  save: (file: File) => Promise<string | null>,
+  asTable: AsTable,
+) {
   const startDoc = view.state.doc
   void (async () => {
     for (const file of files) {
       let src: string | null = null
+      let rows: string[][] | null = null
       try {
-        src = await save(file)
+        // A small CSV file goes in as a table (searchable, editable); anything else is saved.
+        if (asTable && !isImageFile(file)) rows = await asTable(file)
+        if (!rows) src = await save(file)
       } catch (error) {
         console.error('[editor] saving file failed', error)
       }
-      if (!src || view.isDestroyed) continue
+      if ((!src && !rows) || view.isDestroyed) continue
       const { state } = view
       const { schema } = state
-      const content = isImageFile(file)
-        ? schema.nodes.image.create({ src })
-        : schema.nodes.attachment.create({ href: src, name: file.name || 'Attachment' })
+      const content = rows
+        ? tableNode(schema, rows)
+        : isImageFile(file)
+          ? schema.nodes.image.create({ src })
+          : schema.nodes.attachment.create({ href: src, name: file.name || 'Attachment' })
       const tr =
         at !== null && state.doc === startDoc ? state.tr.insert(at, content) : state.tr.replaceSelectionWith(content, false)
       view.dispatch(tr.scrollIntoView())
@@ -223,7 +237,10 @@ function insertFiles(view: EditorView, files: File[], at: number | null, save: (
   })()
 }
 
-export function imageFilesPlugin(getSave: () => ((file: File) => Promise<string | null>) | undefined): Plugin {
+export function imageFilesPlugin(
+  getSave: () => ((file: File) => Promise<string | null>) | undefined,
+  getAsTable: () => AsTable = () => undefined,
+): Plugin {
   return new Plugin({
     key: new PluginKey('notterImageFiles'),
     props: {
@@ -231,7 +248,7 @@ export function imageFilesPlugin(getSave: () => ((file: File) => Promise<string 
         const save = getSave()
         const files = Array.from(event.clipboardData?.files ?? [])
         if (!save || !files.length) return false
-        insertFiles(view, files, null, save)
+        insertFiles(view, files, null, save, getAsTable())
         return true
       },
       handleDrop(view, event, _slice, moved) {
@@ -240,7 +257,7 @@ export function imageFilesPlugin(getSave: () => ((file: File) => Promise<string 
         if (moved || !save || !files.length) return false
         event.preventDefault()
         const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null
-        insertFiles(view, files, at, save)
+        insertFiles(view, files, at, save, getAsTable())
         return true
       },
     },

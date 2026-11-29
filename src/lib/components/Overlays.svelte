@@ -17,7 +17,7 @@
       const r = menuEl.getBoundingClientRect()
       menuPos = {
         x: Math.min(m.x, window.innerWidth - r.width - 8),
-        y: Math.min(m.y, window.innerHeight - r.height - 8),
+        y: Math.max(8, Math.min(m.above ? m.y - r.height : m.y, window.innerHeight - r.height - 8)),
       }
       ;(menuEl.querySelector('button:not([disabled])') as HTMLElement | null)?.focus()
     })

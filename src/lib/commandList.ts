@@ -52,7 +52,7 @@ export function buildCommands(): Command[] {
       ? [{ id: 'quick-note', group: 'Notes', label: 'New Quick Note', keys: s?.captureEnabled ? shortcutKeys(s.captureShortcut, mac) : undefined, keywords: 'capture jot window shortcut anywhere', run: () => void api.captureOpen().catch((e) => store.showError(e)) }]
       : []),
     { id: 'new-folder', group: 'Notes', label: 'New Folder', keys: 'Mod+Shift+N', run: () => void store.newFolder(store.view.kind === 'folder' ? store.view.path : '') },
-    { id: 'search', group: 'Notes', label: 'Search All Notes', keys: 'Mod+Shift+F', run: () => store.focusSearch?.() },
+    { id: 'search', group: 'Notes', label: 'Search All Notes', keys: 'Mod+Shift+F', run: () => void store.searchAllNotes() },
     { id: 'find', group: 'Notes', label: 'Find in Note', keys: 'Mod+F', run: onNote(() => (store.findOpen = true)) },
     ...(live
       ? [

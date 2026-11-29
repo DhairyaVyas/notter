@@ -14,7 +14,7 @@
 import './editor.css'
 import { Editor, Extension } from '@tiptap/core'
 import { redoDepth, undoDepth } from '@tiptap/pm/history'
-import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
+import { Fragment, Slice } from '@tiptap/pm/model'
 import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state'
 import {
   blockTypeOf,
@@ -36,6 +36,7 @@ import { createNoteLinks, type NoteLinkOptions } from './notelinks'
 import { extractOutline, headingDOM, sameOutline, scrollToTop, type OutlineItem } from './outline'
 import { progressiveSelectAll, type SelectAllMode } from './selectall'
 import { createSlash, DEFAULT_SLASH_OPTIONS, type SlashOptions } from './slash'
+import { selectCellAt, tableCommand, tableInfo, tableNode, type TableAction, type TableInfo } from './tables'
 
 export { markdownRoundTrip } from './markdown'
 export type { BlockType, ListType } from './commands'
@@ -50,6 +51,7 @@ export {
 export { DEFAULT_SLASH_OPTIONS, slashCommandList } from './slash'
 export type { SlashCommandInfo, SlashGroup, SlashOptions, Snippet } from './slash'
 export type { OutlineItem } from './outline'
+export type { TableAction, TableInfo } from './tables'
 export type { SelectAllMode } from './selectall'
 export type { NoteLinkOptions, NoteSuggestion } from './notelinks'
 // Keys for matching note titles and tags exactly like the core does
@@ -66,6 +68,8 @@ export interface EditorOptions {
   onChange: () => void
   /** Paste/drop of an image file: save it and return the relative src to store, or null. */
   onImageFile?: (file: File) => Promise<string | null>
+  /** Paste/drop of a file: rows to put in the note as a table instead of attaching it (a small CSV file), or null. */
+  fileAsTable?: (file: File) => Promise<string[][] | null>
   /** Ctrl/Cmd+click on a link, or a click on an attachment chip (with its shown name). */
   openLink?: (href: string, name?: string) => void
   evaluateMath?: EvaluateMath
@@ -102,6 +106,8 @@ export interface ActiveState {
   strike: boolean
   list: ListType | null
   link: boolean
+  /** Set when the caret is in a table. */
+  table: TableInfo | null
   canUndo: boolean
   canRedo: boolean
 }
@@ -123,6 +129,10 @@ export interface NotterEditor {
    */
   /** `afterAttachment`: put the table below the line holding the attachment chip with this href (else at the caret). */
   insertTableData(rows: string[][], header?: boolean, afterAttachment?: string): void
+  /** Adds or removes a row or column (or the whole table) where the caret is; false if it can't be done there. */
+  tableAction(action: TableAction): boolean
+  /** For a right-click at (x, y): if it's in a table cell, puts the caret there and returns true. */
+  selectCellAt(x: number, y: number): boolean
   /** null removes the link. */
   setLink(href: string | null): void
   insertImage(src: string): void
@@ -209,7 +219,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       return [
         findPlugin(),
         ...(opts.evaluateMath ? [mathPlugin(opts.evaluateMath, () => mathEnabled)] : []),
-        imageFilesPlugin(() => opts.onImageFile),
+        imageFilesPlugin(() => opts.onImageFile, () => opts.fileAsTable),
         linkClickPlugin(() => opts.openLink),
         attachmentClickPlugin(() => opts.openLink),
       ]
@@ -309,26 +319,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     },
     insertTableData: (rows, header = true, afterAttachment) => {
       if (!rows.length || !editor.isEditable) return
-      const { schema } = editor.state
-      const width = Math.max(1, ...rows.map((r) => r.length))
-      const cell = (type: 'tableHeader' | 'tableCell', text = '') => {
-        const inline: PMNode[] = []
-        text
-          .replace(/\r\n?/g, '\n')
-          .trim()
-          .split('\n')
-          .forEach((line, i) => {
-            if (i > 0) inline.push(schema.nodes.hardBreak.create())
-            if (line.trim()) inline.push(schema.text(line.trim()))
-          })
-        return schema.nodes[type].create(null, schema.nodes.paragraph.create(null, inline))
-      }
-      const row = (type: 'tableHeader' | 'tableCell', cells: string[]) =>
-        schema.nodes.tableRow.create(null, Array.from({ length: width }, (_, i) => cell(type, cells[i])))
-      const table = schema.nodes.table.create(null, [
-        row('tableHeader', header ? rows[0] : []),
-        ...(header ? rows.slice(1) : rows).map((r) => row('tableCell', r)),
-      ])
+      const table = tableNode(editor.state.schema, rows, header)
       editor
         .chain()
         .focus()
@@ -350,6 +341,13 @@ export function createEditor(opts: EditorOptions): NotterEditor {
         })
         .run()
     },
+    tableAction: (action) => {
+      if (!editor.isEditable) return false
+      const done = tableCommand(action)(editor.state, editor.view.dispatch)
+      editor.view.focus()
+      return done
+    },
+    selectCellAt: (x, y) => selectCellAt(editor.view, x, y),
     setLink: (href) => {
       const chain = editor.chain().focus()
       if (!href) {
@@ -388,6 +386,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
         strike: editor.isActive('strike'),
         list: list ? listTypeOf(list.node) : null,
         link: editor.isActive('link'),
+        table: tableInfo(state),
         canUndo: undoDepth(state) > 0,
         canRedo: redoDepth(state) > 0,
       }

@@ -540,3 +540,105 @@ describe('slash commands from the command list', () => {
     expect(editor.runSlash('no-such-command')).toBe(false)
   })
 })
+
+describe('table rows and columns', () => {
+  const TABLE = '| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n'
+
+  it('adds rows and columns where the caret is, moving it into the new cells', () => {
+    const { editor, view } = mount(TABLE)
+    select(view, '1', { atEnd: true })
+    expect(editor.active().table).toEqual({ inHeader: false, rows: 3, cols: 2 })
+    expect(editor.tableAction('colRight')).toBe(true)
+    typeText(view, 'x')
+    expect(editor.tableAction('rowBelow')).toBe(true)
+    typeText(view, 'y')
+    expect(editor.tableAction('rowAbove')).toBe(true)
+    typeText(view, 'z')
+    expect(editor.tableAction('colLeft')).toBe(true)
+    typeText(view, 'w')
+    expect(editor.getMarkdown()).toBe(
+      [
+        '| A |  |  | B |',
+        '| --- | --- | --- | --- |',
+        '| 1 |  | x | 2 |',
+        '|  | w | z |  |',
+        '|  |  | y |  |',
+        '| 3 |  |  | 4 |',
+        '',
+      ].join('\n'),
+    )
+  })
+
+  it('never puts a row above the header; deleting the header makes the next row the header', () => {
+    const { editor, view } = mount(TABLE)
+    select(view, 'A', { atEnd: true })
+    expect(editor.active().table?.inHeader).toBe(true)
+    expect(editor.tableAction('rowAbove')).toBe(false)
+    expect(editor.tableAction('deleteRow')).toBe(true)
+    expect(editor.getMarkdown()).toBe('| 1 | 2 |\n| --- | --- |\n| 3 | 4 |\n')
+    const table = view.state.doc.firstChild!
+    expect(table.child(0).child(0).type.name).toBe('tableHeader')
+    expect(table.child(1).child(0).type.name).toBe('tableCell')
+  })
+
+  it('deletes columns, and the whole table with its last row or column', () => {
+    const { editor, view } = mount(`Before\n\n${TABLE}\nAfter\n`)
+    select(view, '2', { atEnd: true })
+    expect(editor.tableAction('deleteCol')).toBe(true)
+    expect(editor.getMarkdown()).toBe('Before\n\n| A |\n| --- |\n| 1 |\n| 3 |\n\nAfter\n')
+    select(view, '1', { atEnd: true })
+    expect(editor.tableAction('deleteCol')).toBe(true)
+    expect(editor.getMarkdown()).toBe('Before\n\nAfter\n')
+    expect(editor.active().table).toBeNull()
+    expect(editor.tableAction('rowBelow')).toBe(false)
+  })
+
+  it('has slash commands that only show up in a table', () => {
+    const { editor, view } = mount(`Text\n\n${TABLE}`)
+    select(view, 'Text', { atEnd: true })
+    expect(editor.runSlash('column')).toBe(false)
+    select(view, '4', { atEnd: true })
+    expect(editor.runSlash('column')).toBe(true)
+    expect(editor.runSlash('deletetable')).toBe(true)
+    expect(editor.getMarkdown()).toBe('Text\n')
+  })
+
+  it('"/note" starts a [[link]]', () => {
+    const suggestNotes = vi.fn(() => [{ title: 'Budget', folder: '' }])
+    const { editor, view } = mount('See\n', { suggestNotes })
+    select(view, 'See', { atEnd: true })
+    expect(editor.runSlash('note')).toBe(true)
+    expect(view.state.doc.textContent).toBe('See[[')
+    expect(suggestNotes).toHaveBeenCalled()
+  })
+})
+
+describe('pasting or dropping a CSV file', () => {
+  const paste = (view: EditorView, files: File[]) =>
+    view.someProp('handlePaste', (f) => f(view, { clipboardData: { files } } as unknown as ClipboardEvent, Slice.empty))
+
+  it('puts a small CSV file in as a table; other files are attached', async () => {
+    const saved: string[] = []
+    const onImageFile = vi.fn(async (f: File) => (saved.push(f.name), `_attachments/${f.name}`))
+    const fileAsTable = vi.fn(async (f: File) => (f.name.endsWith('.csv') ? [['a', 'b'], ['1', '2']] : null))
+    const { editor, view } = mount('Data\n', { onImageFile, fileAsTable })
+    select(view, 'Data', { atEnd: true })
+    expect(paste(view, [new File(['a,b\n1,2'], 'small.csv')])).toBe(true)
+    await flush()
+    expect(saved).toEqual([])
+    expect(editor.getMarkdown()).toContain('| a | b |\n| --- | --- |\n| 1 | 2 |')
+    paste(view, [new File(['%PDF'], 'report.pdf')])
+    await flush()
+    expect(saved).toEqual(['report.pdf'])
+    expect(editor.getMarkdown()).toContain('[report.pdf](_attachments/report.pdf)')
+  })
+
+  it('attaches a CSV file that is too big for a table', async () => {
+    const onImageFile = vi.fn(async (f: File) => `_attachments/${f.name}`)
+    const { editor, view } = mount('Data\n', { onImageFile, fileAsTable: async () => null })
+    select(view, 'Data', { atEnd: true })
+    paste(view, [new File(['a,b'], 'big.csv')])
+    await flush()
+    expect(editor.getMarkdown()).toContain('[big.csv](_attachments/big.csv)')
+  })
+})

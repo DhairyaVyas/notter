@@ -170,7 +170,8 @@ class Store {
   /** Ids changed by something other than this window (other program, sync). */
   externalChanges = $state.raw<{ ids: Set<string>; seq: number }>({ ids: new Set(), seq: 0 })
   toast = $state<{ text: string; seq: number } | null>(null)
-  menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  /** `above`: the menu's bottom edge goes at y (for buttons at the bottom of the screen). */
+  menu = $state<{ x: number; y: number; above?: boolean; items: MenuItem[] } | null>(null)
   dialog = $state<DialogRequest | null>(null)
   /** Note(s) the "Move to…" picker is open for. */
   moveTarget = $state<string | string[] | null>(null)
@@ -514,6 +515,27 @@ class Store {
     this.upsert(meta)
     if (this.view.kind === 'trash' || this.view.kind === 'tag') this.view = { kind: 'all' }
     await this.selectNote(meta.id)
+  }
+
+  /**
+   * Ctrl+Shift+F and "Search All Notes": the search box, searching every note
+   * whichever folder or tag was open (the open note stays open).
+   */
+  async searchAllNotes(): Promise<void> {
+    if (this.view.kind !== 'all') {
+      const open = this.selectedId ? this.notes.get(this.selectedId) : undefined
+      if (open && open.deleted == null) {
+        this.clearMulti()
+        this.view = { kind: 'all' }
+        if (this.query) void this.runSearch(this.query)
+      } else {
+        await this.selectView({ kind: 'all' })
+      }
+    }
+    if (this.narrow) this.pane = 'list'
+    if (this.settings?.listCollapsed) void this.updateSettings({ listCollapsed: false })
+    await tick()
+    this.focusSearch?.()
   }
 
   async selectView(view: View): Promise<void> {

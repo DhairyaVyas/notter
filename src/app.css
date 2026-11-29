@@ -273,12 +273,20 @@ select:focus {
     --field: #f2f2f2;
     color-scheme: light;
   }
+  html {
+    /* Print colours as on screen: ticked circles, table headers, highlights. */
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
   html,
   body,
   #app {
     height: auto !important;
     overflow: visible !important;
     background: #fff !important;
+  }
+  .notter-editor .tableWrapper {
+    overflow: visible !important;
   }
   .sidebar-col,
   .list-col,

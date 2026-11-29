@@ -202,9 +202,7 @@
       void store.newNote()
     } else if (key === 'f' && e.shiftKey) {
       e.preventDefault()
-      if (store.narrow) store.pane = 'list'
-      if (store.settings?.listCollapsed) void store.updateSettings({ listCollapsed: false })
-      void tick().then(() => store.focusSearch?.())
+      void store.searchAllNotes()
     } else if (key === 'f') {
       e.preventDefault()
       if (store.selectedId) store.findOpen = true

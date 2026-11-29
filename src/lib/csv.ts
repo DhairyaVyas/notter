@@ -14,8 +14,15 @@
 export const MAX_BYTES = 200 * 1024 * 1024
 /** Up to this size everything runs on the UI thread (a few milliseconds). */
 export const SYNC_BYTES = 1024 * 1024
-/** What fits in a note as a table: data rows (after the header row) and columns. */
-export const NOTE_TABLE = { rows: 500, cols: 20 }
+/**
+ * What fits in a note as a table: data rows (after the header row), columns,
+ * and cells in all (typing in a bigger table gets sluggish).
+ */
+export const NOTE_TABLE = { rows: 500, cols: 50, cells: 10_000 }
+
+/** Whether a table of `rows` data rows (plus the header) and `cols` columns fits in a note. */
+export const fitsInNote = (rows: number, cols: number) =>
+  rows <= NOTE_TABLE.rows && cols <= NOTE_TABLE.cols && (rows + 1) * cols <= NOTE_TABLE.cells
 
 export type Delimiter = ',' | ';' | '\t' | '|'
 const DELIMITERS: Delimiter[] = [',', ';', '\t', '|']
@@ -243,7 +250,7 @@ export function fieldAt(text: string, start: number, delimiter: string, col: num
 /** Rows (header first) as cells, padded to the same length; null when it doesn't fit NOTE_TABLE. */
 export function tableForNote(text: string, delimiter: string): string[][] | null {
   const index = indexRows(text, delimiter, NOTE_TABLE.rows + 2)
-  if (!index.complete || index.rows - 1 > NOTE_TABLE.rows || index.cols > NOTE_TABLE.cols || !index.rows) return null
+  if (!index.complete || !index.rows || !fitsInNote(index.rows - 1, index.cols)) return null
   const out: string[][] = []
   for (let r = 0; r < index.rows; r++) {
     const cells = parseRow(text, index.starts[r], delimiter)

@@ -91,11 +91,21 @@ export async function exportNote(id: string, ext: 'md' | 'txt' | 'html'): Promis
   }
 }
 
+let appTitle: string | null = null
+
 /** Prints the open note (the print dialog also offers "Save as PDF"). */
 export async function printNote(id: string): Promise<void> {
   try {
     if (store.selectedId !== id) await store.selectNote(id)
     await store.flushEditor?.()
+    // The page title is the print header and the PDF's suggested file name.
+    appTitle ??= document.title
+    const restore = () => {
+      document.title = appTitle ?? document.title
+      window.removeEventListener('afterprint', restore)
+    }
+    window.addEventListener('afterprint', restore)
+    document.title = store.notes.get(id)?.title.trim() || 'Note'
     // Give the editor a moment to show the note.
     await new Promise((r) => setTimeout(r, 150))
     if (isTauri) await call('print_page')

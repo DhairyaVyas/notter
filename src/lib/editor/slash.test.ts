@@ -75,7 +75,7 @@ describe('filtering', () => {
     typeText(view, 'li')
     await flush()
     // name/alias prefixes (link, line), then label words (… list), then substrings (checklist)
-    expect(labels()).toEqual(['Divider', 'Link', 'Bulleted list', 'Dashed list', 'Numbered list', 'Checklist'])
+    expect(labels()).toEqual(['Divider', 'Link', 'Link to note', 'Bulleted list', 'Dashed list', 'Numbered list', 'Checklist'])
     expect(document.querySelectorAll('.notter-slash-group')).toHaveLength(0)
 
     typeText(view, 'st')
@@ -222,12 +222,35 @@ describe('when the menu opens', () => {
     expect(menu()).toBeNull()
   })
 
+  it('has no "Add row above" in the header row', async () => {
+    const { view } = mount('| a | b |\n| --- | --- |\n| 1 | 2 |\n')
+    select(view, 'a', { atEnd: true })
+    typeText(view, ' /row')
+    await flush()
+    expect(labels()).toEqual(['Add row below', 'Delete row', 'Tomorrow'])
+  })
+
   it('offers only inline commands in a table cell', async () => {
     const { view, editor } = mount('| a | b |\n| --- | --- |\n| 1 | 2 |\n', { slash: slash({ snippets: [{ trigger: 'list', text: '- x' }] }) })
     select(view, '1', { atEnd: true })
     typeText(view, ' /')
     await flush()
-    expect(labels()).toEqual(['Today', 'Pick a date…', 'Current time', 'Date and time', 'Tomorrow', 'Yesterday'])
+    expect(labels()).toEqual([
+      'Link to note',
+      'Add row below',
+      'Add row above',
+      'Add column right',
+      'Add column left',
+      'Delete row',
+      'Delete column',
+      'Delete table',
+      'Today',
+      'Pick a date…',
+      'Current time',
+      'Date and time',
+      'Tomorrow',
+      'Yesterday',
+    ])
     key(view, { key: 'Escape' })
     expect(editor.getMarkdown()).toBe('| a | b |\n| --- | --- |\n| 1 / | 2 |\n')
   })

@@ -180,7 +180,12 @@ describe('tables for notes', () => {
     ])
     expect(tableForNote(`h\n${'x\n'.repeat(500)}`, ',')?.length).toBe(501)
     expect(tableForNote(`h\n${'x\n'.repeat(501)}`, ',')).toBeNull()
-    expect(tableForNote(`${Array.from({ length: 21 }, (_, i) => i).join(',')}\n`, ',')).toBeNull()
+    const row = (n: number) => Array.from({ length: n }, (_, i) => i).join(',')
+    expect(tableForNote(`${row(50)}\n`, ',')?.[0].length).toBe(50)
+    expect(tableForNote(`${row(51)}\n`, ',')).toBeNull()
+    // 10,000 cells at most, header included: 200 rows × 50 columns fits, 201 rows don't.
+    expect(tableForNote(`${row(50)}\n${`${row(50)}\n`.repeat(199)}`, ',')?.length).toBe(200)
+    expect(tableForNote(`${row(50)}\n${`${row(50)}\n`.repeat(200)}`, ',')).toBeNull()
   })
 })
 

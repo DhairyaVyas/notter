@@ -10,6 +10,7 @@
   import Icon from './Icon.svelte'
   import Outline from './Outline.svelte'
   import Toolbar from './Toolbar.svelte'
+  import { tableMenuItems } from '../tableMenu'
 
   let host: HTMLDivElement | undefined = $state()
   let scroller: HTMLDivElement | undefined = $state()
@@ -96,7 +97,8 @@
       resolveImage,
       onChange,
       onImageFile,
-      openLink: (href) => void openLink(href),
+      fileAsTable: (f) => (isCsvName(f.name) ? csvAsTable(f) : Promise.resolve(null)),
+      openLink: (href, name) => void openLink(href, name),
       evaluateMath: (lines) => call<{ line: number; result: string }[]>('math_eval', { lines }),
       mathEnabled: mathOn,
       placeholder: 'Start writing… (type / for commands)',
@@ -116,7 +118,17 @@
     })
     editor.setEditable(d.deleted == null)
     store.activeEditor = editor
-    unsubSelection = editor.onSelectionUpdate(() => (active = editor?.active() ?? null))
+    // After the current update: an editor blur while Svelte removes elements
+    // (e.g. switching folders) must not change state in the middle of it.
+    let pending = false
+    unsubSelection = editor.onSelectionUpdate(() => {
+      if (pending) return
+      pending = true
+      queueMicrotask(() => {
+        pending = false
+        active = editor?.active() ?? null
+      })
+    })
     active = editor.active()
     applyHighlight()
     scroller?.scrollTo({ top: 0 })
@@ -360,6 +372,14 @@
     }
   }
 
+  /** A CSV/TSV file small enough for a table in the note: its rows; otherwise null (it gets attached). */
+  async function csvAsTable(f: File): Promise<string[][] | null> {
+    if (f.size > SYNC_BYTES) return null
+    const { text } = decode(new Uint8Array(await f.arrayBuffer()))
+    if (!text.trim() || looksBinary(text)) return null
+    return tableForNote(text, detectDelimiter(text, f.name))
+  }
+
   /** "Import CSV…": a file that fits becomes a table in the note; a bigger one is attached and opened in the viewer. */
   function importCsv() {
     const input = document.createElement('input')
@@ -396,6 +416,15 @@
   }
   store.importCsv = importCsv
 
+  /** Right-click in a table: add or delete rows and columns. Elsewhere the usual menu (spelling, copy, paste). */
+  function editorMenu(e: MouseEvent) {
+    // Phones: a long press selects text; the table menu is on the toolbar's table button.
+    if (!editor || readOnly || store.info?.platform === 'android') return
+    if (!editor.selectCellAt(e.clientX, e.clientY)) return
+    e.preventDefault()
+    store.menu = { x: e.clientX, y: e.clientY, items: tableMenuItems(editor) }
+  }
+
   /** Attach any file (PDF, document, …) to the open note. */
   async function pickFile() {
     const input = document.createElement('input')
@@ -403,6 +432,12 @@
     input.onchange = async () => {
       const f = input.files?.[0]
       if (!f) return
+      // A small CSV file goes in as a table, like "Import CSV…".
+      const rows = isCsvName(f.name) ? await csvAsTable(f).catch(() => null) : null
+      if (rows) {
+        editor?.insertTableData(rows)
+        return
+      }
       const src = await onImageFile(f)
       if (!src) return
       if (f.type.startsWith('image/')) editor?.insertImage(src)
@@ -668,7 +703,8 @@
         {/if}
       </form>
     {/if}
-    <div class="host" class:hidden={!meta || lockedId === meta.id} bind:this={host}></div>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="host" class:hidden={!meta || lockedId === meta.id} bind:this={host} oncontextmenu={editorMenu}></div>
     {#if meta && backlinks.length && lockedId !== meta.id}
       <section class="backlinks" aria-label="Linked from">
         <h3><Icon name="link" size={14} /> Linked from {backlinks.length} note{backlinks.length === 1 ? '' : 's'}</h3>
