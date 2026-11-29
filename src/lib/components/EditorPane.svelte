@@ -347,11 +347,11 @@
     }
   }
 
-  /** Web links open in the browser; links to files in the notes folder open in their app. */
-  async function openLink(href: string) {
+  /** Web links open in the browser; links to files in the notes folder (attachments) open in their app. */
+  async function openLink(href: string, name?: string) {
     try {
       if (/^[a-z][a-z0-9+.-]*:/i.test(href)) await openExternal(href)
-      else if (doc) await call('open_attachment', { id: doc.id, href })
+      else if (doc) await call('open_attachment', { id: doc.id, href, name: name ?? null })
     } catch (e) {
       store.showError(e)
     }

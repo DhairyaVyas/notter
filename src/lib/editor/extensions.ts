@@ -139,6 +139,72 @@ const NotterTableCell = TableCell.extend({
   },
 })
 
+/** The file name at the end of a link: "../_attachments/x%20y.pdf" -> "x y.pdf". */
+export function hrefFileName(href: string): string {
+  const last = href.split(/[?#]/)[0].split('/').pop() ?? ''
+  try {
+    return decodeURIComponent(last)
+  } catch {
+    return last
+  }
+}
+
+/**
+ * A file attached to the note (PDF, document, spreadsheet, …): one chip that
+ * opens the file when clicked and is deleted as a whole. Saved as an ordinary
+ * Markdown link, "[report.pdf](../_attachments/….pdf)" (see isAttachmentHref).
+ */
+export const Attachment = Node.create({
+  name: 'attachment',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      href: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-href') ?? '',
+        renderHTML: (attrs) => ({ 'data-href': attrs.href }),
+      },
+      name: {
+        default: '',
+        parseHTML: (el) => el.textContent ?? '',
+        renderHTML: () => ({}),
+      },
+      // The Markdown link title, if the file had one.
+      title: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-title'),
+        renderHTML: (attrs) => (attrs.title ? { 'data-title': attrs.title } : {}),
+      },
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'span[data-attachment]' }]
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    const href = String(node.attrs.href ?? '')
+    const extOf = (s: string) => /\.([a-z0-9]{1,8})$/i.exec(s)?.[1].toLowerCase()
+    const ext = extOf(href.split(/[?#]/)[0]) ?? extOf(String(node.attrs.name ?? '')) ?? ''
+    return [
+      'span',
+      mergeAttributes(HTMLAttributes, {
+        'data-attachment': '',
+        'data-ext': ext,
+        class: 'attachment-chip',
+        contenteditable: 'false',
+        role: 'link',
+      }),
+      String(node.attrs.name || hrefFileName(href) || 'Attachment'),
+    ]
+  },
+  renderText({ node }) {
+    return String(node.attrs.name || hrefFileName(String(node.attrs.href ?? '')))
+  },
+})
+
 /** Image stored with its Markdown src; displayed through `resolveImage`. */
 const NotterImage = Image.extend<ImageOptions & { resolveImage: (src: string) => string }>({
   addOptions() {
@@ -292,6 +358,7 @@ export function createExtensions(options: ExtensionOptions = {}): AnyExtension[]
     NotterTableHeader,
     NotterTableCell,
     NotterImage.configure({ inline: true, allowBase64: true, resolveImage: options.resolveImage ?? ((src) => src) }),
+    Attachment,
     HtmlInline,
     HtmlBlock,
     JoinAdjacentLists,

@@ -596,7 +596,55 @@
   }
 }
 
-/* Links to attached files (PDFs, documents, …) look like small file chips. */
+/* Attached files (PDFs, documents, …): a chip that opens the file when clicked. */
+.notter-editor .attachment-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 8px 1px 6px;
+  border-radius: 7px;
+  background: var(--editor-tint);
+  color: var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.notter-editor .attachment-chip:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--editor-tint));
+}
+
+.notter-editor .attachment-chip.ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.notter-editor .attachment-chip::before {
+  content: '';
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  margin-right: 5px;
+  vertical-align: -0.12em;
+  background: currentColor;
+  -webkit-mask: var(--chip-icon) center / contain no-repeat;
+  mask: var(--chip-icon) center / contain no-repeat;
+  --chip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9'/%3E%3C/svg%3E");
+}
+
+/* A page for documents, a grid for spreadsheets. */
+.notter-editor .attachment-chip:is([data-ext='pdf'], [data-ext='doc'], [data-ext='docx'], [data-ext='txt'], [data-ext='rtf'], [data-ext='odt'], [data-ext='pages'])::before {
+  --chip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5M9 13h6M9 17h6'/%3E%3C/svg%3E");
+}
+
+.notter-editor .attachment-chip:is([data-ext='csv'], [data-ext='tsv'], [data-ext='xls'], [data-ext='xlsx'], [data-ext='ods'], [data-ext='numbers'])::before {
+  --chip-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='16' rx='2'/%3E%3Cpath d='M3 10h18M3 15h18M9 4v16'/%3E%3C/svg%3E");
+}
+
+/* Links to attached files with formatted text stay links, styled like chips. */
 .notter-editor a[href*='_attachments/'] {
   padding: 1px 6px 1px 4px;
   border-radius: 6px;

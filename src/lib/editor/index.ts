@@ -20,6 +20,7 @@ import {
   blockTypeOf,
   findList,
   imageFilesPlugin,
+  attachmentClickPlugin,
   linkClickPlugin,
   listTypeOf,
   setBlock,
@@ -65,8 +66,8 @@ export interface EditorOptions {
   onChange: () => void
   /** Paste/drop of an image file: save it and return the relative src to store, or null. */
   onImageFile?: (file: File) => Promise<string | null>
-  /** Ctrl/Cmd+click on a link. */
-  openLink?: (href: string) => void
+  /** Ctrl/Cmd+click on a link, or a click on an attachment chip (with its shown name). */
+  openLink?: (href: string, name?: string) => void
   evaluateMath?: EvaluateMath
   mathEnabled?: boolean
   placeholder?: string
@@ -138,6 +139,8 @@ export interface NotterEditor {
   setSelectAllMode(m: SelectAllMode): void
   /** Inserts plain text at the caret (replacing the selection), e.g. today's date. */
   insertText(text: string): void
+  /** Runs a slash command (e.g. "image", "date") at the caret; false if it isn't available there. */
+  runSlash(name: string): boolean
   /** Title, Heading and Subheading lines (h1-h3) in document order; empty ones are skipped. */
   outline(): OutlineItem[]
   /** Called when the outline changes (headings added, removed, renamed or moved). Returns unsubscribe. */
@@ -197,6 +200,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
         ...(opts.evaluateMath ? [mathPlugin(opts.evaluateMath, () => mathEnabled)] : []),
         imageFilesPlugin(() => opts.onImageFile),
         linkClickPlugin(() => opts.openLink),
+        attachmentClickPlugin(() => opts.openLink),
       ]
     },
   })
@@ -309,10 +313,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       editor
         .chain()
         .focus()
-        .insertContent([
-          { type: 'text', text: name || 'Attachment', marks: [{ type: 'link', attrs: { href } }] },
-          { type: 'text', text: ' ' },
-        ])
+        .insertContent({ type: 'attachment', attrs: { href, name: name || 'Attachment' } })
         .run()
     },
     undo: () => {
@@ -375,6 +376,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     setSelectAllMode: (m) => {
       selectAllMode = m === 'all' ? 'all' : 'progressive'
     },
+    runSlash: (name) => slash.run(name),
     insertText: (text) => {
       if (!text || !editor.isEditable) return
       const lines = text.replace(/\r\n?/g, '\n').split('\n')

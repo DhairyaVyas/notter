@@ -3,7 +3,7 @@
 
 import type { Editor } from '@tiptap/core'
 import { Fragment, type Node as PMNode, type NodeType, type ResolvedPos } from '@tiptap/pm/model'
-import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 
 export type BlockType = 'title' | 'heading' | 'subheading' | 'body' | 'mono'
@@ -214,13 +214,9 @@ function insertFiles(view: EditorView, files: File[], at: number | null, save: (
       const { schema } = state
       const content = isImageFile(file)
         ? schema.nodes.image.create({ src })
-        : schema.text(file.name || 'Attachment', [schema.marks.link.create({ href: src })])
+        : schema.nodes.attachment.create({ href: src, name: file.name || 'Attachment' })
       const tr =
-        at !== null && state.doc === startDoc
-          ? state.tr.insert(at, content)
-          : isImageFile(file)
-            ? state.tr.replaceSelectionWith(content, false)
-            : state.tr.replaceSelectionWith(content, false).insertText(' ')
+        at !== null && state.doc === startDoc ? state.tr.insert(at, content) : state.tr.replaceSelectionWith(content, false)
       view.dispatch(tr.scrollIntoView())
       at = null
     }
@@ -245,6 +241,42 @@ export function imageFilesPlugin(getSave: () => ((file: File) => Promise<string 
         event.preventDefault()
         const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null
         insertFiles(view, files, at, save)
+        return true
+      },
+    },
+  })
+}
+
+/** A click or tap on an attachment chip opens the file (the chip has no text to edit). */
+export function attachmentClickPlugin(getOpen: () => ((href: string, name?: string) => void) | undefined): Plugin {
+  return new Plugin({
+    key: new PluginKey('notterAttachmentClick'),
+    props: {
+      handleClickOn(_view, _pos, node, _nodePos, event, direct) {
+        if (!direct || node.type.name !== 'attachment' || event.button !== 0 || event.shiftKey) return false
+        const open = getOpen()
+        if (!open) return false
+        open(String(node.attrs.href ?? ''), String(node.attrs.name ?? '') || undefined)
+        return true
+      },
+      handleKeyDown(view, event) {
+        const { selection } = view.state
+        // Backspace/Delete next to a chip removes the whole chip (browsers, and
+        // Android keyboards in particular, don't do this reliably on their own).
+        const back = event.key === 'Backspace'
+        if ((back || event.key === 'Delete') && selection.empty && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          const $pos = selection.$from
+          const node = back ? $pos.nodeBefore : $pos.nodeAfter
+          if (node?.type.name !== 'attachment') return false
+          const from = back ? $pos.pos - node.nodeSize : $pos.pos
+          view.dispatch(view.state.tr.delete(from, from + node.nodeSize).scrollIntoView())
+          return true
+        }
+        // Enter on a selected chip opens it.
+        if (event.key !== 'Enter' || !(selection instanceof NodeSelection) || selection.node.type.name !== 'attachment') return false
+        const open = getOpen()
+        if (!open) return false
+        open(String(selection.node.attrs.href ?? ''), String(selection.node.attrs.name ?? '') || undefined)
         return true
       },
     },

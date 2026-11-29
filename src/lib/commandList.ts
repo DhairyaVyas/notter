@@ -135,7 +135,7 @@ function formatToday(kind: 'date' | 'time'): string {
   return formatDate(new Date(), pattern)
 }
 
-/** What you can type after "/" in a note (shown in the command list for reference). */
+/** What you can type after "/" in a note; chosen here, it runs at the caret of the open note. */
 export function slashRows(): Command[] {
   return slashCommandList({ snippets: store.settings?.snippets ?? [] }).map((c) => ({
     id: `slash-${c.name}`,
@@ -143,5 +143,8 @@ export function slashRows(): Command[] {
     group: 'Type / in a Note',
     keys: c.hint,
     keywords: `slash ${c.group} ${c.name}`,
+    run: editor((ed) => {
+      if (!ed.runSlash(c.name)) store.notify(`“${c.label}” can't be used here.`)
+    }),
   }))
 }

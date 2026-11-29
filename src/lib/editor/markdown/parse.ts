@@ -20,6 +20,16 @@ export function normalizeLineEndings(md: string): string {
   return md.replace(/^﻿/, '').replace(/\r\n?/g, '\n')
 }
 
+/**
+ * Relative links to files that aren't notes or web pages (e.g.
+ * "../_attachments/x.pdf") are shown as attachment chips.
+ */
+export function isAttachmentHref(href: string): boolean {
+  if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || /^[#/\\]/.test(href)) return false
+  const ext = /\.([a-z0-9]{1,8})$/i.exec(href.split(/[?#]/)[0])
+  return !!ext && !/^(?:md|markdown|html?)$/i.test(ext[1])
+}
+
 /** Parses Markdown (a note body without front matter) into a document of `schema`. */
 export function parseMarkdown(md: string, schema: Schema): PMNode {
   const source = normalizeLineEndings(md)
@@ -259,6 +269,15 @@ class Converter {
           break
         case 'link': {
           const t = token as Tokens.Link
+          // A link to an attached file whose text is plain becomes one chip.
+          if (!t.autolink && isAttachmentHref(t.href) && this.schema.nodes.attachment) {
+            const inner = this.inline(t.tokens, [])
+            if (inner.every((n) => n.isText && !n.marks.length)) {
+              const name = inner.map((n) => n.text).join('')
+              out.push(this.node('attachment', { href: t.href, name, title: t.title || null }).mark(marks))
+              break
+            }
+          }
           const link = this.mark('link', { href: t.href, title: t.title || null }).addToSet(marks)
           // Autolinks are literal: no entity or escape processing in their text.
           if (t.autolink) text(t.text, link)

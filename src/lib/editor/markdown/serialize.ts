@@ -453,6 +453,14 @@ function renderInline(parent: PMNode, mode: Mode, level: Level): string {
       case 'image':
         out += image(node)
         break
+      case 'attachment': {
+        // An ordinary link to the file; a "!" right before "[" would make it an image.
+        if (/(^|[^\\])(\\\\)*!$/.test(out)) out = `${out.slice(0, -1)}\\!`
+        let name = String(node.attrs.name ?? '')
+        if (mode !== 'p') name = name.replace(/\n/g, ' ')
+        out += `[${escapeText(name, level.esc, '[', true)}](${destination(String(node.attrs.href ?? ''))}${title(node.attrs.title)})`
+        break
+      }
       case 'htmlInline':
         out += String(node.attrs.html ?? '')
         break

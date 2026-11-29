@@ -564,6 +564,7 @@ const handlers: Record<string, (a: Args) => unknown> = {
     return hits.map(({ u: _u, ...h }) => h)
   },
   save_attachment: () => 'data:image/gif;base64,R0lGODlhAQABAAAAACw=',
+  open_attachment: () => undefined,
   show_notes_folder: () => undefined,
   math_eval: (a) => mockMath(a.lines as string[]),
   sync_status: () => ({ state: 'off', message: null, lastSync: null }),

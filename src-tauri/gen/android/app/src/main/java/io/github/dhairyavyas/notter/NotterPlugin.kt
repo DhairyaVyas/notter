@@ -1,8 +1,10 @@
 package io.github.dhairyavyas.notter
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
+import android.webkit.MimeTypeMap
 import androidx.activity.result.ActivityResult
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
@@ -21,6 +23,11 @@ class ShareFileArgs {
     lateinit var path: String
     var mime: String = "application/zip"
     var title: String = "Share"
+}
+
+@InvokeArg
+class OpenFileArgs {
+    lateinit var path: String
 }
 
 @InvokeArg
@@ -55,6 +62,28 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.resolve()
         } catch (e: Exception) {
             invoke.reject(e.message ?: "Couldn't open the share sheet")
+        }
+    }
+
+    /** Opens a file (a copy in the cache) in the app the phone uses for its type, e.g. a PDF viewer. */
+    @Command
+    fun openFile(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(OpenFileArgs::class.java)
+            val file = File(args.path)
+            val uri = FileProvider.getUriForFile(activity, activity.packageName + ".fileprovider", file)
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+                ?: "application/octet-stream"
+            val view = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(view)
+            invoke.resolve()
+        } catch (e: ActivityNotFoundException) {
+            invoke.reject("No app on this phone can open this kind of file. Install one (for example a PDF viewer) and try again.")
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: "Couldn't open the file")
         }
     }
 

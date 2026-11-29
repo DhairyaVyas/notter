@@ -90,6 +90,11 @@ const canonical: Record<string, string> = {
   image: '![alt text](_attachments/photo.png)\n',
   'image with space and title': '![](<_attachments/my photo.png> "Title")\n',
   'inline image': 'Before ![icon](icon.png) after\n',
+  attachment: 'See [report.pdf](../_attachments/01jabc.pdf) and [data.csv](_attachments/x.csv "Q3") here\n',
+  'attachment with brackets and spaces': '[my_file [1].pdf](<_attachments/my file.pdf>)\n',
+  'attachment after !': 'Wow\\![a.pdf](a.pdf)\n',
+  'attachment in bold': '**[a.pdf](a.pdf)**\n',
+  'attachment in a table': '| File |\n| --- |\n| [a.pdf](_attachments/a.pdf) |\n',
 
   // ---- breaks
   'hard breaks': 'line one\\\nline two\\\nline three\n',
@@ -438,5 +443,29 @@ describe('fuzz: serialize(parse(x)) parses back to the same document', () => {
     const once = rt('* ## <!-- c -->x\n')
     expect(rt(once)).toBe(rt(rt(once)))
     expect(once).toContain('<!-- c -->')
+  })
+})
+
+describe('attachments', () => {
+  const schema = getHeadlessSchema()
+  const nodes = (md: string) => {
+    const found: { type: string; attrs: Record<string, unknown> }[] = []
+    parseMarkdown(md, schema).descendants((n) => {
+      if (n.isInline && !n.isText) found.push({ type: n.type.name, attrs: n.attrs })
+    })
+    return found
+  }
+
+  it('reads links to attached files as chips', () => {
+    expect(nodes('[report.pdf](../_attachments/01j.pdf)\n')).toEqual([
+      { type: 'attachment', attrs: { href: '../_attachments/01j.pdf', name: 'report.pdf', title: null } },
+    ])
+    expect(nodes('[my\\_file.pdf](a%20b.docx)\n')[0].attrs.name).toBe('my_file.pdf')
+  })
+
+  it('keeps web links, note links and formatted links as links', () => {
+    for (const md of ['[a](https://x.com/a.pdf)\n', '[a](Other.md)\n', '[a](#top)\n', '[a](/abs/a.pdf)\n', '[**a**](a.pdf)\n', '[a](folder/)\n']) {
+      expect(nodes(md).filter((n) => n.type === 'attachment')).toEqual([])
+    }
   })
 })

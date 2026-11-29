@@ -428,3 +428,58 @@ describe('images and links', () => {
     expect(openLink).toHaveBeenCalledWith('https://example.com')
   })
 })
+
+describe('attachment chips', () => {
+  const md = 'See [report.pdf](../_attachments/01j.pdf) now\n'
+  const chipPos = (view: EditorView) => {
+    let at = -1
+    view.state.doc.descendants((n, pos) => {
+      if (n.type.name === 'attachment') at = pos
+    })
+    return at
+  }
+
+  it('shows the file name and opens the file on a click', () => {
+    const openLink = vi.fn()
+    const { element, view } = mount(md, { openLink })
+    const chip = element.querySelector('.attachment-chip')!
+    expect(chip.textContent).toBe('report.pdf')
+    expect(chip.getAttribute('data-ext')).toBe('pdf')
+    const pos = chipPos(view)
+    const node = view.state.doc.nodeAt(pos)!
+    const click = new MouseEvent('click', { button: 0 })
+    expect(view.someProp('handleClickOn', (f) => f(view, pos, node, pos, click, true))).toBe(true)
+    expect(openLink).toHaveBeenCalledWith('../_attachments/01j.pdf', 'report.pdf')
+  })
+
+  it('Backspace and Delete remove the whole chip', () => {
+    const { editor, view } = mount(md)
+    select(view, ' now', { collapse: true })
+    key(view, { key: 'Backspace' })
+    expect(editor.getMarkdown()).toBe('See  now\n')
+    editor.setMarkdown(md)
+    select(view, 'See ', { atEnd: true })
+    key(view, { key: 'Delete' })
+    expect(editor.getMarkdown()).not.toContain('report.pdf')
+  })
+
+  it('attached files are inserted as chips', () => {
+    const { editor, view } = mount('x\n')
+    select(view, 'x', { atEnd: true })
+    editor.insertFileLink('notes.pdf', '_attachments/n.pdf')
+    expect(editor.getMarkdown()).toBe('x[notes.pdf](_attachments/n.pdf)\n')
+  })
+})
+
+describe('slash commands from the command list', () => {
+  it('runs a command at the caret, as if typed', () => {
+    const onImageRequest = vi.fn()
+    const { editor, view } = mount('Plan\n', { onImageRequest })
+    select(view, 'Plan', { atEnd: true })
+    expect(editor.runSlash('heading')).toBe(true)
+    expect(editor.getMarkdown()).toBe('## Plan\n')
+    expect(editor.runSlash('image')).toBe(true)
+    expect(onImageRequest).toHaveBeenCalledOnce()
+    expect(editor.runSlash('no-such-command')).toBe(false)
+  })
+})

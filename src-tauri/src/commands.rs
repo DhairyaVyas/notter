@@ -576,18 +576,92 @@ pub(crate) fn attachment_path(
 
 /// Opens a file linked from a note (e.g. a PDF in _attachments) with the system's
 /// default program. Only files inside the notes folder can be opened this way.
+/// `name` is the name shown in the note (Android names the copy it hands over after it).
 #[tauri::command]
 pub async fn open_attachment(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     href: String,
+    name: Option<String>,
 ) -> CmdResult<()> {
-    use tauri_plugin_opener::OpenerExt;
     let path = attachment_path(&state, &id, &href)?;
-    app.opener()
-        .open_path(path.to_string_lossy(), None::<&str>)
+    #[cfg(target_os = "android")]
+    {
+        // Other apps can't read Notter's private folder: give them a copy in the
+        // cache, shared through the FileProvider, named like the chip.
+        let dir = app.path().app_cache_dir().map_err(err)?.join("open");
+        std::fs::create_dir_all(&dir).map_err(err)?;
+        remove_old_files(&dir, std::time::Duration::from_secs(24 * 3600));
+        let copy = dir.join(open_file_name(&path, name.as_deref()));
+        std::fs::copy(&path, &copy).map_err(err)?;
+        let handle = app
+            .state::<crate::mobile::NotterMobile<tauri::Wry>>()
+            .0
+            .clone();
+        let args = serde_json::json!({ "path": copy.to_string_lossy() });
+        tauri::async_runtime::spawn_blocking(move || {
+            handle.run_mobile_plugin::<()>("openFile", args)
+        })
+        .await
+        .map_err(err)?
         .map_err(err)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        let _ = name;
+        app.opener()
+            .open_path(path.to_string_lossy(), None::<&str>)
+            .map_err(err)
+    }
+}
+
+/// A file name for a copy of `path` handed to another app: the name shown in
+/// the note (made safe), always ending in the file's real extension.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn open_file_name(path: &std::path::Path, name: Option<&str>) -> String {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let safe: String = name
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control() && !r#"/\:*?"<>|"#.contains(*c))
+        .collect();
+    let safe = safe.trim().trim_start_matches('.').trim();
+    let mut out = if safe.is_empty() {
+        path.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".into())
+    } else {
+        safe.chars().take(120).collect()
+    };
+    if !ext.is_empty()
+        && !out
+            .to_lowercase()
+            .ends_with(&format!(".{}", ext.to_lowercase()))
+    {
+        out = format!("{out}.{ext}");
+    }
+    out
+}
+
+/// Deletes files in `dir` older than `age` (copies handed to other apps).
+#[cfg(target_os = "android")]
+fn remove_old_files(dir: &std::path::Path, age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|d| d > age);
+        if old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 fn percent_decode(s: &str) -> String {
@@ -611,6 +685,21 @@ fn percent_decode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn names_for_opened_copies() {
+        use std::path::Path;
+        let p = Path::new("/n/_attachments/01jabc.pdf");
+        assert_eq!(
+            super::open_file_name(p, Some("Report Q3.pdf")),
+            "Report Q3.pdf"
+        );
+        assert_eq!(super::open_file_name(p, Some("Report")), "Report.pdf");
+        assert_eq!(super::open_file_name(p, Some("a/b:c?.PDF")), "abc.PDF");
+        assert_eq!(super::open_file_name(p, Some("  ")), "01jabc.pdf");
+        assert_eq!(super::open_file_name(p, None), "01jabc.pdf");
+        assert_eq!(super::open_file_name(p, Some("..pdf")), "pdf.pdf");
+    }
+
     #[test]
     fn percent_decoding() {
         assert_eq!(super::percent_decode("My%20File.pdf"), "My File.pdf");

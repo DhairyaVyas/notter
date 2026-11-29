@@ -611,6 +611,25 @@ class SlashController {
     if (item && this.props) this.props.command(item)
   }
 
+  /**
+   * Runs a command by name at the caret, as if it had been typed there (the
+   * app's command list). False when it isn't available here (e.g. a heading
+   * inside a table cell).
+   */
+  runByName(name: string): boolean {
+    const view = this.editor.view
+    if (view.isDestroyed || !this.editor.isEditable) return false
+    this.close()
+    const at = view.state.selection.from
+    const item = this.available('', view.state.doc, at).find((c) => c.name === name)
+    if (!item) return false
+    // Focus now: TipTap's focus() on an unfocused editor happens a frame later
+    // and would take the caret back from a dialog the command opens (/link).
+    view.focus()
+    this.run(item, { from: at, to: at })
+    return true
+  }
+
   private run(item: SlashCommand, range: Range) {
     const ctx: RunContext = {
       editor: this.editor,
@@ -715,8 +734,8 @@ class SlashController {
   }
 }
 
-/** The slash-command extension, plus a way to close its popups. */
-export function createSlash(host: SlashHost): { extension: Extension; close: () => void } {
+/** The slash-command extension, plus ways to close its popups and run a command by name. */
+export function createSlash(host: SlashHost): { extension: Extension; close: () => void; run: (name: string) => boolean } {
   let controller: SlashController | null = null
   const extension = Extension.create({
     name: 'notterSlash',
@@ -727,5 +746,5 @@ export function createSlash(host: SlashHost): { extension: Extension; close: () 
       return controller.plugins()
     },
   })
-  return { extension, close: () => controller?.close() }
+  return { extension, close: () => controller?.close(), run: (name) => controller?.runByName(name) ?? false }
 }
