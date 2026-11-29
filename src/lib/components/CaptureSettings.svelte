@@ -1,8 +1,9 @@
 <script lang="ts">
-  // Settings → General → Quick Note: the system-wide shortcut (desktop) and the
-  // folder for quick notes and for text shared from other apps (Android).
+  // Settings → General → Quick Note: the system-wide shortcut and keeping Notter
+  // running in the tray for it (desktop), and the folder for quick notes and
+  // for text shared from other apps (Android).
   import { onMount } from 'svelte'
-  import { api, type CaptureStatus, type Settings } from '../api'
+  import { api, type BackgroundStatus, type CaptureStatus, type Settings } from '../api'
   import { folderChoices, shortcutFromEvent, shortcutLabel } from '../capture'
   import { store } from '../store.svelte'
 
@@ -13,7 +14,10 @@
   const desktop = $derived(!!store.info?.canChooseFolder)
   const label = $derived(shortcutLabel(s.captureShortcut, isMac))
   const choices = $derived(folderChoices(store.folders))
+  // Where the icon lives while the window is closed.
+  const tray = $derived(isMac ? 'menu bar' : 'system tray')
   let status = $state<CaptureStatus | null>(null)
+  let background = $state<BackgroundStatus | null>(null)
   let recording = $state(false)
   let field = $state<HTMLInputElement | null>(null)
 
@@ -22,6 +26,10 @@
     api
       .captureStatus()
       .then((st) => (status = st))
+      .catch(() => {})
+    api
+      .backgroundStatus()
+      .then((st) => (background = st))
       .catch(() => {})
     // Settings closed while recording: turn the shortcut back on.
     return () => stopRecording()
@@ -38,6 +46,12 @@
   async function apply(patch: Partial<Settings>) {
     await store.updateSettings(patch)
     await reregister()
+  }
+
+  // The app adds or removes the tray icon and the sign-in entry right away.
+  async function applyBackground(patch: Partial<Settings>) {
+    await store.updateSettings(patch)
+    background = await api.backgroundStatus().catch(() => background)
   }
 
   // Recording a new shortcut: the current one is off meanwhile, so pressing it
@@ -102,6 +116,28 @@
     {#if s.captureEnabled && status?.error && !recording}
       <p class="error" role="alert">{status.error}</p>
     {/if}
+    {#if background?.supported}
+      <label class="toggle">
+        <input type="checkbox" checked={s.keepRunning} onchange={(e) => applyBackground({ keepRunning: e.currentTarget.checked })} />
+        <span>Keep Notter running when you close the window</span>
+      </label>
+      <p class="muted hint">
+        Notter stays in the {tray}, so the Quick Note shortcut keeps working. Quit from the {isMac ? 'menu bar icon or with ⌘Q' : 'tray icon'}.
+      </p>
+      {#if s.keepRunning && background.trayError}
+        <p class="error hint" role="alert">{background.trayError}</p>
+      {/if}
+      {#if s.keepRunning}
+        <label class="toggle">
+          <input type="checkbox" checked={s.openAtLogin} onchange={(e) => applyBackground({ openAtLogin: e.currentTarget.checked })} />
+          <span>Open Notter when you sign in</span>
+        </label>
+        <p class="muted hint">Starts quietly in the {isMac ? 'menu bar' : 'tray'}, ready for Quick Note.</p>
+        {#if s.openAtLogin && background.loginError}
+          <p class="error hint" role="alert">{background.loginError}</p>
+        {/if}
+      {/if}
+    {/if}
   {:else}
     <p class="muted">Share text or a link to Notter from any app (Share → Notter) and it's saved as a note.</p>
   {/if}
@@ -155,6 +191,12 @@
     width: 16px;
     height: 16px;
     accent-color: var(--accent);
+  }
+
+  /* Explains the toggle above it, lined up with its text. */
+  .hint {
+    margin-top: -4px;
+    padding-left: 32px;
   }
 
   .field {
