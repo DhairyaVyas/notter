@@ -128,6 +128,10 @@ restores and deletes, and kept for up to 90 days. Notes deleted permanently can 
 
 ### More
 - **Attach files:** drop any file (PDF, document…) into a note, or ••• → Attach File. Ctrl/⌘+click opens it.
+- **CSV files (spreadsheets):** type `/csv` in a note (or Ctrl/⌘+/ → Import CSV…). A small file (up to 500
+  rows and 20 columns) becomes an editable table in the note; a bigger one is attached instead. Ctrl/⌘+click
+  (tap on a phone) an attached CSV to see it in a fast viewer: click a column name to sort, type to filter,
+  and Insert as Table to put the rows you see into the note.
 - **Several notes at once:** Ctrl/⌘-click or Shift-click notes in the list, then move, pin or delete them together.
 - **Favourite folders:** right-click a folder → Add to Favourites.
 - **Text size, font and line width:** Settings → Editor.
