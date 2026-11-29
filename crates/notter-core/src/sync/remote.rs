@@ -531,33 +531,6 @@ pub fn store_error(e: object_store::Error, what: &str) -> Error {
     Error::Remote(format!("Sync storage error while {what}: {text}"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn s3_endpoint_normalisation() {
-        assert_eq!(
-            normalize_s3("abc.r2.cloudflarestorage.com/", "notes"),
-            (
-                "https://abc.r2.cloudflarestorage.com".into(),
-                "notes".into()
-            )
-        );
-        assert_eq!(
-            normalize_s3("https://abc.r2.cloudflarestorage.com/my-bucket", ""),
-            (
-                "https://abc.r2.cloudflarestorage.com".into(),
-                "my-bucket".into()
-            )
-        );
-        assert_eq!(
-            normalize_s3("http://localhost:9000", "b"),
-            ("http://localhost:9000".into(), "b".into())
-        );
-    }
-}
-
 /// Downloads a small text resource over HTTPS (e.g. daily exchange rates),
 /// using the same TLS setup as sync (works on desktop and Android).
 /// Downloads a file over HTTPS (follows redirects, e.g. GitHub release downloads).
@@ -597,4 +570,31 @@ pub async fn http_get_text(base_url: &str, path: &str) -> Result<String> {
         .await
         .map_err(|e| store_error(e, "download"))?;
     String::from_utf8(bytes.to_vec()).map_err(|e| Error::Other(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn s3_endpoint_normalisation() {
+        assert_eq!(
+            normalize_s3("abc.r2.cloudflarestorage.com/", "notes"),
+            (
+                "https://abc.r2.cloudflarestorage.com".into(),
+                "notes".into()
+            )
+        );
+        assert_eq!(
+            normalize_s3("https://abc.r2.cloudflarestorage.com/my-bucket", ""),
+            (
+                "https://abc.r2.cloudflarestorage.com".into(),
+                "my-bucket".into()
+            )
+        );
+        assert_eq!(
+            normalize_s3("http://localhost:9000", "b"),
+            ("http://localhost:9000".into(), "b".into())
+        );
+    }
 }
