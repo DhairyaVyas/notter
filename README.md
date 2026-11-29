@@ -314,15 +314,16 @@ NDK) in `~/android/sdk`; `scripts/android-build.sh` picks them up.
 |---|---|
 | `npm run app:dev` | Runs **Notter Dev** with live reload (Linux; under WSL the window appears on the Windows desktop) |
 | `npm run app:windows -- --run` | Builds the Windows `.exe` from Linux/WSL, copies it to `C:\Users\<you>\NotterDev\`, starts it |
-| `npm run app:android` | Builds the Android `.apk` and copies it to `C:\Users\<you>\NotterDev\Notter.apk` |
+| `npm run app:android` | Builds the Android test app (**Notter Dev**) `.apk` and copies it to `C:\Users\<you>\NotterDev\Notter Dev.apk` |
 | `npm test` | Editor round-trip tests and UI helper tests |
 | `npm run test:core` | Rust core tests (storage, search, sync, math) |
 | `npm run check` | Type-checks the frontend |
 | `cargo run --release -p notter-core --example bench -- <empty dir>` | The 10,000-note speed test |
 | `npm run release -- 0.2.0` | Publishes version 0.2.0: GitHub builds every installer and makes a Release |
 
-**Notter Dev** (all local builds) uses its own name, app id and data folder, so testing never touches
-the real app's notes. Its default notes folder is `Documents/Notter Dev`.
+**Notter Dev** (all local builds, computer and Android) uses its own name, app id, data folder and a
+**sky-blue icon** (the real Notter is orange), so testing never touches the real app's notes. Its default
+notes folder is `Documents/Notter Dev`. `npm run icons` regenerates both icons from `assets/`.
 
 ### Renaming the app
 

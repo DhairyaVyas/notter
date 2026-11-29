@@ -353,8 +353,12 @@ mod desktop {
         // The 32-pixel window icon looks blurry in a Retina menu bar.
         #[cfg(target_os = "macos")]
         {
-            let _ = app;
-            Some(tauri::include_image!("icons/64x64.png"))
+            // The test app ("Notter Dev") has its own sky-blue icon.
+            if app.config().identifier.ends_with(".dev") {
+                Some(tauri::include_image!("icons/dev/64x64.png"))
+            } else {
+                Some(tauri::include_image!("icons/64x64.png"))
+            }
         }
         #[cfg(not(target_os = "macos"))]
         app.default_window_icon().map(|i| i.clone().to_owned())

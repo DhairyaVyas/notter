@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Notter Dev" launcher icon (test builds only, see app/build.gradle.kts). -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+  <background android:drawable="@drawable/ic_launcher_dev_bg"/>
+  <foreground android:drawable="@mipmap/ic_launcher_dev_foreground"/>
+  <monochrome android:drawable="@mipmap/ic_launcher_dev_foreground"/>
+</adaptive-icon>

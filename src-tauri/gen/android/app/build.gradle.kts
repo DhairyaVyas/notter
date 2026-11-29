@@ -23,6 +23,10 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+// Test builds (`npm run app:android`, which sets -PnotterDev=true) are "Notter Dev": a separate
+// app next to the real Notter, with its own notes and a sky-blue icon (dev-res/).
+val notterDev = (project.findProperty("notterDev") as String?) == "true"
+
 android {
     compileSdk = 37
     signingConfigs {
@@ -38,7 +42,9 @@ android {
     namespace = "io.github.dhairyavyas.notter"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "io.github.dhairyavyas.notter"
+        applicationId = "io.github.dhairyavyas.notter" + (if (notterDev) ".dev" else "")
+        manifestPlaceholders["appName"] = if (notterDev) "Notter Dev" else "Notter"
+        manifestPlaceholders["appIcon"] = if (notterDev) "@mipmap/ic_launcher_dev" else "@mipmap/ic_launcher"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
@@ -72,6 +78,9 @@ android {
                 }.files.toTypedArray()
             )
         }
+    }
+    if (notterDev) {
+        sourceSets.getByName("main").res.srcDir("dev-res")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
