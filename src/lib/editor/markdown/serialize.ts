@@ -16,6 +16,11 @@
 //   backslash cannot work: headings, table cells, end of a paragraph).
 // - Tables: GFM pipe tables, "| a | b |", delimiter "| --- | :-- | :-: | --: |".
 // - Raw HTML that the editor has no node for is written back verbatim.
+// - Highlight ==x== (<mark>x</mark> where "==" cannot work); coloured
+//   highlights and text colours keep their exact HTML tag
+//   (<mark style="background: …;">, <span style="color: …;">).
+// - Callouts "> [!NOTE] Title" with the body on the next lines; columns
+//   wrapped in <div class="columns"> … <!-- column --> … </div> (formats.ts).
 //
 // Escaping is minimal: every textblock is first written with no escaping at
 // all, parsed back, and compared with the original node. Only when that
@@ -27,6 +32,7 @@
 
 import { Fragment, type Mark, type Node as PMNode } from '@tiptap/pm/model'
 import { startsWithEntity } from './entities'
+import { COLUMN_BREAK, COLUMNS_CLOSE, COLUMNS_OPEN } from './formats'
 import { EMPTY_PARAGRAPH, parseMarkdown } from './parse'
 
 type Mode = 'p' | 'h' | 'cell'
@@ -53,9 +59,12 @@ const BARE_URL = /^(?:(?:https?|ftp):\/\/|www\.)[^\s<]*[^\s<?!.,:;*_'"~(&]$/i
 const EMAIL = /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/
 const ABSOLUTE_URI = /^[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*$/
 
-/** Outermost first; code is always innermost because its content is literal. */
-const MARK_ORDER: Record<string, number> = { link: 0, bold: 1, italic: 2, strike: 3, underline: 4, code: 9 }
-const MIXABLE = new Set(['bold', 'italic', 'strike', 'underline'])
+/**
+ * Outermost first; code is always innermost because its content is literal.
+ * Highlights and colours go around links ("==[a](u) b==" stays one highlight).
+ */
+const MARK_ORDER: Record<string, number> = { highlight: -2, textColor: -1, link: 0, bold: 1, italic: 2, strike: 3, underline: 4, code: 9 }
+const MIXABLE = new Set(['bold', 'italic', 'strike', 'underline', 'highlight', 'textColor'])
 
 // Rendered textblocks/tables, keyed by (immutable) node, so serializing after a
 // small edit only re-renders the blocks that changed.
@@ -63,6 +72,7 @@ const cache = {
   p: new WeakMap<PMNode, string>(),
   h: new WeakMap<PMNode, string>(),
   table: new WeakMap<PMNode, string>(),
+  callout: new WeakMap<PMNode, string>(),
 }
 
 export function serializeMarkdown(doc: PMNode): string {
@@ -90,11 +100,18 @@ function renderBlock(node: PMNode): string {
       return renderHeading(node)
     case 'codeBlock':
       return renderCodeBlock(node)
-    case 'blockquote':
-      return renderBlocks(node)
-        .split('\n')
-        .map((line) => (line ? `> ${line}` : '>'))
-        .join('\n')
+    case 'blockquote': {
+      // A quote whose text starts like "[!NOTE]" must not turn into a callout.
+      const md = renderBlocks(node)
+      return quote(CALLOUT_START.test(md) ? `\\${md}` : md)
+    }
+    case 'callout':
+      return renderCallout(node)
+    case 'columns': {
+      const columns: string[] = []
+      node.forEach((column) => columns.push(renderBlocks(column)))
+      return [COLUMNS_OPEN, columns.join(`\n\n${COLUMN_BREAK}\n\n`), COLUMNS_CLOSE].join('\n\n')
+    }
     case 'horizontalRule':
       return '---'
     case 'bulletList':
@@ -114,6 +131,36 @@ function renderBlocks(container: PMNode): string {
   const parts: string[] = []
   container.forEach((child) => parts.push(renderBlock(child)))
   return parts.join('\n\n')
+}
+
+const CALLOUT_START = /^\[![A-Za-z][\w-]*\][-+]?(?:[ \t]|\n|$)/
+
+const quote = (md: string) =>
+  md
+    .split('\n')
+    .map((line) => (line ? `> ${line}` : '>'))
+    .join('\n')
+
+/**
+ * "> [!TYPE]± Title", then the body on the next lines (GitHub's form), or
+ * after an empty ">" line when the file had one there (`gap`) or when the
+ * body's first line would read differently right after the marker line.
+ */
+function renderCallout(node: PMNode): string {
+  return cached(cache.callout, node, () => {
+    const type = /^[A-Za-z][\w-]*$/.test(String(node.attrs.type)) ? String(node.attrs.type) : 'NOTE'
+    const fold = node.attrs.fold === '-' || node.attrs.fold === '+' ? node.attrs.fold : ''
+    const title = String(node.attrs.title ?? '').replace(/[\r\n]+/g, ' ').trim()
+    const head = `[!${type}]${fold}${title ? ` ${title}` : ''}`
+    if (node.childCount === 1 && isEmptyParagraph(node.firstChild!)) return quote(head)
+    const body = renderBlocks(node)
+    if (!node.attrs.gap) {
+      const tight = quote(`${head}\n${body}`)
+      const doc = parseMarkdown(tight, node.type.schema)
+      if (doc.childCount === 1 && equivalentDocs(doc, node.type.schema.topNodeType.create(null, node))) return tight
+    }
+    return quote(`${head}\n\n${body}`)
+  })
 }
 
 function renderParagraph(node: PMNode): string {
@@ -262,7 +309,8 @@ function sameBlock(md: string, node: PMNode): boolean {
 
 /**
  * True when two documents differ at most in what Markdown cannot express:
- * trailing empty paragraphs, and marks on whitespace at mark edges.
+ * trailing empty paragraphs, and marks on whitespace at mark edges (and
+ * whether a callout's body had an empty line before it).
  */
 export function equivalentDocs(a: PMNode, b: PMNode): boolean {
   const blocks = (doc: PMNode) => {
@@ -271,8 +319,12 @@ export function equivalentDocs(a: PMNode, b: PMNode): boolean {
     while (out.length && isEmptyParagraph(out[out.length - 1])) out.pop()
     return out
   }
+  const sameMarkup = (x: PMNode, y: PMNode) =>
+    x.type.name === 'callout' && y.type === x.type
+      ? x.type.create({ ...x.attrs, gap: false }, null, x.marks).sameMarkup(y.type.create({ ...y.attrs, gap: false }, null, y.marks))
+      : x.sameMarkup(y)
   const same = (x: PMNode, y: PMNode): boolean => {
-    if (!x.sameMarkup(y)) return false
+    if (!sameMarkup(x, y)) return false
     if (x.isTextblock) return looseInline(x).eq(looseInline(y))
     if (x.childCount !== y.childCount) return false
     for (let i = 0; i < x.childCount; i++) if (!same(x.child(i), y.child(i))) return false
@@ -406,6 +458,10 @@ function renderInline(parent: PMNode, mode: Mode, level: Level): string {
         return level.html ? '<del>' : '~~'
       case 'underline':
         return '<u>'
+      case 'highlight':
+        return mark.attrs.tag ? String(mark.attrs.tag) : level.html ? '<mark>' : '=='
+      case 'textColor':
+        return mark.attrs.tag ? String(mark.attrs.tag) : ''
       case 'link':
         linkStyle = chooseLinkStyle(mark, index)
         // A literal "!" right before "[" would turn the link into an image.
@@ -426,6 +482,10 @@ function renderInline(parent: PMNode, mode: Mode, level: Level): string {
         return level.html ? '</del>' : '~~'
       case 'underline':
         return '</u>'
+      case 'highlight':
+        return mark.attrs.tag || level.html ? '</mark>' : '=='
+      case 'textColor':
+        return mark.attrs.tag ? '</span>' : ''
       case 'link': {
         const style = linkStyle
         linkStyle = null
@@ -475,8 +535,11 @@ function renderInline(parent: PMNode, mode: Mode, level: Level): string {
     let text = node?.isText ? node.text! : null
     let marks = node ? effective[index] : []
     // Whitespace moved out of a mark stays inside the other open bold/italic/…
-    // marks (harmless), but never inside a link or code it is not part of.
-    const whitespaceMarks = () => active.filter((m) => MIXABLE.has(m.type.name) || m.isInSet(original!.marks))
+    // marks that go on after it (harmless), but never inside a link or code
+    // it is not part of, nor inside a mark that ends right after it.
+    const continues = (m: Mark) => index + 1 < nodes.length && m.isInSet(effective[index + 1])
+    const whitespaceMarks = () =>
+      active.filter((m) => (MIXABLE.has(m.type.name) && continues(m)) || m.isInSet(original!.marks))
 
     let leading = trailing
     trailing = ''
@@ -678,6 +741,13 @@ function needsEscape(c: string, prev: string | undefined, next: string | undefin
       return !(spaceBefore && spaceAfter)
     case '_':
       return !((isAlnum(prev) && isAlnum(next)) || (spaceBefore && spaceAfter))
+    case '=': {
+      // The first "=" of a "==" that could open or close a ==highlight==
+      // ("a == b" stays as it is; runs of three or more never count).
+      if (next !== '=' || prev === '=' || text[i + 2] === '=') return false
+      const after = text[i + 2]
+      return after === undefined || !isSpace(after) || !spaceBefore
+    }
     case '<':
       return next === undefined || /[A-Za-z/!?]/.test(next)
     case '&':

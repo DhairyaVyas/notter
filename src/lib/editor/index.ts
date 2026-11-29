@@ -12,6 +12,7 @@
 // (class .notter-popup), so those variables must be defined on :root.
 
 import './editor.css'
+import './blocks.css'
 import { Editor, Extension } from '@tiptap/core'
 import { redoDepth, undoDepth } from '@tiptap/pm/history'
 import { Fragment, Slice } from '@tiptap/pm/model'
@@ -30,6 +31,9 @@ import {
   type ListType,
 } from './commands'
 import { createExtensions } from './extensions'
+import { activeColors, applyColor, clearColors, openColorPalette } from './colors'
+import { createFolding, foldKeysOf, reveal, setFoldKeys, toggleFoldAtCaret } from './folding'
+import { closePopup } from './popup'
 import { findKey, findPlugin, type FindMeta } from './find'
 import { acceptGhost, mathPlugin, setMathEnabled as dispatchMathEnabled, type EvaluateMath } from './math'
 import { parseMarkdown, serializeMarkdown } from './markdown'
@@ -97,6 +101,8 @@ export interface EditorOptions {
   openTag?: (tag: string) => void
   /** Tags (without "#") for the "#" popup (at most 8 shown). Without it, "#" shows no popup. */
   suggestTags?: (query: string) => string[]
+  /** Folded headings changed (see getFolds()); e.g. remember them for this note. */
+  onFoldsChange?: (folds: string[]) => void
 }
 
 export interface ActiveState {
@@ -111,6 +117,10 @@ export interface ActiveState {
   table: TableInfo | null
   canUndo: boolean
   canRedo: boolean
+  /** Highlight colour at the selection ('yellow', 'green', …, 'custom'), or null. */
+  highlight: string | null
+  /** Text colour at the selection ('red', …, 'custom'), or null. */
+  textColor: string | null
 }
 
 export interface NotterEditor {
@@ -170,6 +180,22 @@ export interface NotterEditor {
   goToHeading(pos: number): void
   /** The heading's DOM element (to work out which heading is on screen), or null. */
   headingElement(pos: number): HTMLElement | null
+  /** Toggles the default (yellow) highlight on the selection (Ctrl/Cmd+Shift+H). */
+  toggleHighlight(): void
+  /** Highlights the selection in a palette colour ('yellow', 'green', 'blue', 'pink', 'purple', 'red'); null removes it. */
+  setHighlightColor(color: string | null): void
+  /** Colours the selected text ('red', 'orange', 'green', 'blue', 'purple', 'gray'); null removes it. */
+  setTextColor(color: string | null): void
+  /** Removes highlight and text colour from the selection. */
+  clearColors(): void
+  /** Opens the highlight/text colour palette under `anchor` (e.g. the toolbar button), or at the caret. */
+  openColorPalette(anchor?: HTMLElement | null): void
+  /** Folded headings, as keys that survive reopening the note (fold state is not saved in the file). */
+  getFolds(): string[]
+  /** Folds the headings with these keys (from getFolds()), unfolding the others. No undo step, no onChange. */
+  setFolds(folds: string[]): void
+  /** Folds or unfolds the section the caret is in; false if there is none. */
+  toggleFold(): boolean
   destroy(): void
 }
 
@@ -205,6 +231,17 @@ export function createEditor(opts: EditorOptions): NotterEditor {
   }
   const noteLinks = createNoteLinks({ options: () => linkOptions })
 
+  // Folded headings: tell the app when the set of folded headings changes.
+  let lastFolds = '[]'
+  const folding = createFolding(() => {
+    if (!opts.onFoldsChange || editor.isDestroyed) return
+    const keys = foldKeysOf(editor.state)
+    const json = JSON.stringify(keys)
+    if (json === lastFolds) return
+    lastFolds = json
+    opts.onFoldsChange(keys)
+  })
+
   const behaviour = Extension.create({
     name: 'notterBehaviour',
     priority: 1000,
@@ -235,6 +272,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       behaviour,
       slash.extension,
       noteLinks.extension,
+      folding,
     ],
     editorProps: {
       attributes: { class: 'notter-editor', spellcheck: 'true', autocapitalize: 'sentences' },
@@ -269,12 +307,19 @@ export function createEditor(opts: EditorOptions): NotterEditor {
   }
 
   const scrollToCurrentMatch = () => {
+    // A match in a folded section: unfold it first.
+    const find = findKey.getState(editor.state)
+    const match = find?.matches[find.current]
+    if (match) reveal(editor.view, match.from)
     const el = editor.view.dom.querySelector('.find-match-current')
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' })
   }
 
   /** Fresh state (new document, empty history); plugins keep their settings. */
   const loadMarkdown = (md: string) => {
+    closePopup()
+    // Headings folded before (e.g. the note changed on disk) stay folded.
+    const folds = foldKeysOf(editor.state)
     let doc = parseMarkdown(md, editor.schema)
     // Room to type after a final list/table/code block. Added here rather than
     // by TipTap's TrailingNode on the first click, which would count as an
@@ -284,6 +329,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     }
     const state = EditorState.create({ doc, plugins: editor.state.plugins, selection: TextSelection.atStart(doc) })
     editor.view.updateState(state)
+    if (folds.length) setFoldKeys(editor.view, folds)
     if (highlightQuery) dispatchFind({ type: 'set', query: highlightQuery })
     notify()
     checkOutline()
@@ -391,6 +437,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
         table: tableInfo(state),
         canUndo: undoDepth(state) > 0,
         canRedo: redoDepth(state) > 0,
+        ...activeColors(state),
       }
     },
     onSelectionUpdate: (cb) => {
@@ -417,6 +464,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       if (!on) {
         slash.close()
         noteLinks.close()
+        closePopup()
       }
       if (editor.isEditable !== on) editor.setEditable(on, false)
     },
@@ -474,9 +522,24 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       if (el instanceof HTMLElement) scrollToTop(el)
     },
     headingElement: (pos) => headingDOM(editor.view, pos),
+    toggleHighlight: () => {
+      if (editor.isEditable) editor.chain().focus().toggleMark('highlight').run()
+    },
+    setHighlightColor: (color) => {
+      applyColor(editor, 'highlight', color)
+    },
+    setTextColor: (color) => {
+      applyColor(editor, 'textColor', color)
+    },
+    clearColors: () => clearColors(editor),
+    openColorPalette: (anchor) => openColorPalette(editor, anchor ?? null),
+    getFolds: () => foldKeysOf(editor.state),
+    setFolds: (folds) => setFoldKeys(editor.view, folds),
+    toggleFold: () => toggleFoldAtCaret(editor.view),
     destroy: () => {
       listeners.clear()
       outlineListeners.clear()
+      closePopup()
       editor.destroy()
     },
   }

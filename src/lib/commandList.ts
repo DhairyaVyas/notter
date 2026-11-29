@@ -105,6 +105,7 @@ export function buildCommands(): Command[] {
     { id: 'italic', group: 'Formatting', label: 'Italic', keys: 'Mod+I', run: editor((ed) => ed.toggleMark('italic')) },
     { id: 'underline', group: 'Formatting', label: 'Underline', keys: 'Mod+U', run: editor((ed) => ed.toggleMark('underline')) },
     { id: 'strike', group: 'Formatting', label: 'Strikethrough', keys: 'Mod+Shift+S', run: editor((ed) => ed.toggleMark('strike')) },
+    { id: 'highlight', group: 'Formatting', label: 'Highlight', keys: 'Mod+Shift+H', keywords: 'marker yellow', run: editor((ed) => ed.toggleHighlight()) },
     { id: 'checklist', group: 'Formatting', label: 'Checklist', keys: 'Mod+Shift+L', keywords: 'todo task', run: editor((ed) => ed.toggleList('checklist')) },
     { id: 'bullets', group: 'Formatting', label: 'Bulleted List', keys: 'Mod+Shift+8', run: editor((ed) => ed.toggleList('bulleted')) },
     { id: 'numbers', group: 'Formatting', label: 'Numbered List', keys: 'Mod+Shift+7', run: editor((ed) => ed.toggleList('numbered')) },

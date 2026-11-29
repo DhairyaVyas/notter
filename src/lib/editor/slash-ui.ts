@@ -37,6 +37,26 @@ const ICONS = {
   code: '<path d="M9 7.5 4.5 12 9 16.5M15 7.5l4.5 4.5-4.5 4.5"/>',
   quote: '<path d="M6 6v12M10.5 8h8M10.5 12h8M10.5 16h5"/>',
   divider: '<path d="M4 12h16"/><path d="M8 7h8M8 17h8" opacity=".4"/>',
+  // Columns, callouts, folding, colours (v0.4)
+  columns: '<rect x="3.5" y="4.5" width="7.5" height="15" rx="2"/><rect x="13" y="4.5" width="7.5" height="15" rx="2"/>',
+  columns3:
+    '<rect x="3" y="4.5" width="5" height="15" rx="1.5"/><rect x="9.5" y="4.5" width="5" height="15" rx="1.5"/><rect x="16" y="4.5" width="5" height="15" rx="1.5"/>',
+  columnAdd: '<rect x="3.5" y="4.5" width="7.5" height="15" rx="2"/><path d="M13.5 4.5h3M13.5 19.5h3M17 12h4.5M19.25 9.75v4.5" />',
+  columnsOff: '<rect x="4" y="3.5" width="16" height="7" rx="2"/><rect x="4" y="13.5" width="16" height="7" rx="2"/>',
+  calloutNote: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6h.01"/>',
+  calloutTip:
+    '<path d="M9.5 17.5h5M10.5 21h3M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2v.2h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z"/>',
+  calloutImportant:
+    '<path d="M5.5 4h13A2.5 2.5 0 0 1 21 6.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.5V17h-1A2.5 2.5 0 0 1 3 14.5v-8A2.5 2.5 0 0 1 5.5 4Z"/><path d="M12 7.5v4M12 14.2h.01"/>',
+  calloutWarning:
+    '<path d="M10.3 4.2 2.8 17.5a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4.5M12 17.2h.01"/>',
+  calloutCaution: '<path d="M8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3Z"/><path d="M12 7.8v5M12 16.2h.01"/>',
+  calloutOff: '<rect x="3.5" y="4.5" width="17" height="15" rx="3" stroke-dasharray="2.5 3"/><path d="M8 10h8M8 14h5"/>',
+  highlight: '<path d="m14 4.5 5.5 5.5-7 7H7v-5.5Z"/><path d="M7 11.5 4 19.5h4.5l1.5-2.5"/><path d="M15.5 20h4.5" opacity=".5"/>',
+  color: '<path d="M7 16 12 4l5 12M8.7 12h6.6"/><path d="M4.5 20h15"/>',
+  fold: '<path d="m7 9.5 5 5 5-5"/>',
+  foldAll: '<path d="m7 4.5 5 5 5-5M7 19.5l5-5 5 5"/>',
+  unfoldAll: '<path d="m7 9 5-5 5 5M7 15l5 5 5-5"/>',
   link: '<path d="M10 13.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1"/><path d="M14 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1"/>',
   image: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.5"/><path d="M20.5 15.5 16 11l-8.5 8"/>',
   today: CALENDAR + dot(12, 15, 1.5),
@@ -55,6 +75,9 @@ const ICONS = {
 }
 
 export type IconName = keyof typeof ICONS
+
+/** An icon as an SVG string (for the editor's own popups and buttons). */
+export const iconSvg = (name: IconName): string => icon(name)
 
 function icon(name: IconName): string {
   return (

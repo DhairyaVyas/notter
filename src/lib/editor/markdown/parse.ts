@@ -4,11 +4,71 @@
 // strikethrough, autolinks) and converts its tokens into nodes of the editor
 // schema. See serialize.ts for the opposite direction and the format rules.
 
-import { Marked, type Token, type Tokens } from 'marked'
+import { Marked, type Token, type TokenizerExtension, type Tokens } from 'marked'
 import type { Mark, Node as PMNode, NodeType, Schema } from '@tiptap/pm/model'
 import { decodeEntities } from './entities'
+import {
+  CALLOUT_MARKER,
+  COLUMN_BREAK,
+  COLUMNS_CLOSE,
+  COLUMNS_OPEN,
+  MARK_STYLE_TAG,
+  MAX_COLUMNS,
+  MIN_COLUMNS,
+  SPAN_COLOR_TAG,
+} from './formats'
 
-const lexer = new Marked({ gfm: true, breaks: false, pedantic: false, silent: true })
+/**
+ * "==highlight==" (Obsidian, Typora). Stricter than emphasis so that math and
+ * code-like text stays text: the opening "==" must be followed by a non-space,
+ * the closing one preceded by one, and neither may touch a letter or digit of
+ * the same word ("a==b==c") or another "=" ("a === b").
+ */
+const highlightSyntax: TokenizerExtension = {
+  name: 'highlight',
+  level: 'inline',
+  start(src) {
+    const i = src.indexOf('==')
+    return i === -1 ? undefined : i
+  },
+  tokenizer(src, tokens) {
+    if (!src.startsWith('==')) return undefined
+    const prev = tokens.at(-1)?.raw.slice(-1) ?? ''
+    if (prev === '=' || /[A-Za-z0-9]/.test(prev)) return undefined
+    const end = highlightEnd(src)
+    if (end === -1) return undefined
+    return { type: 'highlight', raw: src.slice(0, end + 2), tokens: this.lexer.inlineTokens(src.slice(2, end)) }
+  },
+}
+
+/** Index of the "==" that closes the highlight opening `src`, or -1. */
+function highlightEnd(src: string): number {
+  const first = src[2]
+  if (first === undefined || first === '=' || /\s/.test(first)) return -1
+  for (let i = 3; i < src.length - 1; i++) {
+    const c = src[i]
+    if (c === '\\') {
+      i++ // an escaped character
+    } else if (c === '`') {
+      // Code spans bind tighter: skip one (if it closes).
+      let n = 1
+      while (src[i + n] === '`') n++
+      const close = src.indexOf('`'.repeat(n), i + n)
+      i = close !== -1 && src[close + n] !== '`' ? close + n - 1 : i + n - 1
+    } else if (c === '=' && src[i + 1] === '=') {
+      const after = src[i + 2]
+      if (after === '=') {
+        while (src[i + 1] === '=') i++ // a run of three or more closes nothing
+        continue
+      }
+      if (/\s/.test(src[i - 1]) || src[i - 1] === '=' || (after !== undefined && /[A-Za-z0-9]/.test(after))) continue
+      return i
+    }
+  }
+  return -1
+}
+
+const lexer = new Marked({ gfm: true, breaks: false, pedantic: false, silent: true, extensions: [highlightSyntax] })
 
 /** The paragraph text that stands for an empty paragraph (an empty line in the editor). */
 export const EMPTY_PARAGRAPH = '&nbsp;'
@@ -56,7 +116,35 @@ function paragraph(schema: Schema, content: PMNode[] = []): PMNode {
 
 type AnyToken = Token & { tokens?: Token[]; raw: string; text?: string }
 
+const isHtml = (token: Token | undefined, html: string) => token?.type === 'html' && token.raw.trim() === html
+
+/**
+ * The columns starting at `tokens[start]` (an exact COLUMNS_OPEN line): the
+ * token range of each column and the index of the closing line, or null if
+ * this isn't a well-formed block of 2-3 columns (then it stays raw HTML).
+ */
+function columnsAt(tokens: Token[], start: number): { columns: [number, number][]; end: number } | null {
+  const columns: [number, number][] = []
+  let from = start + 1
+  for (let j = from; j < tokens.length; j++) {
+    const token = tokens[j]
+    if (token.type !== 'html') continue
+    if (isHtml(token, COLUMNS_OPEN)) return null // columns are not nested
+    if (isHtml(token, COLUMN_BREAK)) {
+      columns.push([from, j])
+      from = j + 1
+    } else if (isHtml(token, COLUMNS_CLOSE)) {
+      columns.push([from, j])
+      return columns.length >= MIN_COLUMNS && columns.length <= MAX_COLUMNS ? { columns, end: j } : null
+    }
+  }
+  return null
+}
+
 class Converter {
+  /** Inside a column: columns are not nested. */
+  private inColumn = false
+
   constructor(private schema: Schema) {}
 
   private node(name: string, attrs: Record<string, unknown> | null, content?: PMNode[]): PMNode {
@@ -73,16 +161,64 @@ class Converter {
 
   blocks(tokens: Token[]): PMNode[] {
     const out: PMNode[] = []
-    for (const token of tokens) {
-      for (const node of this.block(token as AnyToken)) {
-        // "1." then "1)", or "*" then "+": separate lists in CommonMark, but
-        // written back with the same marker they would merge, so merge now.
-        const prev = out[out.length - 1]
-        if (prev && mergeableLists(prev, node)) out[out.length - 1] = prev.copy(prev.content.append(node.content))
-        else out.push(node)
+    const add = (node: PMNode) => {
+      // "1." then "1)", or "*" then "+": separate lists in CommonMark, but
+      // written back with the same marker they would merge, so merge now.
+      const prev = out[out.length - 1]
+      if (prev && mergeableLists(prev, node)) out[out.length - 1] = prev.copy(prev.content.append(node.content))
+      else out.push(node)
+    }
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i]
+      if (!this.inColumn && this.schema.nodes.columns && isHtml(token, COLUMNS_OPEN)) {
+        const found = columnsAt(tokens, i)
+        if (found) {
+          add(this.columns(tokens, found.columns))
+          i = found.end
+          continue
+        }
       }
+      for (const node of this.block(token as AnyToken)) add(node)
     }
     return out
+  }
+
+  private columns(tokens: Token[], ranges: [number, number][]): PMNode {
+    this.inColumn = true
+    try {
+      const columns = ranges.map(([from, to]) => {
+        const content = this.blocks(tokens.slice(from, to))
+        return this.node('column', null, content.length ? content : [paragraph(this.schema)])
+      })
+      return this.node('columns', null, columns)
+    } finally {
+      this.inColumn = false
+    }
+  }
+
+  /**
+   * "> [!NOTE] Title" and the rest of the quote as a callout, or null. The
+   * body starts on the marker's next line ("tight", as GitHub writes it) or
+   * after an empty ">" line (`gap`).
+   */
+  private callout(tokens: Token[]): PMNode | null {
+    const first = tokens[0] as AnyToken | undefined
+    if (!this.schema.nodes.callout || first?.type !== 'paragraph') return null
+    const nl = first.raw.indexOf('\n')
+    const marker = CALLOUT_MARKER.exec(nl === -1 ? first.raw : first.raw.slice(0, nl))
+    if (!marker) return null
+    const rest = nl === -1 ? '' : first.raw.slice(nl + 1)
+    let body: PMNode[]
+    let gap = false
+    if (rest.trim()) {
+      // The lines after the marker, read on their own.
+      body = this.blocks([...lexer.lexer(rest), ...tokens.slice(1)])
+    } else {
+      body = this.blocks(tokens.slice(1))
+      gap = tokens[1]?.type === 'space' && body.length > 0
+    }
+    const attrs = { type: marker[1], fold: marker[2], title: marker[3] ?? '', gap }
+    return this.node('callout', attrs, body.length ? body : [paragraph(this.schema)])
   }
 
   private block(token: AnyToken): PMNode[] {
@@ -108,6 +244,8 @@ class Converter {
       case 'hr':
         return [this.node('horizontalRule', null)]
       case 'blockquote': {
+        const callout = this.callout((token as Tokens.Blockquote).tokens)
+        if (callout) return [callout]
         const content = this.blocks((token as Tokens.Blockquote).tokens)
         return [this.node('blockquote', null, content.length ? content : [paragraph(this.schema)])]
       }
@@ -119,6 +257,8 @@ class Converter {
         // Without its (up to 3 spaces) indent: written back after a list, an
         // indented block would become part of the list.
         const html = token.raw.replace(/\s+$/, '').replace(/^[ \t]+/, '')
+        // A line that is just "<br>": how a line holding only a line break is written.
+        if (html === '<br>') return [paragraph(this.schema, [this.node('hardBreak', null)])]
         return html ? [this.node('htmlBlock', { html })] : []
       }
       default: {
@@ -261,6 +401,10 @@ class Converter {
         case 'del':
           out.push(...this.inline(token.tokens ?? [], this.mark('strike').addToSet(marks)))
           break
+        case 'highlight':
+          if (this.schema.marks.highlight) out.push(...this.inline(token.tokens ?? [], this.mark('highlight').addToSet(marks)))
+          else text(token.raw)
+          break
         case 'codespan':
           text(token.text ?? '', this.mark('code').addToSet(marks))
           break
@@ -304,6 +448,14 @@ class Converter {
           if (markName && close > i + 1) {
             out.push(...this.inline(tokens.slice(i + 1, close), this.mark(markName).addToSet(marks)))
             i = close
+            break
+          }
+          // Highlights and text colours: the exact opening tag is kept.
+          const colour = this.colourMark(raw)
+          const colourClose = colour ? findClosingTag(tokens, i, colour.tag, true) : -1
+          if (colour && colourClose > i + 1) {
+            out.push(...this.inline(tokens.slice(i + 1, colourClose), colour.mark.addToSet(marks)))
+            i = colourClose
           } else {
             out.push(this.node('htmlInline', { html: raw }).mark(marks))
           }
@@ -317,6 +469,15 @@ class Converter {
       }
     }
     return out
+  }
+
+  /** `<mark>`, `<mark style="background: X">` or `<span style="color: X">` as a mark. */
+  private colourMark(raw: string): { mark: Mark; tag: string } | null {
+    const { highlight, textColor } = this.schema.marks
+    if (highlight && /^<mark\s*>$/i.test(raw)) return { mark: highlight.create({ tag: null }), tag: 'mark' }
+    if (highlight && MARK_STYLE_TAG.test(raw)) return { mark: highlight.create({ tag: raw }), tag: 'mark' }
+    if (textColor && SPAN_COLOR_TAG.test(raw)) return { mark: textColor.create({ tag: raw }), tag: 'span' }
+    return null
   }
 }
 
@@ -409,9 +570,12 @@ function bareCheckbox(item: Tokens.ListItem): string | null {
   return /^\[[ xX]\]$/.test(raw) ? raw : null
 }
 
-/** Finds the `</tag>` that closes the `<tag>` at `index` among sibling tokens. */
-function findClosingTag(tokens: Token[], index: number, tag: string): number {
-  const openRe = new RegExp(`^<${tag}>$`, 'i')
+/**
+ * Finds the `</tag>` that closes the `<tag>` at `index` among sibling tokens
+ * (`attributes`: nested `<tag …>` with attributes count as openings too).
+ */
+function findClosingTag(tokens: Token[], index: number, tag: string, attributes = false): number {
+  const openRe = new RegExp(attributes ? `^<${tag}(?:\\s[^>]*)?>$` : `^<${tag}>$`, 'i')
   const closeRe = new RegExp(`^</${tag}\\s*>$`, 'i')
   let depth = 0
   for (let j = index + 1; j < tokens.length; j++) {

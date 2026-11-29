@@ -82,6 +82,7 @@
   <button class="icon-btn text" class:active={active?.italic} onclick={run((ed) => ed.toggleMark('italic'))} aria-label="Italic" aria-pressed={active?.italic} title="Italic ({mod}I)"><i>I</i></button>
   <button class="icon-btn text" class:active={active?.underline} onclick={run((ed) => ed.toggleMark('underline'))} aria-label="Underline" aria-pressed={active?.underline} title="Underline ({mod}U)"><u>U</u></button>
   <button class="icon-btn text" class:active={active?.strike} onclick={run((ed) => ed.toggleMark('strike'))} aria-label="Strikethrough" aria-pressed={active?.strike} title="Strikethrough"><s>S</s></button>
+  <button class="icon-btn" class:active={!!active?.highlight || !!active?.textColor} onclick={(e) => editor?.openColorPalette(e.currentTarget as HTMLElement)} aria-label="Highlight and text colour" aria-haspopup="dialog" title="Highlight and text colour ({mod}Shift+H highlights)"><Icon name="marker" /></button>
   <span class="sep"></span>
   <button class="icon-btn" class:active={active?.list === 'checklist'} onclick={run((ed) => ed.toggleList('checklist'))} aria-label="Checklist" aria-pressed={active?.list === 'checklist'} title="Checklist ({mod}Shift+L)"><Icon name="checklist" /></button>
   {#each lists as l (l.type)}
