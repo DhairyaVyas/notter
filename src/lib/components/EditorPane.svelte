@@ -2,6 +2,7 @@
   import { onDestroy, tick, untrack } from 'svelte'
   import { api, call, isTauri, openExternal, type Backlink, type NoteDoc } from '../api'
   import { longDate } from '../dates'
+  import { MAX_BYTES, SYNC_BYTES, decode, detectDelimiter, isCsvName, looksBinary, tableForNote, tooBigMessage } from '../csv'
   import { createEditor, noteLinkKey, type ActiveState, type NotterEditor, type SlashOptions } from '../editor'
   import { shareMenu } from '../share'
   import { fold } from '../text'
@@ -103,6 +104,7 @@
       selectAll: untrack(() => selectAllMode),
       onLinkRequest: () => void addLink(),
       onImageRequest: () => void pickImage(),
+      onCsvRequest: () => importCsv(),
       openNoteLink: (title) => void store.openNoteLink(title),
       linkExists: (title) => store.linkKeys.has(noteLinkKey(title)),
       suggestNotes: suggestNotes,
@@ -347,15 +349,52 @@
     }
   }
 
-  /** Web links open in the browser; links to files in the notes folder (attachments) open in their app. */
+  /** Web links open in the browser; CSV files in the CSV viewer; other files in the notes folder (attachments) in their app. */
   async function openLink(href: string, name?: string) {
     try {
       if (/^[a-z][a-z0-9+.-]*:/i.test(href)) await openExternal(href)
+      else if (doc && isCsvName(href)) store.csv = { noteId: doc.id, href, name }
       else if (doc) await call('open_attachment', { id: doc.id, href, name: name ?? null })
     } catch (e) {
       store.showError(e)
     }
   }
+
+  /** "Import CSV…": a file that fits becomes a table in the note; a bigger one is attached and opened in the viewer. */
+  function importCsv() {
+    const input = document.createElement('input')
+    input.type = 'file'
+    // Android's picker would grey out CSV files that apps label with another type.
+    if (store.info?.platform !== 'android') input.accept = '.csv,.tsv,.txt,text/csv,text/tab-separated-values'
+    input.onchange = async () => {
+      const f = input.files?.[0]
+      const noteId = doc?.id
+      if (!f || !noteId || !editor) return
+      try {
+        if (f.size > MAX_BYTES) throw new Error(tooBigMessage(f.size))
+        const bytes = new Uint8Array(await f.arrayBuffer())
+        if (bytes.length <= SYNC_BYTES) {
+          const { text } = decode(bytes)
+          if (!text.trim()) throw new Error('This file is empty.')
+          if (looksBinary(text)) throw new Error("This doesn't look like a CSV file.")
+          const rows = tableForNote(text, detectDelimiter(text, f.name))
+          if (rows) {
+            if (doc?.id === noteId) editor?.insertTableData(rows)
+            return
+          }
+        }
+        const ext = /\.tsv$/i.test(f.name) ? 'tsv' : 'csv'
+        const src = await api.saveAttachment(noteId, bytes, ext)
+        if (doc?.id !== noteId) return
+        editor?.insertFileLink(f.name, src)
+        store.csv = { noteId, href: src, name: f.name, bytes }
+      } catch (e) {
+        store.showError(`Couldn't import the file: ${e instanceof Error ? e.message : e}`)
+      }
+    }
+    input.click()
+  }
+  store.importCsv = importCsv
 
   /** Attach any file (PDF, document, …) to the open note. */
   async function pickFile() {

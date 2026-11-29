@@ -14,8 +14,8 @@
 import './editor.css'
 import { Editor, Extension } from '@tiptap/core'
 import { redoDepth, undoDepth } from '@tiptap/pm/history'
-import { Fragment, Slice } from '@tiptap/pm/model'
-import { EditorState, TextSelection } from '@tiptap/pm/state'
+import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
+import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state'
 import {
   blockTypeOf,
   findList,
@@ -79,6 +79,8 @@ export interface EditorOptions {
   onLinkRequest?: () => void
   /** The "/image" command: pick an image, then call insertImage(). Without it the command is hidden. */
   onImageRequest?: () => void
+  /** The "/csv" command: pick a CSV file, then e.g. call insertTableData(). Without it the command is hidden. */
+  onCsvRequest?: () => void
   // [[Note links]] and #tags (see notelinks.ts). All optional; change them later with setLinkOptions().
   /** Ctrl/Cmd+click on a [[link]]: the title as written (shown text removed, spaces collapsed). */
   openNoteLink?: (title: string) => void
@@ -113,6 +115,14 @@ export interface NotterEditor {
   toggleMark(m: 'bold' | 'italic' | 'underline' | 'strike'): void
   toggleList(l: ListType): void
   insertTable(rows?: number, cols?: number): void
+  /**
+   * A table filled with plain text (e.g. an imported CSV file), at the caret.
+   * `header`: the first row is the header row; otherwise an empty one is added
+   * (Markdown tables always have one). Short rows are padded; line breaks in a
+   * cell stay line breaks; spaces around a cell's text are dropped.
+   */
+  /** `afterAttachment`: put the table below the line holding the attachment chip with this href (else at the caret). */
+  insertTableData(rows: string[][], header?: boolean, afterAttachment?: string): void
   /** null removes the link. */
   setLink(href: string | null): void
   insertImage(src: string): void
@@ -172,6 +182,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     options: () => slashOptions,
     onLinkRequest: opts.onLinkRequest,
     onImageRequest: opts.onImageRequest,
+    onCsvRequest: opts.onCsvRequest,
   })
 
   let linkOptions: NoteLinkOptions = {
@@ -295,6 +306,49 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     toggleList: (l) => toggleList(editor, l),
     insertTable: (rows = 3, cols = 3) => {
       editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run()
+    },
+    insertTableData: (rows, header = true, afterAttachment) => {
+      if (!rows.length || !editor.isEditable) return
+      const { schema } = editor.state
+      const width = Math.max(1, ...rows.map((r) => r.length))
+      const cell = (type: 'tableHeader' | 'tableCell', text = '') => {
+        const inline: PMNode[] = []
+        text
+          .replace(/\r\n?/g, '\n')
+          .trim()
+          .split('\n')
+          .forEach((line, i) => {
+            if (i > 0) inline.push(schema.nodes.hardBreak.create())
+            if (line.trim()) inline.push(schema.text(line.trim()))
+          })
+        return schema.nodes[type].create(null, schema.nodes.paragraph.create(null, inline))
+      }
+      const row = (type: 'tableHeader' | 'tableCell', cells: string[]) =>
+        schema.nodes.tableRow.create(null, Array.from({ length: width }, (_, i) => cell(type, cells[i])))
+      const table = schema.nodes.table.create(null, [
+        row('tableHeader', header ? rows[0] : []),
+        ...(header ? rows.slice(1) : rows).map((r) => row('tableCell', r)),
+      ])
+      editor
+        .chain()
+        .focus()
+        .command(({ tr }) => {
+          let chipLineEnd = -1
+          if (afterAttachment) {
+            tr.doc.descendants((node, pos) => {
+              if (chipLineEnd !== -1) return false
+              if (node.type.name === 'attachment' && node.attrs.href === afterAttachment) {
+                chipLineEnd = tr.doc.resolve(pos).end()
+              }
+            })
+          }
+          if (chipLineEnd !== -1) tr.setSelection(TextSelection.create(tr.doc, chipLineEnd))
+          // Never replace a selected chip (or image) with the table.
+          else if (tr.selection instanceof NodeSelection) tr.setSelection(TextSelection.near(tr.doc.resolve(tr.selection.to)))
+          tr.replaceSelectionWith(table).scrollIntoView()
+          return true
+        })
+        .run()
     },
     setLink: (href) => {
       const chain = editor.chain().focus()

@@ -4,7 +4,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Editor } from '@tiptap/core'
 import { Slice } from '@tiptap/pm/model'
-import { TextSelection } from '@tiptap/pm/state'
+import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import { createEditor, type EditorOptions, type NotterEditor } from './index'
 
@@ -223,6 +223,48 @@ describe('formatting commands', () => {
     select(img.view, 'pic:', { atEnd: true })
     img.editor.insertImage('_attachments/p.png')
     expect(img.editor.getMarkdown()).toBe('pic:![](_attachments/p.png)\n')
+  })
+
+  it('inserts plain-text data (an imported CSV) as a table that survives saving', () => {
+    const data = [
+      ['Name', 'Notes', 'Price'],
+      ['A | B', 'line one\nline two', '1,5'],
+      ['  *not bold*  ', '# not a heading', ''],
+      ['<b>x</b> & &amp;', 'C:\\path\\x', '[[Link]] #tag'],
+      ['short row'],
+    ]
+    const { editor, view } = mount('Sales\n')
+    select(view, 'Sales', { atEnd: true })
+    editor.insertTableData(data)
+    const md = editor.getMarkdown()
+    expect(md.split('\n').slice(2, 4)).toEqual(['| Name | Notes | Price |', '| --- | --- | --- |'])
+    expect(md).toContain('| A \\| B | line one<br>line two | 1,5 |')
+
+    // Opened again, the cells are the same text (trimmed, padded) and saving changes nothing.
+    const again = mount(md)
+    expect(again.editor.getMarkdown()).toBe(md)
+    const table = again.view.state.doc.child(1)
+    expect(table.type.name).toBe('table')
+    const cells: string[][] = []
+    table.forEach((row) => {
+      const out: string[] = []
+      row.forEach((cell) => out.push(cell.textBetween(0, cell.content.size, '\n', '\n')))
+      cells.push(out)
+    })
+    expect(cells).toEqual([
+      ['Name', 'Notes', 'Price'],
+      ['A | B', 'line one\nline two', '1,5'],
+      ['*not bold*', '# not a heading', ''],
+      ['<b>x</b> & &amp;', 'C:\\path\\x', '[[Link]] #tag'],
+      ['short row', '', ''],
+    ])
+    expect(table.child(0).child(0).type.name).toBe('tableHeader')
+    expect(table.child(1).child(0).type.name).toBe('tableCell')
+
+    // Without a header row, an empty one goes on top.
+    const plain = mount('')
+    plain.editor.insertTableData([['1', '2']], false)
+    expect(plain.editor.getMarkdown()).toBe('|  |  |\n| --- | --- |\n| 1 | 2 |\n')
   })
 
   it('undoes and redoes', () => {
@@ -461,6 +503,21 @@ describe('attachment chips', () => {
     select(view, 'See ', { atEnd: true })
     key(view, { key: 'Delete' })
     expect(editor.getMarkdown()).not.toContain('report.pdf')
+  })
+
+  it('a CSV table goes below the line with its chip, never over a selected chip', () => {
+    const { editor, view } = mount('Top\n\nSee [data.csv](_attachments/x.csv) here\n\nEnd\n')
+    select(view, 'Top', { atEnd: true })
+    editor.insertTableData([['a', 'b'], ['1', '2']], true, '_attachments/x.csv')
+    expect(editor.getMarkdown()).toBe('Top\n\nSee [data.csv](_attachments/x.csv) here\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\nEnd\n')
+    editor.setMarkdown('See [data.csv](_attachments/x.csv)\n')
+    let at = -1
+    view.state.doc.descendants((n, pos) => {
+      if (n.type.name === 'attachment') at = pos
+    })
+    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, at)))
+    editor.insertTableData([['a'], ['1']])
+    expect(editor.getMarkdown()).toContain('[data.csv](_attachments/x.csv)')
   })
 
   it('attached files are inserted as chips', () => {

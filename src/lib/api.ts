@@ -333,6 +333,9 @@ export const api = {
   search: (query: string) => call<SearchHit[]>('search', { query }),
   saveAttachment: (noteId: string, bytes: Uint8Array, ext: string) =>
     call<string>('save_attachment', bytes, { headers: { 'x-note-id': noteId, 'x-ext': ext } }),
+  /** The bytes of a file linked from note `noteId` (`href` as in the note), up to 200 MB. */
+  readAttachment: (noteId: string, href: string) =>
+    call<ArrayBuffer | number[]>('read_attachment', { id: noteId, href }).then((b) => new Uint8Array(b)),
   showNotesFolder: (id?: string) => call<void>('show_notes_folder', { id }),
 
   // Locked notes. Errors are user-facing strings (e.g. "Wrong password.").

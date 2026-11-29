@@ -65,7 +65,7 @@ interface SlashCommand extends SlashCommandInfo {
   inline: boolean
   /** Markdown of a user snippet. */
   snippet?: string
-  needs?: 'link' | 'image'
+  needs?: 'link' | 'image' | 'csv'
   run: (ctx: RunContext, range: Range) => void
 }
 
@@ -73,6 +73,7 @@ export interface SlashHost {
   options(): SlashOptions
   onLinkRequest?: () => void
   onImageRequest?: () => void
+  onCsvRequest?: () => void
 }
 
 // --------------------------------------------------------------- commands
@@ -240,6 +241,18 @@ const BUILT_INS: SlashCommand[] = [
       host.onImageRequest?.()
     },
   }),
+  cmd({
+    name: 'csv',
+    label: 'CSV file as table',
+    group: 'Insert',
+    icon: 'table',
+    aliases: ['spreadsheet', 'import'],
+    needs: 'csv',
+    run: ({ editor, host }, range) => {
+      removeQuery(editor, range).run()
+      host.onCsvRequest?.()
+    },
+  }),
 
   // Date & time
   cmd({
@@ -331,7 +344,7 @@ function snippetCommands(snippets: readonly Snippet[]): SlashCommand[] {
 }
 
 /** Built-ins (minus unavailable ones) followed by snippets; a snippet replaces a built-in with its name. */
-function allCommands(snippets: readonly Snippet[], available: { link: boolean; image: boolean }): SlashCommand[] {
+function allCommands(snippets: readonly Snippet[], available: { link: boolean; image: boolean; csv: boolean }): SlashCommand[] {
   const user = snippetCommands(snippets)
   const taken = new Set(user.map((c) => c.name.toLowerCase()))
   const builtIns = BUILT_INS.filter((c) => !taken.has(c.name) && (!c.needs || available[c.needs])).map((c) =>
@@ -340,13 +353,12 @@ function allCommands(snippets: readonly Snippet[], available: { link: boolean; i
   return [...builtIns, ...user]
 }
 
-/** The commands, for the app's shortcuts panel. Link and Image are included unless switched off. */
+/** The commands, for the app's shortcuts panel. Link, Image and CSV are included unless switched off. */
 export function slashCommandList(
-  options: Partial<Pick<SlashOptions, 'snippets'>> & { link?: boolean; image?: boolean } = {},
+  options: Partial<Pick<SlashOptions, 'snippets'>> & { link?: boolean; image?: boolean; csv?: boolean } = {},
 ): SlashCommandInfo[] {
-  return allCommands(options.snippets ?? [], { link: options.link ?? true, image: options.image ?? true }).map(
-    ({ name, label, hint, group }) => ({ name, label, hint, group }),
-  )
+  const available = { link: options.link ?? true, image: options.image ?? true, csv: options.csv ?? true }
+  return allCommands(options.snippets ?? [], available).map(({ name, label, hint, group }) => ({ name, label, hint, group }))
 }
 
 /**
@@ -523,6 +535,7 @@ class SlashController {
     const commands = allCommands(this.host.options().snippets, {
       link: !!this.host.onLinkRequest,
       image: !!this.host.onImageRequest,
+      csv: !!this.host.onCsvRequest,
     })
     const usable = inTableCell(doc, pos)
       ? commands.filter((c) => c.inline || (c.snippet !== undefined && isInlineSnippet(c.snippet, this.editor.schema)))

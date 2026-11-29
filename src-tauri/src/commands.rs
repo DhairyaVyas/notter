@@ -675,6 +675,30 @@ fn remove_old_files(dir: &std::path::Path, age: std::time::Duration) {
     }
 }
 
+/// The bytes of a file linked from a note (e.g. a CSV for the viewer), sent as
+/// raw binary rather than JSON, which would be slow for big files.
+#[tauri::command]
+pub async fn read_attachment(
+    state: State<'_, AppState>,
+    id: String,
+    href: String,
+) -> CmdResult<tauri::ipc::Response> {
+    const MAX: u64 = 200 * 1024 * 1024;
+    let path = attachment_path(&state, &id, &href)?;
+    let size = std::fs::metadata(&path).map_err(err)?.len();
+    if size > MAX {
+        return Err(format!(
+            "This file is too big to open in Notter ({} MB; the limit is 200 MB). Open it in another app instead.",
+            size / (1024 * 1024)
+        ));
+    }
+    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(path))
+        .await
+        .map_err(err)?
+        .map_err(|e| format!("Couldn't read the file: {e}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 fn percent_decode(s: &str) -> String {
     let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
     let bytes = s.as_bytes();
