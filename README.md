@@ -126,6 +126,12 @@ restores and deletes, and kept for up to 90 days. Notes deleted permanently can 
   shortcut and the folder for quick notes in Settings → General.
 - **Android:** in any app, **Share → Notter** saves the shared text or link as a new note.
 
+On a computer, closing the Notter window doesn't quit it: Notter stays in the system tray (the menu bar on a Mac), so
+the shortcut keeps working. Open the window again from the tray icon (Mac: also the Dock); quit from the icon's menu
+(Mac: also ⌘Q).
+You can turn this off in Settings → General, and turn on **Open Notter when you sign in** to have it start quietly in
+the tray. (On Linux the tray needs `libayatana-appindicator3`, which most desktops have.)
+
 ### More
 - **Attach files:** drop any file (PDF, document…) into a note, or ••• → Attach File. Ctrl/⌘+click opens it.
 - **Several notes at once:** Ctrl/⌘-click or Shift-click notes in the list, then move, pin or delete them together.
@@ -135,7 +141,7 @@ restores and deletes, and kept for up to 90 days. Notes deleted permanently can 
 ### Locked notes
 Lock a note from its ••• menu. The first time, you create a password (with an optional hint). Locked notes are
 encrypted in the file, in sync and in exports; the list, search, other programs and AI apps only see the title.
-One password opens all locked notes; they lock again after 15 minutes or when the app closes (or with the
+One password opens all locked notes; they lock again after 15 minutes or when you close the window (or with the
 open-padlock button). **A forgotten password can't be recovered.**
 
 ### AI connection (optional add-on)
