@@ -161,11 +161,17 @@ export function mathBlockStart(src: string): number {
 
 // ------------------------------------------------------- marked extensions
 
-/** The last character a previous inline token stands for (for the opening-"$" rule). */
+/**
+ * The last character of the text a previous inline token shows (for the
+ * opening-"$" rule), as the editor sees it: "*bold*$x$" ends in "d"; code,
+ * links and pictures count as no character (the editor skips them).
+ */
 function lastChar(tokens: Tokens.Generic[] | undefined): string | undefined {
   const t = tokens?.[tokens.length - 1]
-  if (!t) return undefined
-  const s = t.type === 'text' || t.type === 'escape' ? String(t.text ?? t.raw) : String(t.raw ?? '')
+  if (!t || t.type === 'codespan' || t.type === 'link' || t.type === 'image') return undefined
+  const shown = ['text', 'escape', 'em', 'strong', 'del'].includes(t.type)
+  if (shown && Array.isArray(t.tokens) && t.tokens.length) return lastChar(t.tokens as Tokens.Generic[])
+  const s = shown ? String(t.text ?? t.raw) : String(t.raw ?? '')
   return s ? s[s.length - 1] : undefined
 }
 

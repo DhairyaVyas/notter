@@ -106,9 +106,12 @@ function renderBlock(node: PMNode): string {
       return renderTable(node)
     case 'htmlBlock':
       return String(node.attrs.html ?? '')
-    case 'mathBlock':
-      // "$$", the formula as typed, "$$" (see formula-scan.ts).
-      return node.textContent ? `$$\n${node.textContent}\n$$` : '$$\n$$'
+    case 'mathBlock': {
+      // "$$", the formula as typed, "$$" (see formula-scan.ts). A line that
+      // would read as the closing "$$" (meaningless in LaTeX) gets indented.
+      const tex = node.textContent.replace(/^ {0,3}(\$\$[ \t]*)$/gm, '    $1')
+      return tex ? `$$\n${tex}\n$$` : '$$\n$$'
+    }
     default:
       return node.isTextblock ? renderParagraph(node) : renderBlocks(node)
   }

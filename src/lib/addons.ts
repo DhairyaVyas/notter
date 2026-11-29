@@ -228,9 +228,32 @@ function mermaidRenderer(m: Mermaid): DiagramRenderer {
 // ------------------------------------------------------------- the host
 
 const changed = new Set<() => void>()
+// One renderer of each kind for the whole app, made once its add-on has loaded.
 let formulas: FormulaRenderer | null = null
 let diagrams: DiagramRenderer | null = null
+const starting = new Map<AddonId, Promise<void>>()
 const failed = new Set<AddonId>()
+
+/** Loads the add-on once (however often it's asked for meanwhile), then tells the editors. */
+function start(id: AddonId) {
+  if (starting.has(id) || failed.has(id)) return
+  const loaded =
+    id === 'katex'
+      ? loadKatex().then((k) => {
+          formulas = katexRenderer(k)
+        })
+      : loadMermaid().then((m) => {
+          diagrams = mermaidRenderer(m)
+        })
+  starting.set(
+    id,
+    loaded.then(notify, (e) => {
+      console.warn(`[addons] ${id} not loaded`, e)
+      failed.add(id)
+      starting.delete(id)
+    }),
+  )
+}
 
 /** Called when a renderer finished loading or the theme changed: draw again. Returns unsubscribe. */
 export function onRenderersChanged(cb: () => void): () => void {
@@ -277,43 +300,17 @@ export interface HostOptions {
  */
 export function createVisualHost(o: HostOptions): VisualHost {
   const installed = (id: AddonId) => !!o.status()?.find((a) => a.id === id && a.installed)
-  const get = <T>(id: AddonId, current: T | null, load: () => Promise<T | null>): T | null => {
-    if (!installed(id)) return null
-    if (current || failed.has(id)) return current
-    void load()
-    return null
-  }
   return {
-    formulas: () =>
-      get('katex', formulas, () =>
-        loadKatex().then(
-          (k) => {
-            formulas = katexRenderer(k)
-            notify()
-            return formulas
-          },
-          (e) => {
-            console.warn('[addons] formulas not loaded', e)
-            failed.add('katex')
-            return null
-          },
-        ),
-      ),
-    diagrams: () =>
-      get('mermaid', diagrams, () =>
-        loadMermaid().then(
-          (m) => {
-            diagrams = mermaidRenderer(m)
-            notify()
-            return diagrams
-          },
-          (e) => {
-            console.warn('[addons] diagrams not loaded', e)
-            failed.add('mermaid')
-            return null
-          },
-        ),
-      ),
+    formulas: () => {
+      if (!installed('katex')) return null
+      if (!formulas) start('katex')
+      return formulas
+    },
+    diagrams: () => {
+      if (!installed('mermaid')) return null
+      if (!diagrams) start('mermaid')
+      return diagrams
+    },
     // Once per add-on: shown in the notes opened during one session, then not again.
     hint: (kind) => {
       const status = o.status()

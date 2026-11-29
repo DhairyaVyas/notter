@@ -350,20 +350,19 @@ pub async fn install(app: &AppHandle, id: &str) -> Result<(), String> {
     let addon = find(id)?;
     let data_dir = app.state::<AppState>().data_dir.clone();
     let dir = addon.dir(&data_dir);
-    if progress()
-        .lock()
-        .expect("progress")
-        .get(addon.id)
-        .is_some_and(|p| p.busy)
+    // Checked and marked busy in one step, so two requests can't both start.
     {
-        return Err(format!("The {} add-on is already downloading.", addon.name));
-    }
-    set(app, addon.id, |p| {
+        let mut all = progress().lock().expect("progress");
+        let p = all.entry(addon.id).or_default();
+        if p.busy {
+            return Err(format!("The {} add-on is already downloading.", addon.name));
+        }
         *p = Progress {
             busy: true,
             ..Default::default()
-        }
-    });
+        };
+    }
+    set(app, addon.id, |_| {});
     let result = async {
         let mut done = 0u64;
         let mut todo = Vec::new();
@@ -424,6 +423,17 @@ pub async fn install(app: &AppHandle, id: &str) -> Result<(), String> {
 pub fn remove(app: &AppHandle, id: &str) -> Result<(), String> {
     let addon = find(id)?;
     let data_dir = app.state::<AppState>().data_dir.clone();
+    if progress()
+        .lock()
+        .expect("progress")
+        .get(addon.id)
+        .is_some_and(|p| p.busy)
+    {
+        return Err(format!(
+            "The {} add-on is still downloading. Try again when it's done.",
+            addon.name
+        ));
+    }
     match std::fs::remove_dir_all(addon.dir(&data_dir)) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

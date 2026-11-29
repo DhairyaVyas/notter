@@ -72,6 +72,14 @@ describe('which "$" starts a formula', () => {
     expect(tex('\u0001$x$')).toEqual(['x'])
   })
 
+  it('in Markdown, look at the text before the "$" the way the editor does', () => {
+    // "*bold*$x$": the "$" follows "d" (a letter), so no formula, in the file or the editor.
+    expect(parse('*bold*$x_1$\n').textContent).toBe('bold$x_1$')
+    expect(tex('bold$x$')).toEqual([])
+    // After code or a link a formula may start (the editor skips those).
+    expect(parse('`c`$a*b*c$\n').textContent).toBe('c$a*b*c$')
+  })
+
   it('reports positions', () => {
     expect(formulaAt('a $x$ b', 2)).toEqual({ from: 2, to: 5, tex: 'x', display: false })
     expect(formulaAt('a$x$', 1)).toBeNull()
@@ -154,6 +162,12 @@ describe('formulas are read and written exactly as typed', () => {
     expect(serializeMarkdown(p('[x] $a_b^*$'))).toBe('[x] $a_b^*$\n')
     const block = schema.nodes.doc.create(null, [schema.nodes.mathBlock.create(null, [schema.text('  a \\\\ b')])])
     expect(serializeMarkdown(block)).toBe('$$\n  a \\\\ b\n$$\n')
+    // A "$$" line inside can't end the block early.
+    const fence = schema.nodes.doc.create(null, [schema.nodes.mathBlock.create(null, [schema.text('a\n$$\nb')])])
+    const md = serializeMarkdown(fence)
+    expect(md).toBe('$$\na\n    $$\nb\n$$\n')
+    expect(parse(md).childCount).toBe(1)
+    expect(rt(md)).toBe(md)
   })
 
   it('survives fuzzing with dollars, backslashes and markup', () => {
