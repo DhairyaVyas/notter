@@ -11,11 +11,49 @@ A calm, fast notes app for Windows, macOS, Linux and Android.
 - **Free sync** between your devices through your own storage (Cloudflare R2 or WebDAV), with
   optional end-to-end encryption.
 
-The full product spec is in [docs/SPEC.md](docs/SPEC.md). Version 0.1.0 covered all eight milestones; 0.2.0 added
-locked notes, slash commands, an outline, back/forward history, the Ctrl+/ command list, sharing, folder colours,
-sorting and the optional AI add-on; 0.3.0 adds links between notes, #tags, version history, quick capture,
-search filters, smart (meaning) search, selecting several notes, favourite folders, text size and file attachments.
-Speed measurements are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are in
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+## What's in each version
+
+✅ works · — not on this device · *Mac* = Apple Silicon and Intel · *Linux* = AppImage, .deb and .rpm
+
+| Feature | Since | Windows | Mac | Linux | Android |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Notes are plain Markdown files in normal folders | 0.1 | ✅ | ✅ | ✅ | ✅ |
+| Choose where your notes folder is | 0.1 | ✅ | ✅ | ✅ | — (app storage) |
+| Editor: titles, headings, lists, checklists, tables, images, code | 0.1 | ✅ | ✅ | ✅ | ✅ |
+| Instant search across all notes | 0.1 | ✅ | ✅ | ✅ | ✅ |
+| Math notes (`=` shows the answer; units, %, currencies) | 0.1 | ✅ | ✅ | ✅ | ✅ |
+| Folders, pinned notes, Recently Deleted (30 days) | 0.1 | ✅ | ✅ | ✅ | ✅ |
+| Free sync through your own storage, optional end-to-end encryption | 0.1 | ✅ | ✅ | ✅ | ✅ |
+| Light and dark appearance | 0.1 | ✅ | ✅ | ✅ | ✅ |
+| Export everything as .zip, import a folder of .md files | 0.1 | ✅ | ✅ | ✅ | ✅ |
+| Swipe a note to pin or delete it | 0.1 | — | — | — | ✅ |
+| Automatic updates | 0.1 | ✅ | ✅ | ✅ (AppImage) | — (install the new .apk) |
+| Locked notes (password, encrypted in the file) | 0.2 | ✅ | ✅ | ✅ | ✅ |
+| `/` commands (date, time, table, …) and your own snippets | 0.2 | ✅ | ✅ | ✅ | ✅ |
+| Outline of a note's headings | 0.2 | ✅ | ✅ | ✅ | ✅ |
+| Back / Forward between notes | 0.2 | ✅ keys, mouse buttons | ✅ keys | ✅ keys, mouse buttons | ✅ back gesture |
+| Ctrl+/ list of every command and shortcut | 0.2 | ✅ | ✅ | ✅ | — (needs a keyboard) |
+| Ctrl+A grows: paragraph → note → everything | 0.2 | ✅ | ✅ | ✅ | — (needs a keyboard) |
+| Share: copy, save as .md / .txt / web page, print or PDF | 0.2 | ✅ | ✅ | ✅ | ✅ share sheet |
+| Duplicate a note, folder colours, sort options, folder path above notes | 0.2 | ✅ | ✅ | ✅ | ✅ |
+| AI connection add-on (Claude desktop app, Claude Code) | 0.2 | ✅ | ✅ | ✅ Claude Code | — |
+| Progress bar while a big folder loads | 0.2 | ✅ | ✅ | ✅ | ✅ |
+| `[[Links]]` between notes, "Linked from", links follow renames | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| `#tags` with a Tags list in the sidebar | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| Version history; recover notes deleted permanently | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| Quick Note from anywhere | 0.3 | ✅ Ctrl+Alt+N | ✅ ⌥⌘N | ✅ Ctrl+Alt+N | ✅ Share → Notter |
+| Keep running in the tray / menu bar, open at sign-in | 0.3 | ✅ | ✅ | ✅ (if the desktop has a tray) | — |
+| Search filters (`in:`, `#tag`, `is:`, `has:`, `edited:` …) and recent searches | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| Smart search by meaning (optional 31 MB download) | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| Select several notes, then move / pin / delete them | 0.3 | ✅ | ✅ | ✅ | — |
+| Favourite folders | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| Text size, font, line width, zoom | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| Attach any file (PDF, document, …); click or tap to open it | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| CSV files: view, sort and filter big ones; small ones become a table | 0.3 | ✅ | ✅ | ✅ | ✅ |
+| Click or tap a math result to keep it (phones have no Tab key) | 0.3 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -104,7 +142,7 @@ Download the file for your system from the **Releases** page of this repository.
 - **Math:** `rent = 1450`, `food = 600`, then `rent + food =` shows `2050`. Also units
   (`5 km to miles =`), percentages (`15% of 80 =`, `80 + 15% =`), functions (`sqrt(2) =`),
   and currencies (`100 USD to EUR =`, using daily rates that keep working offline). Press **Tab**
-  to write a result into the note. Turn math off in Settings, or for one note in its ••• menu.
+  (or click/tap the grey answer) to write a result into the note. Turn math off in Settings, or for one note in its ••• menu.
 
 ### Links, tags and search
 - **Link notes:** type `[[` and pick a note (or type a new title). Ctrl/⌘+click a link to open it. Under each note,
@@ -127,7 +165,8 @@ restores and deletes, and kept for up to 90 days. Notes deleted permanently can 
 - **Android:** in any app, **Share → Notter** saves the shared text or link as a new note.
 
 ### More
-- **Attach files:** drop any file (PDF, document…) into a note, or ••• → Attach File. Ctrl/⌘+click opens it.
+- **Attach files:** drop any file (PDF, document…) into a note, or ••• → Attach File. It shows as a small chip:
+  click (or tap) it to open the file in its usual app; Backspace removes it.
 - **Several notes at once:** Ctrl/⌘-click or Shift-click notes in the list, then move, pin or delete them together.
 - **Favourite folders:** right-click a folder → Add to Favourites.
 - **Text size, font and line width:** Settings → Editor.
