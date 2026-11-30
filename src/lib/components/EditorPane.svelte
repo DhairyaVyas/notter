@@ -648,7 +648,7 @@
     store.menu = { x, y, items }
   }
 
-  /** Phones: the outline as a menu of headings. */
+  /** Phones: the outline as a menu of headings (with the dividers between them as lines). */
   function outlineMenu(x: number, y: number) {
     const ed = editor
     if (!ed) return
@@ -657,7 +657,11 @@
       x,
       y,
       items: items.length
-        ? items.map((h) => ({ label: `${'\u2003'.repeat(h.level - 1)}${h.text}`, action: () => ed.goToHeading(h.pos) }))
+        ? items.map((h) =>
+            h.level === 0
+              ? { label: '', separator: true, action: () => {} }
+              : { label: `${'\u2003'.repeat(h.level - 1)}${h.text}`, action: () => ed.goToHeading(h.pos) },
+          )
         : [{ label: 'No headings in this note', disabled: true, action: () => {} }],
     }
   }

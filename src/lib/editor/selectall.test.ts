@@ -144,6 +144,16 @@ describe('outline', () => {
     expect(editor.headingElement(1)).toBeNull()
   })
 
+  it('shows a divider between headings as a line (one in a row, none at the ends)', () => {
+    const { editor, view } = mount('---\n\n# Africa\n\n## Morocco\n\ntext\n\n---\n\n---\n\n## South Africa\n\n---\n\nend\n\n---\n')
+    const items = editor.outline()
+    expect(items.map(({ level, text }) => `${level}:${text}`)).toEqual(['1:Africa', '2:Morocco', '0:', '2:South Africa'])
+    expect(view.state.doc.nodeAt(items[2].pos)!.type.name).toBe('horizontalRule')
+    expect(editor.headingElement(items[2].pos)).toBeNull()
+    // Without headings there is nothing to divide.
+    expect(mount('a\n\n---\n\nb\n').editor.outline()).toEqual([])
+  })
+
   it('notifies only when the outline changes', () => {
     const { editor, view } = mount(md)
     const cb = vi.fn()

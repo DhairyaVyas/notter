@@ -106,6 +106,9 @@
   <div class="scrim clear" onclick={() => (store.menu = null)} oncontextmenu={(e) => { e.preventDefault(); store.menu = null }}></div>
   <div class="menu" bind:this={menuEl} style:left="{menuPos.x}px" style:top="{menuPos.y}px" role="menu" tabindex="-1" onkeydown={menuKey}>
     {#each store.menu.items as item, i (i)}
+      {#if item.separator}
+        <div class="menu-sep" role="separator"></div>
+      {:else}
       <button
         role="menuitem"
         class:danger={item.danger}
@@ -118,6 +121,7 @@
         {#if item.color}<span class="dot" style:background={item.color}></span>{:else if item.icon}<Icon name={item.icon} size={16} />{/if}
         <span>{item.label}</span>
       </button>
+      {/if}
     {/each}
   </div>
 {/if}
@@ -195,6 +199,12 @@
     border: 1px solid var(--border);
     box-shadow: var(--shadow-lg);
     animation: pop 120ms ease-out;
+  }
+
+  .menu-sep {
+    height: 1px;
+    margin: 4px 10px;
+    background: var(--border);
   }
 
   .menu button {

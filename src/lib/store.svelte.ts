@@ -51,6 +51,8 @@ export interface MenuItem {
   color?: string
   danger?: boolean
   disabled?: boolean
+  /** A line between groups of items (label and action are ignored). */
+  separator?: boolean
   action: () => void
 }
 

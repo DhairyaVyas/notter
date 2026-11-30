@@ -1,13 +1,14 @@
 // Heading index for the app's outline panel: Title, Heading and Subheading
-// lines (h1-h3) in document order.
+// lines (h1-h3) in document order, and the dividers (---) between them.
 
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 
 export interface OutlineItem {
-  level: 1 | 2 | 3
+  /** 1-3: a Title, Heading or Subheading line; 0: a divider (text is empty). */
+  level: 0 | 1 | 2 | 3
   text: string
-  /** Document position of the heading node (`doc.nodeAt(pos)` is the heading). */
+  /** Document position of the heading (or divider) node: `doc.nodeAt(pos)` is it. */
   pos: number
 }
 
@@ -18,10 +19,15 @@ export function extractOutline(doc: PMNode): OutlineItem[] {
       const level = Number(node.attrs.level)
       const text = node.textContent.replace(/\s+/g, ' ').trim()
       if (text && level >= 1 && level <= 3) items.push({ level: level as 1 | 2 | 3, text, pos })
+    } else if (node.type.name === 'horizontalRule') {
+      // Only a divider between two headings shows, and only one in a row.
+      const last = items[items.length - 1]
+      if (last && last.level !== 0) items.push({ level: 0, text: '', pos })
     }
     // Headings can sit in quotes and list items, never inside a line.
     return !node.isTextblock
   })
+  while (items.length && items[items.length - 1].level === 0) items.pop()
   return items
 }
 

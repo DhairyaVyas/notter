@@ -1,5 +1,6 @@
 <script lang="ts">
-  // The note's headings (Title, Heading, Subheading) as a clickable outline.
+  // The note's headings (Title, Heading, Subheading) as a clickable outline,
+  // with a line where the note has a divider between them.
   // The heading currently at the top of the note is highlighted.
   import { untrack } from 'svelte'
   import type { NotterEditor, OutlineItem } from '../editor'
@@ -65,9 +66,13 @@
   {#if items.length}
     <ul>
       {#each items as item, i (i)}
-        <li>
-          <button class="lvl{item.level}" class:current={i === current} onclick={() => go(item)} title={item.text}>{item.text}</button>
-        </li>
+        {#if item.level === 0}
+          <li class="divider" role="separator"></li>
+        {:else}
+          <li>
+            <button class="lvl{item.level}" class:current={i === current} onclick={() => go(item)} title={item.text}>{item.text}</button>
+          </li>
+        {/if}
       {/each}
     </ul>
   {:else}
@@ -140,6 +145,12 @@
   .lvl3 {
     padding-left: 30px;
     font-size: 0.8rem;
+  }
+
+  .divider {
+    height: 1px;
+    margin: 6px 10px;
+    background: var(--border);
   }
 
   .empty {
