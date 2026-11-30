@@ -51,7 +51,8 @@ export interface Settings {
   showNotePath: boolean
   listFolderLabels: 'auto' | 'always' | 'never'
   noteFontSize: number
-  noteFont: 'system' | 'serif' | 'rounded' | 'mono'
+  /** One of NOTE_FONTS (lib/fonts.ts): 'system', 'inter', 'legible', 'rounded', 'serif', 'lora', 'handwriting', 'mono'. */
+  noteFont: string
   noteWidth: 'narrow' | 'normal' | 'wide' | 'full'
   zoom: number
   favoriteFolders: string[]

@@ -1,5 +1,6 @@
 import { mount } from 'svelte'
 import './app.css'
+import './assets/fonts/fonts.css'
 import App from './App.svelte'
 import { isCaptureWindow } from './lib/capture'
 import QuickCapture from './lib/components/QuickCapture.svelte'

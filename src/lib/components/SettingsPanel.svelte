@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { NOTE_FONTS, NOTE_FONT_GROUPS } from '../fonts'
   import { api, call, pickFolder, type Settings, type Snippet, type SyncSettings } from '../api'
   import { DATE_PRESETS, TIME_PRESETS, formatDate } from '../editor'
   import { store, type SettingsTab } from '../store.svelte'
@@ -278,13 +279,17 @@
           </div>
           <div class="field">
             <span>Font</span>
-            <select value={s.noteFont} onchange={(e) => store.updateSettings({ noteFont: e.currentTarget.value })} aria-label="Font">
-              <option value="system">System</option>
-              <option value="serif">Serif</option>
-              <option value="rounded">Rounded</option>
-              <option value="mono">Monospaced</option>
+            <select value={NOTE_FONTS.some((f) => f.id === s.noteFont) ? s.noteFont : 'system'} onchange={(e) => store.updateSettings({ noteFont: e.currentTarget.value })} aria-label="Font">
+              {#each NOTE_FONT_GROUPS as g (g)}
+                <optgroup label={g}>
+                  {#each NOTE_FONTS.filter((f) => f.group === g) as f (f.id)}<option value={f.id}>{f.label}</option>{/each}
+                </optgroup>
+              {/each}
             </select>
           </div>
+          <p class="font-preview" aria-hidden="true">
+            <b>Shopping list</b> for the <i>weekend</i>: apples, coffee, 2 × bread, café au lait. 1234567890
+          </p>
           <div class="field">
             <span>Line width</span>
             <select value={s.noteWidth} onchange={(e) => store.updateSettings({ noteWidth: e.currentTarget.value })} aria-label="Line width">
@@ -606,6 +611,17 @@
     width: auto;
     padding: 0 8px;
     font-weight: 600;
+  }
+
+  .font-preview {
+    margin: 2px 0 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--hover);
+    border: 1px solid var(--border);
+    font-family: var(--note-font, inherit);
+    font-size: var(--note-font-size, 16px);
+    line-height: 1.5;
   }
 
   .size-value {

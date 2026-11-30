@@ -71,6 +71,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Reminders in notes (`/remind`, `⏰ 2026-12-01 09:00`), a Reminders list, `has:reminder` | 0.4 | ✅ | ✅ | ✅ | ✅ |
 | Reminder notifications | 0.4 | ✅ while Notter runs (also in the tray) | ✅ while Notter runs (also in the menu bar) | ✅ while Notter runs | ✅ also when Notter is closed |
 | Countdowns (`/countdown`, `⏳ 2026-12-25` shows "in 26 days") | 0.4 | ✅ | ✅ | ✅ | ✅ |
+| More note fonts: Inter, Easy to Read, Lora, Handwriting, and a Rounded font on every device (built in, 0.75 MB) | 0.5 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -260,7 +261,9 @@ the tray. (On Linux the tray needs `libayatana-appindicator3`, which most deskto
   left out.
 - **Several notes at once:** Ctrl/⌘-click or Shift-click notes in the list, then move, pin or delete them together.
 - **Favourite folders:** right-click a folder → Add to Favourites.
-- **Text size, font and line width:** Settings → Editor.
+- **Text size, font and line width:** Settings → Editor, with a preview of the font. Fonts: System, **Inter**,
+  **Easy to Read** (Atkinson Hyperlegible, made for low vision), **Rounded**, Serif, **Lora**, **Handwriting** (Caveat)
+  and Monospaced. The bold ones are built into Notter, so a note looks the same on your computer and phone.
 
 ### Sketches, formulas and diagrams
 - **Sketches:** type `/sketch` (or ••• → Add Sketch…) to draw with the mouse, a pen or your finger: pen, marker,
@@ -379,6 +382,7 @@ and are also saved as GitHub secrets. **Copy that folder somewhere safe** (a pas
 | Storage, search, sync, math | Rust library `notter-core` (no UI code) | `crates/notter-core/` |
 | Android extras (share sheet, folder import, reminder alarms) | Kotlin | `src-tauri/gen/android/app/src/main/java/` |
 | Release builds | GitHub Actions + tauri-action | `.github/workflows/release.yml` |
+| Note fonts (Inter, Atkinson Hyperlegible Next, Lora, Nunito, Caveat; SIL Open Font License, from Fontsource 5.3.0) | woff2, Latin + Latin Extended | `src/assets/fonts/` (licences next to them) |
 
 ### One-time setup (Ubuntu, including WSL on Windows)
 

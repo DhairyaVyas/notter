@@ -55,7 +55,8 @@ pub struct Settings {
     pub list_folder_labels: String,
     /// Note text size in pixels (16 = normal).
     pub note_font_size: u8,
-    /// "system", "serif", "rounded" or "mono".
+    /// One of the fonts in src/lib/fonts.ts ("system", "inter", "legible", "rounded",
+    /// "serif", "lora", "handwriting", "mono"); anything else shows as "system".
     pub note_font: String,
     /// "narrow", "normal", "wide" or "full".
     pub note_width: String,

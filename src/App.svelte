@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
+  import { NOTE_FONTS } from './lib/fonts'
   import { api, call, isTauri } from './lib/api'
   import { store, type Pane } from './lib/store.svelte'
   import BulkPanel from './lib/components/BulkPanel.svelte'
@@ -93,14 +94,10 @@
     else root.dataset.theme = s.theme
     root.style.setProperty('--accent', s.accent)
     // Note text: size, font and width.
-    root.style.setProperty('--note-font-size', `${s.noteFontSize || 16}px`)
-    const fonts: Record<string, string> = {
-      system: 'inherit',
-      serif: "'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, 'Times New Roman', serif",
-      rounded: "ui-rounded, 'SF Pro Rounded', 'Segoe UI Variable Display', 'Nunito', system-ui, sans-serif",
-      mono: "ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace",
-    }
-    root.style.setProperty('--note-font', fonts[s.noteFont] ?? 'inherit')
+    const font = NOTE_FONTS.find((f) => f.id === s.noteFont)
+    // Handwriting is small for its size, so it gets a little more room.
+    root.style.setProperty('--note-font-size', `${Math.round((s.noteFontSize || 16) * (font?.scale ?? 1))}px`)
+    root.style.setProperty('--note-font', font?.css ?? 'inherit')
     const widths: Record<string, string> = { narrow: '600px', normal: '720px', wide: '920px', full: '100%' }
     root.style.setProperty('--note-width', widths[s.noteWidth] ?? '720px')
   })
