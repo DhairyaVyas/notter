@@ -5,7 +5,7 @@
   import { MAX_BYTES, SYNC_BYTES, decode, detectDelimiter, isCsvName, looksBinary, tableForNote, tooBigMessage } from '../csv'
   import { createEditor, noteLinkKey, type ActiveState, type NotterEditor, type SlashOptions } from '../editor'
   import { loadFolds, saveFolds } from '../folds'
-  import { shareMenu } from '../share'
+  import { copyAsMarkdown, selectedMarkdown, shareMenu } from '../share'
   import { fold } from '../text'
   import { store, type MenuItem } from '../store.svelte'
   import Icon from './Icon.svelte'
@@ -610,6 +610,12 @@
           { label: meta.pinned ? 'Unpin Note' : 'Pin Note', icon: meta.pinned ? 'unpin' : 'pin', action: () => void store.togglePin(id) },
           { label: 'Move to…', icon: 'move', action: () => (store.moveTarget = id) },
           { label: 'Duplicate', icon: 'copy', action: () => void store.duplicateNote(id) },
+          {
+            label: selectedMarkdown(id) ? 'Copy Selection as Markdown' : 'Copy as Markdown',
+            icon: 'clipboard',
+            disabled: meta.locked && !editor,
+            action: () => void copyAsMarkdown(id),
+          },
           { label: 'Share…', icon: 'share', disabled: meta.locked && !editor, action: () => shareMenu(id, x, y) },
           meta.locked
             ? { label: 'Remove Lock', icon: 'unlock', action: () => void store.removeLock(id) }

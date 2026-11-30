@@ -72,6 +72,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Reminder notifications | 0.4 | ✅ while Notter runs (also in the tray) | ✅ while Notter runs (also in the menu bar) | ✅ while Notter runs | ✅ also when Notter is closed |
 | Countdowns (`/countdown`, `⏳ 2026-12-25` shows "in 26 days") | 0.4 | ✅ | ✅ | ✅ | ✅ |
 | More note fonts: Inter, Easy to Read, Lora, Handwriting, and a Rounded font on every device (built in, 0.75 MB) | 0.5 | ✅ | ✅ | ✅ | ✅ |
+| Copy as Markdown: the selected text, or the whole note exactly as it is in its file (Ctrl+Shift+C) | 0.5 | ✅ | ✅ ⌘⇧C | ✅ | ✅ ••• menu |
 
 ---
 
@@ -134,6 +135,7 @@ Download the file for your system from the **Releases** page of this repository.
 | Show or hide the outline | Ctrl+Shift+O | ⌘⇧O |
 | Insert anything (date, table, checklist, your snippets) | type `/` in a note | type `/` in a note |
 | Select paragraph → note → everything | Ctrl+A (press again to grow) | ⌘A |
+| Copy as Markdown (the selection, or the whole note) | Ctrl+Shift+C | ⌘⇧C |
 | Checklist | Ctrl+Shift+L | ⌘⇧L |
 | Bold / Italic / Underline / Strikethrough | Ctrl+B / I / U / Shift+S | ⌘B / I / U / ⇧S |
 | Highlight (yellow) | Ctrl+Shift+H | ⌘⇧H |
@@ -150,6 +152,11 @@ Download the file for your system from the **Releases** page of this repository.
 - **Pin, duplicate, move or share** a note from its ••• menu or by right-clicking it; pinned notes stay on top.
   **Share** copies the note (as text or Markdown), saves it as a file (.md, .txt, web page), prints it or saves
   it as a PDF; on Android it opens the share sheet.
+- **Copy as Markdown:** select some text and press **Ctrl+Shift+C** (Mac: ⌘⇧C), or choose **Copy Selection as
+  Markdown** in the ••• menu, to copy it with its Markdown: `**bold**`, `[links](…)`, `- [ ]` checklists, `##`
+  headings, tables. Part of a line copies just that text (with its formatting); a whole line or several lines
+  keep their heading and list markers. With nothing selected it copies the whole note exactly as it is in its
+  file (without the hidden header with its id and dates).
 - **Sort** the list with the button next to the folder name: by date edited, date created or title.
 - **Where is this note?** The folder path is shown above the open note (click a part to open that folder), and
   search results show each note's folder. Both can be changed in Settings → General.

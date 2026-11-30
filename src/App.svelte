@@ -6,6 +6,7 @@
   import BulkPanel from './lib/components/BulkPanel.svelte'
   import ColumnResizer from './lib/components/ColumnResizer.svelte'
   import { watchShares } from './lib/receiveShare'
+  import { copyAsMarkdown } from './lib/share'
   import { watchReminderTaps } from './lib/reminderTaps'
   import CommandPalette from './lib/components/CommandPalette.svelte'
   import HistoryPanel from './lib/components/HistoryPanel.svelte'
@@ -219,6 +220,9 @@
     } else if (key === ',') {
       e.preventDefault()
       store.settingsOpen = true
+    } else if (key === 'c' && e.shiftKey && !e.altKey && store.selectedId) {
+      e.preventDefault()
+      void copyAsMarkdown(store.selectedId)
     } else if ((key === 'backspace' || key === 'delete') && store.selectedId && !inEditor()) {
       e.preventDefault()
       void store.deleteNote(store.selectedId)

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from '../api'
   import { FILTER_HELP } from '../searchFilters'
-  import { shareMenu } from '../share'
+  import { copyNote, shareMenu } from '../share'
   import { store, viewTitle, folderName, type ListItem, type MenuItem } from '../store.svelte'
   import { templateMenu } from '../templateMenus'
   import { searchTerms } from '../text'
@@ -81,6 +81,7 @@
             { label: 'Move to…', icon: 'move', action: () => (store.moveTarget = id) },
             { label: 'Duplicate', icon: 'copy', action: () => void store.duplicateNote(id) },
             { label: 'Version History…', icon: 'history', action: () => { store.history = { kind: 'note', id } } },
+            { label: 'Copy as Markdown', icon: 'clipboard', disabled: m.locked, action: () => void copyNote(id, 'markdown') },
             { label: 'Share…', icon: 'share', disabled: m.locked, action: () => shareMenu(id, x, y) },
             m.locked
               ? { label: 'Remove Lock', icon: 'unlock', action: () => void store.removeLock(id) }

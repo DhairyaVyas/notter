@@ -6,13 +6,14 @@ import { api, call, isTauri } from './api'
 import { store, type MenuItem } from './store.svelte'
 import { markdownToPlain } from './text'
 
-async function contentOf(id: string): Promise<{ title: string; body: string }> {
+/** `exact`: the Markdown exactly as it is in the note's file (else as the editor writes it). */
+async function contentOf(id: string, exact = false): Promise<{ title: string; body: string }> {
   const meta = store.notes.get(id)
   if (store.selectedId === id && store.activeEditor) {
     await store.flushEditor?.()
-    return { title: meta?.title || 'Note', body: store.activeEditor.getMarkdown() }
-  }
-  if (meta?.locked) throw new Error('Open and unlock the note first.')
+    // A locked note's file is scrambled: the editor has the text.
+    if (!exact || meta?.locked) return { title: meta?.title || 'Note', body: store.activeEditor.getMarkdown() }
+  } else if (meta?.locked) throw new Error('Open and unlock the note first.')
   const doc = await api.readNote(id)
   return { title: doc.title || 'Note', body: doc.body }
 }
@@ -65,7 +66,7 @@ ${html}
 
 export async function copyNote(id: string, as: 'text' | 'markdown'): Promise<void> {
   try {
-    const { body } = await contentOf(id)
+    const { body } = await contentOf(id, as === 'markdown')
     await copyText(as === 'text' ? markdownToPlain(body) : body)
     store.notify(as === 'text' ? 'Copied as text' : 'Copied as Markdown')
   } catch (e) {
@@ -73,9 +74,26 @@ export async function copyNote(id: string, as: 'text' | 'markdown'): Promise<voi
   }
 }
 
+/** The open note's selected text as Markdown (as it's written in the note), or null if nothing is selected. */
+export function selectedMarkdown(id: string): string | null {
+  return store.selectedId === id ? (store.activeEditor?.selectionMarkdown() ?? null) || null : null
+}
+
+/** Ctrl/Cmd+Shift+C: the selected text as Markdown, or the whole note when nothing is selected. */
+export async function copyAsMarkdown(id: string): Promise<void> {
+  const part = selectedMarkdown(id)
+  if (!part) return copyNote(id, 'markdown')
+  try {
+    await copyText(part)
+    store.notify('Copied selection as Markdown')
+  } catch (e) {
+    store.showError(e)
+  }
+}
+
 export async function exportNote(id: string, ext: 'md' | 'txt' | 'html'): Promise<void> {
   try {
-    const { title, body } = await contentOf(id)
+    const { title, body } = await contentOf(id, ext === 'md')
     const contents = ext === 'md' ? body : ext === 'txt' ? markdownToPlain(body) : noteHtml(title, body)
     if (!isTauri) {
       const a = document.createElement('a')

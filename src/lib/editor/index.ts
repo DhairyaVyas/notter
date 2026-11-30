@@ -37,6 +37,7 @@ import { closePopup } from './popup'
 import { findKey, findPlugin, type FindMeta } from './find'
 import { acceptGhost, mathPlugin, setMathEnabled as dispatchMathEnabled, type EvaluateMath } from './math'
 import { parseMarkdown, serializeMarkdown } from './markdown'
+import { selectionMarkdown } from './markdown/selection'
 import { createNoteLinks, type NoteLinkOptions } from './notelinks'
 import { extractOutline, headingDOM, sameOutline, scrollToTop, type OutlineItem } from './outline'
 import { createReminders } from './reminders'
@@ -142,6 +143,8 @@ export interface ActiveState {
 
 export interface NotterEditor {
   getMarkdown(): string
+  /** The selected part as Markdown, as it's written in the note; null when nothing is selected. */
+  selectionMarkdown(): string | null
   /** Replaces the content without an undo step and without calling onChange (history is reset). */
   setMarkdown(md: string): void
   focus(atStart?: boolean): void
@@ -389,6 +392,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
 
   return {
     getMarkdown: () => serializeMarkdown(editor.state.doc),
+    selectionMarkdown: () => selectionMarkdown(editor.state),
     setMarkdown: loadMarkdown,
     focus: (atStart) => {
       editor.commands.focus(atStart ? 'start' : undefined)

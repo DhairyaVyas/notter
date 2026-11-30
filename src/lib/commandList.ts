@@ -4,7 +4,7 @@
 import { api, call } from './api'
 import { shortcutKeys } from './capture'
 import { formatDate, slashCommandList } from './editor'
-import { copyNote, exportNote, printNote, canPrint } from './share'
+import { copyAsMarkdown, copyNote, exportNote, printNote, canPrint } from './share'
 import { store } from './store.svelte'
 import { backUpAllNotes } from './backup'
 import { templateMenuCentered } from './templateMenus'
@@ -66,7 +66,8 @@ export function buildCommands(): Command[] {
           { id: 'duplicate', group: 'Notes', label: 'Duplicate Note', keywords: 'copy', run: onNote((id) => void store.duplicateNote(id)) },
           { id: 'move', group: 'Notes', label: 'Move Note to…', keywords: 'folder', run: onNote((id) => (store.moveTarget = id)) },
           { id: 'copy-text', group: 'Notes', label: 'Copy Note as Text', keywords: 'share clipboard', run: onNote((id) => void copyNote(id, 'text')) },
-          { id: 'copy-md', group: 'Notes', label: 'Copy Note as Markdown', keywords: 'share clipboard', run: onNote((id) => void copyNote(id, 'markdown')) },
+          { id: 'copy-md', group: 'Notes', label: 'Copy Note as Markdown', keywords: 'share clipboard raw source', run: onNote((id) => void copyNote(id, 'markdown')) },
+          { id: 'copy-selection-md', group: 'Notes', label: 'Copy Selection as Markdown (or the whole note)', keys: 'Mod+Shift+C', keywords: 'share clipboard raw source selected text', run: onNote((id) => void copyAsMarkdown(id)) },
           { id: 'export-md', group: 'Notes', label: 'Save Note as Markdown File…', keywords: 'share export', run: onNote((id) => void exportNote(id, 'md')) },
           { id: 'export-html', group: 'Notes', label: 'Save Note as Web Page…', keywords: 'share export html', run: onNote((id) => void exportNote(id, 'html')) },
           ...(canPrint() ? [{ id: 'print', group: 'Notes', label: 'Print or Save as PDF…', keywords: 'share export', keys: undefined, run: onNote((id) => void printNote(id)) }] : []),
