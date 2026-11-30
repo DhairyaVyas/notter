@@ -296,6 +296,10 @@ pub fn strip_line(line: &str) -> String {
             break;
         }
     }
+    // An empty list item or checkbox ("- ", "- [ ] ": the line was trimmed).
+    if matches!(s, "-" | "*" | "+" | "[ ]" | "[x]" | "[X]") {
+        return String::new();
+    }
     if s.starts_with("```") || s.starts_with("~~~") {
         return String::new();
     }
@@ -429,6 +433,14 @@ pub fn strip_inline(s: &str) -> String {
                 } else if rest.starts_with("&gt;") {
                     out.push('>');
                     i += 4;
+                } else if rest.starts_with("&quot;") {
+                    out.push('"');
+                    i += 6;
+                } else if let Some((ch, len)) = numeric_reference(&chars[i..]) {
+                    // "&#32;", "&#160;", "&#x1F600;": the editor writes a space at the
+                    // start or end of a line like this so it isn't lost.
+                    out.push(ch);
+                    i += len;
                 } else {
                     out.push(c);
                     i += 1;
@@ -441,6 +453,28 @@ pub fn strip_inline(s: &str) -> String {
         }
     }
     collapse_ws(&out)
+}
+
+/// A numeric character reference at the start of `chars` ("&#32;", "&#x1F600;"):
+/// the character and how many chars it takes up.
+fn numeric_reference(chars: &[char]) -> Option<(char, usize)> {
+    let hex = matches!(chars.get(2), Some('x' | 'X'));
+    let start = if hex { 3 } else { 2 };
+    if chars.get(1) != Some(&'#') {
+        return None;
+    }
+    let digits = chars
+        .iter()
+        .skip(start)
+        .take_while(|c| c.is_ascii_hexdigit() && (hex || c.is_ascii_digit()))
+        .count();
+    if digits == 0 || digits > 7 || chars.get(start + digits) != Some(&';') {
+        return None;
+    }
+    let text: String = chars[start..start + digits].iter().collect();
+    let code = u32::from_str_radix(&text, if hex { 16 } else { 10 }).ok()?;
+    let ch = char::from_u32(code).filter(|&c| c != '\0')?;
+    Some((ch, start + digits + 1))
 }
 
 fn find_from(chars: &[char], start: usize, target: char) -> Option<usize> {
@@ -545,6 +579,34 @@ mod tests {
         assert!(p.fm.pinned);
         assert_eq!(p.body, "# Hello\n\nWorld\n");
         assert_eq!(serialize(&p.fm, &p.lead, &p.body), text);
+    }
+
+    #[test]
+    fn previews_decode_character_references() {
+        // The editor keeps a space at the end of a line as "&#32;" (templates
+        // like "**Attendees:** {cursor}" leave one).
+        assert_eq!(
+            derive_preview("# Meeting\n\n**Attendees:**&#32;\n\n## Notes\n"),
+            "Attendees: Notes"
+        );
+        assert_eq!(strip_inline("&#160;"), "");
+        assert_eq!(
+            strip_inline("caf&#233; &#x1F600; &quot;hi&quot;"),
+            "café 😀 \"hi\""
+        );
+        // Not references: left as typed.
+        assert_eq!(
+            strip_inline("a &# b &#; c &#12x; d &#0;"),
+            "a &# b &#; c &#12x; d &#0;"
+        );
+        assert_eq!(strip_inline("&#99999999;"), "&#99999999;");
+        // Empty list items and checkboxes aren't text.
+        assert_eq!(
+            derive_preview("# Meeting\n\n## Notes\n\n- \n\n## Action items\n\n- [ ] \n* \n"),
+            "Notes Action items"
+        );
+        assert_eq!(strip_line("- [ ] buy milk"), "buy milk");
+        assert_eq!(strip_line("---"), "---");
     }
 
     #[test]

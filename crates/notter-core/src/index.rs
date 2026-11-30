@@ -21,7 +21,8 @@ use crate::reminders::{NoteReminder, Reminder};
 // 5: text of linked CSV/TSV files in `body` (note_tables). A new version wipes
 //    the index, so existing notes are indexed again once.
 // 6: reminders (note_reminders), and the has:reminder flag.
-const SCHEMA_VERSION: &str = "6";
+// 7: titles, previews and search text decode "&#32;"-style character references.
+const SCHEMA_VERSION: &str = "7";
 
 pub struct Index {
     conn: Connection,
