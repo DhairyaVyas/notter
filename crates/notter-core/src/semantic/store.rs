@@ -265,6 +265,17 @@ impl VectorIndex {
     /// [`super::Model::embed`]), best first. A note's score is that of its
     /// best-matching chunk.
     pub fn search(&self, query: &[f32], limit: usize) -> Vec<SemanticHit> {
+        self.search_where(query, limit, |_| true)
+    }
+
+    /// Like [`search`](Self::search), but only among the notes `keep` accepts
+    /// (the open folder or tag), so notes elsewhere can't crowd them out.
+    pub fn search_where(
+        &self,
+        query: &[f32],
+        limit: usize,
+        keep: impl Fn(&str) -> bool,
+    ) -> Vec<SemanticHit> {
         if query.len() != self.dim || limit == 0 {
             return Vec::new();
         }
@@ -272,6 +283,7 @@ impl VectorIndex {
             .entries
             .iter()
             .enumerate()
+            .filter(|(_, e)| keep(&e.id))
             .map(|(i, e)| {
                 let best = e
                     .values
@@ -412,6 +424,11 @@ mod tests {
         assert!(idx.search(&[1.0, 0.0], 5).is_empty()); // wrong size
         assert!(idx.upsert("bad", "h", &[1.0, 2.0]).is_err());
         assert!(idx.upsert("bad", "h", &[]).is_err());
+        // Only some notes (the open folder): the best of those, even when
+        // better ones elsewhere would fill the limit.
+        assert_eq!(ids(&idx.search_where(&q, 1, |id| id != "z")), vec!["y"]);
+        assert_eq!(ids(&idx.search_where(&q, 5, |id| id == "x")), vec!["x"]);
+        assert!(idx.search_where(&q, 5, |_| false).is_empty());
     }
 
     #[test]

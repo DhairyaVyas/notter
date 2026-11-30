@@ -90,9 +90,10 @@
 <section>
   <h3>Smart search</h3>
   <p class="muted">
-    Find notes by meaning, not just matching words: “ideas for the trip” finds your “Lisbon plans”. It works offline
-    on this device with a small language model (a one-time {sm ? mb(sm.downloadSize) : '31 MB'} download, MIT licence).
-    Results show up under <b>Similar Meaning</b> when you search. Works best with English.
+    Find notes by related words, not just the same ones: “teeth” finds your “Dentist” note, “fitness” your “Workout”. It
+    works offline on this device with a small language model (a one-time {sm ? mb(sm.downloadSize) : '31 MB'} download, MIT
+    licence). Results show up under <b>Similar Meaning</b> when you search. It knows words, not ideas: “trip” won't find
+    a note that only talks about flights and a hotel. Works best with English.
   </p>
   <div class="card">
     <span class="badge-icon"><Icon name="search" size={20} /></span>

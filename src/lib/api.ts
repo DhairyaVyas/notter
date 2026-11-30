@@ -392,7 +392,9 @@ export const api = {
   smartStatus: () => call<SmartStatus>('smart_status'),
   smartInstall: () => call<SmartStatus>('smart_install'),
   smartRemove: () => call<SmartStatus>('smart_remove'),
-  smartSearch: (query: string, limit?: number) => call<{ id: string; score: number }[]>('smart_search', { query, limit }),
+  /** `only`: rank just these notes (the open folder or tag); all notes when left out. */
+  smartSearch: (query: string, limit?: number, only?: string[]) =>
+    call<{ id: string; score: number }[]>('smart_search', { query, limit, only }),
   // Formulas / Diagrams add-ons (downloaded on demand, see addons.ts).
   addonsStatus: () => call<AddonStatus[]>('addons_status'),
   addonInstall: (id: AddonStatus['id']) => call<AddonStatus[]>('addon_install', { id }),

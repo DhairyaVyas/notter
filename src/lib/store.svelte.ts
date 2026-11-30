@@ -829,12 +829,26 @@ class Store {
       return
     }
     const { text, filters } = parseQuery(q)
+    const ctx = filters.length
+      ? await this.filterContext(filters.filter((f) => f.kind === 'tag').map((f) => f.tag))
+      : null
+    const keep = (m: NoteMeta) => !ctx || matchesFilters(m, filters, ctx)
     let hits: SearchHit[] | undefined
     if (text.trim()) {
+      // Smart search only ranks the notes that can be shown here (the open folder or
+      // tag, and the filters), so similar notes elsewhere don't crowd them out.
+      const view = this.view
+      const only =
+        view.kind === 'all' && !ctx
+          ? undefined
+          : [...this.notes.values()]
+              .filter((m) => inView(m, view, this.tagIds, this.reminderIds) && keep(m))
+              .map((m) => m.id)
+      const smart = this.smart?.ready && text.trim().length >= 3 && only?.length !== 0
       // Words first; smart search (if installed) adds notes with a similar meaning.
       const [words, meaning] = await Promise.all([
         this.guard(api.search(text)),
-        this.smart?.ready && text.trim().length >= 3 ? api.smartSearch(text, 30).catch(() => []) : Promise.resolve([]),
+        smart ? api.smartSearch(text, 30, only).catch(() => []) : Promise.resolve([]),
       ])
       hits = words
       if (hits && meaning.length) {
@@ -848,11 +862,10 @@ class Store {
         .map((m) => ({ id: m.id, titleMatch: false, snippet: null }))
     }
     if (!hits) return
-    if (filters.length) {
-      const ctx = await this.filterContext(filters.filter((f) => f.kind === 'tag').map((f) => f.tag))
+    if (ctx) {
       hits = hits.filter((h) => {
         const m = this.notes.get(h.id)
-        return !!m && matchesFilters(m, filters, ctx)
+        return !!m && keep(m)
       })
     }
     if (seq === this.searchSeq) this.hits = hits

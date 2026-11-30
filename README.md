@@ -191,7 +191,9 @@ Download the file for your system from the **Releases** page of this repository.
 - **Where search looks:** the search box searches the folder (or tag) that's open; "Search All Notes" under it,
   or Ctrl+Shift+F (Mac: ⌘⇧F), searches everything.
 - **Smart search (optional):** Settings → AI → Smart search → Turn On (a one-time 31 MB download). Searches then also
-  show notes with a **similar meaning** ("ideas for the trip" finds "Lisbon plans"). Runs offline on your device.
+  show notes with **related words** ("teeth" finds "Dentist", "doctor appointment" finds "Dentist: teeth cleaning on
+  Tuesday", "fitness" finds "Workout"). It knows words, not ideas: "trip" won't find a note that only mentions flights and
+  a hotel. In a folder or tag, it looks only there. Runs offline on your device.
 
 ### Today's note, templates and backups
 - **Today's note:** press **Ctrl+D** (Mac: ⌘D) or the calendar button at the top of the sidebar. It opens today's note,

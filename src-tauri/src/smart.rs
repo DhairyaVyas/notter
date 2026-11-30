@@ -102,7 +102,13 @@ impl SmartSearch {
     }
 
     /// Notes whose meaning matches the query, best first (only reasonably close ones).
-    pub fn search(&self, query: &str, limit: usize) -> Vec<SemanticHit> {
+    /// With `only`, just those notes are ranked (the open folder, tag or filter).
+    pub fn search(
+        &self,
+        query: &str,
+        limit: usize,
+        only: Option<&HashSet<String>>,
+    ) -> Vec<SemanticHit> {
         let Some(model) = self.model.read().expect("model").clone() else {
             return Vec::new();
         };
@@ -112,7 +118,7 @@ impl SmartSearch {
             return Vec::new();
         };
         index
-            .search(&q, limit)
+            .search_where(&q, limit, |id| only.is_none_or(|o| o.contains(id)))
             .into_iter()
             .filter(|h| h.score >= MIN_SCORE)
             .collect()
@@ -351,10 +357,12 @@ pub async fn smart_search(
     app: AppHandle,
     query: String,
     limit: Option<usize>,
+    only: Option<Vec<String>>,
 ) -> Result<Vec<SemanticHit>, String> {
     let smart = app.state::<AppState>().smart.clone();
     let limit = limit.unwrap_or(30).min(200);
-    tauri::async_runtime::spawn_blocking(move || smart.search(&query, limit))
+    let only: Option<HashSet<String>> = only.map(|ids| ids.into_iter().collect());
+    tauri::async_runtime::spawn_blocking(move || smart.search(&query, limit, only.as_ref()))
         .await
         .map_err(|e| e.to_string())
 }

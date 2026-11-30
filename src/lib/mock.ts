@@ -577,8 +577,10 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
     const q = fold(a.query as string)
     const g = groups.find((w) => w.some((x) => q.includes(x)))
     if (!g) return []
+    const only = a.only ? new Set(a.only as string[]) : null
     return [...notes.values()]
-      .filter((m) => m.deleted == null && g.some((x) => fold(`${m.title} ${bodies.get(m.id) ?? ''}`).includes(x)))
+      .filter((m) => m.deleted == null && (!only || only.has(m.id)))
+      .filter((m) => g.some((x) => fold(`${m.title} ${bodies.get(m.id) ?? ''}`).includes(x)))
       .map((m) => ({ id: m.id, score: 0.5 }))
   },
   set_pinned: (a) => update(a.id as string, { pinned: a.pinned as boolean }),

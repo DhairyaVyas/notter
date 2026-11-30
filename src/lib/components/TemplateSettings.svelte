@@ -4,6 +4,7 @@
   import type { Settings } from '../api'
   import { formatDate } from '../editor'
   import { store } from '../store.svelte'
+  import { folderChoices } from '../capture'
   import { openTemplatesFolder } from '../templateMenus'
   import {
     DAILY_TITLE_PRESETS,
@@ -20,11 +21,33 @@
   const isMac = $derived(store.info?.platform === 'macos')
   const format = $derived(s.dailyTitleFormat?.trim() || DEFAULT_DAILY_TITLE)
   const templates = $derived(templateList(store.notes.values(), s))
-  const folderChoices = $derived([...store.folders].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })))
+  /** Every folder, plus the chosen one even before it exists (it's made on first use). */
+  function folderOptions(current: string): { path: string; label: string }[] {
+    const paths = new Set(store.folders)
+    if (current) paths.add(current)
+    return folderChoices([...paths])
+  }
   const today = new Date()
 
   function setFolder(key: 'dailyFolder' | 'templatesFolder', value: string, fallback: string) {
     void store.updateSettings({ [key]: cleanFolderPath(value) || fallback })
+  }
+
+  const NEW_FOLDER = '\u0000new'
+
+  async function pickFolder(e: Event, key: 'dailyFolder' | 'templatesFolder', fallback: string) {
+    const select = e.currentTarget as HTMLSelectElement
+    if (select.value !== NEW_FOLDER) return setFolder(key, select.value, fallback)
+    // Show the current choice again while asking (and if the dialog is cancelled).
+    select.value = s[key] || fallback
+    const name = await store.ask({
+      title: 'New Folder',
+      message: "Notter makes the folder when it's first needed.",
+      input: '',
+      placeholder: 'Folder name (Work/Daily for a folder inside Work)',
+      confirm: 'Use',
+    })
+    if (name?.trim()) setFolder(key, name, fallback)
   }
 </script>
 
@@ -34,17 +57,13 @@
     {isMac ? '⌘D' : 'Ctrl+D'} (or the calendar button in the sidebar) opens today's note, and makes it the first time each
     day.
   </p>
-  <label class="form-line">
+  <div class="field">
     <span>Folder for daily notes</span>
-    <input
-      type="text"
-      list="notter-folder-list"
-      value={s.dailyFolder}
-      placeholder={DEFAULT_DAILY_FOLDER}
-      onchange={(e) => setFolder('dailyFolder', e.currentTarget.value, DEFAULT_DAILY_FOLDER)}
-      spellcheck="false"
-    />
-  </label>
+    <select value={s.dailyFolder || DEFAULT_DAILY_FOLDER} onchange={(e) => pickFolder(e, 'dailyFolder', DEFAULT_DAILY_FOLDER)} aria-label="Folder for daily notes">
+      {#each folderOptions(s.dailyFolder || DEFAULT_DAILY_FOLDER) as f (f.path)}<option value={f.path}>{f.label}</option>{/each}
+      <option value={NEW_FOLDER}>New Folder…</option>
+    </select>
+  </div>
   <div class="field">
     <span>Title</span>
     <select
@@ -74,17 +93,13 @@
     </select>
   </div>
 
-  <label class="form-line spaced">
+  <div class="field spaced">
     <span>Templates folder</span>
-    <input
-      type="text"
-      list="notter-folder-list"
-      value={s.templatesFolder}
-      placeholder={DEFAULT_TEMPLATES_FOLDER}
-      onchange={(e) => setFolder('templatesFolder', e.currentTarget.value, DEFAULT_TEMPLATES_FOLDER)}
-      spellcheck="false"
-    />
-  </label>
+    <select value={templatesFolder(s)} onchange={(e) => pickFolder(e, 'templatesFolder', DEFAULT_TEMPLATES_FOLDER)} aria-label="Templates folder">
+      {#each folderOptions(templatesFolder(s)) as f (f.path)}<option value={f.path}>{f.label}</option>{/each}
+      <option value={NEW_FOLDER}>New Folder…</option>
+    </select>
+  </div>
   <p class="muted">
     Every note in “{templatesFolder(s)}” is a template ({templates.length === 1 ? '1 template' : `${templates.length} templates`}).
     Use one with the arrow next to the new-note button, or right-click a folder → Template for New Notes. In a template,
@@ -96,9 +111,6 @@
       {templates.length ? 'Show Templates' : 'Make a Template'}
     </button>
   </div>
-  <datalist id="notter-folder-list">
-    {#each folderChoices as f (f)}<option value={f}></option>{/each}
-  </datalist>
 </section>
 
 <style>
