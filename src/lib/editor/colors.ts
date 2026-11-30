@@ -114,12 +114,15 @@ export function activeColors(state: EditorState): { highlight: string | null; te
       const mark = type.isInSet(storedMarks ?? selection.$from.marks())
       if (mark) found = keyOf(kind, mark.attrs.tag)
     } else {
-      state.doc.nodesBetween(selection.from, selection.to, (node) => {
-        if (found !== null || !node.isInline) return found === null
-        const mark = type.isInSet(node.marks)
-        if (mark) found = keyOf(kind, mark.attrs.tag)
-        return false
-      })
+      // Every part of the selection (each selected table cell is one).
+      for (const { $from, $to } of selection.ranges) {
+        state.doc.nodesBetween($from.pos, $to.pos, (node) => {
+          if (found !== null || !node.isInline) return found === null
+          const mark = type.isInSet(node.marks)
+          if (mark) found = keyOf(kind, mark.attrs.tag)
+          return false
+        })
+      }
     }
     return found
   }
@@ -141,8 +144,10 @@ export function applyColor(editor: Editor, kind: ColorKind, key: string | null):
     .focus()
     .command(({ tr }) => {
       const { selection } = tr
-      let { from, to } = selection
-      const caret = selection.empty ? selection.from : null
+      const paint = (from: number, to: number) => {
+        tr.removeMark(from, to, type)
+        if (key !== null) tr.addMark(from, to, type.create({ tag }))
+      }
       if (selection.empty) {
         const range = getMarkRange(selection.$from, type)
         if (!range) {
@@ -150,11 +155,12 @@ export function applyColor(editor: Editor, kind: ColorKind, key: string | null):
           else tr.addStoredMark(type.create({ tag }))
           return true
         }
-        ;({ from, to } = range)
+        paint(range.from, range.to)
+        tr.setSelection(TextSelection.create(tr.doc, selection.from))
+        return true
       }
-      tr.removeMark(from, to, type)
-      if (key !== null) tr.addMark(from, to, type.create({ tag }))
-      if (caret !== null) tr.setSelection(TextSelection.create(tr.doc, caret))
+      // Every part of the selection: selected table cells are one part each.
+      for (const { $from, $to } of selection.ranges) paint($from.pos, $to.pos)
       return true
     })
     .run()

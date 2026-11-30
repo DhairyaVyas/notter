@@ -3,6 +3,7 @@
 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { TextSelection } from '@tiptap/pm/state'
+import { CellSelection } from '@tiptap/pm/tables'
 import { flush, key, mount, select, stubLayout, typeText, unmountAll } from './test-utils'
 
 beforeAll(stubLayout)
@@ -158,5 +159,51 @@ describe('colour palette', () => {
     await flush()
     key(view, { key: 'Enter' })
     expect(palette()).not.toBeNull()
+  })
+})
+
+describe('colours in a table', () => {
+  const md = 'Trips\n\n| Place | Type |\n| --- | --- |\n| Fiji | Attraction |\n| Rotorua | Attraction |\n| Matamata | Food |\n'
+  /** Selects the cells from the one holding `a` to the one holding `b` (e.g. a whole column). */
+  const cells = (view: import('@tiptap/pm/view').EditorView, a: string, b: string) => {
+    const cell = (text: string) => {
+      let at = -1
+      view.state.doc.descendants((node, pos) => {
+        if (at === -1 && node.isText && node.text === text) at = view.state.doc.resolve(pos).before(-1)
+      })
+      return at
+    }
+    view.dispatch(view.state.tr.setSelection(CellSelection.create(view.state.doc, cell(a), cell(b))))
+  }
+
+  it('the palette colours every selected cell, not just one', () => {
+    const { editor, view } = mount(md)
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    cells(view, 'Type', 'Food')
+    editor.openColorPalette(button)
+    swatch('highlight', 'green').click()
+    const green = (t: string) => `<mark style="background: #BBFABBA6;">${t}</mark>`
+    const out = editor.getMarkdown()
+    for (const t of ['Type', 'Attraction', 'Food']) expect(out.split(green(t)).length - 1).toBe(t === 'Attraction' ? 2 : 1)
+    expect(out).not.toContain(green('Fiji'))
+    expect(editor.active().highlight).toBe('green')
+
+    cells(view, 'Type', 'Food')
+    editor.openColorPalette(button)
+    swatch('text', 'red').click()
+    expect(editor.getMarkdown().match(/color: #E5484D/g)).toHaveLength(4)
+
+    cells(view, 'Type', 'Food')
+    editor.openColorPalette(button)
+    document.querySelector<HTMLButtonElement>('.notter-palette-none')!.click()
+    expect(editor.getMarkdown()).not.toMatch(/<mark|color:/)
+  })
+
+  it('Ctrl/Cmd+Shift+H highlights every selected cell', () => {
+    const { editor, view } = mount(md)
+    cells(view, 'Fiji', 'Food')
+    expect(key(view, { key: 'h', ctrlKey: true, shiftKey: true })).toBe(true)
+    expect(editor.getMarkdown().match(/==\w+==/g)).toEqual(['==Fiji==', '==Attraction==', '==Rotorua==', '==Attraction==', '==Matamata==', '==Food=='])
   })
 })
