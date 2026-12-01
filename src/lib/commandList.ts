@@ -57,7 +57,8 @@ export function buildCommands(): Command[] {
     { id: 'from-template', group: 'Notes', label: 'New Note from Template…', keywords: 'templates', run: () => templateMenuCentered() },
     { id: 'new-folder', group: 'Notes', label: 'New Folder', keys: 'Mod+Shift+N', run: () => void store.newFolder(store.view.kind === 'folder' ? store.view.path : '') },
     { id: 'search', group: 'Notes', label: 'Search All Notes', keys: 'Mod+Shift+F', run: () => void store.searchAllNotes() },
-    { id: 'find', group: 'Notes', label: 'Find in Note', keys: 'Mod+F', run: onNote(() => (store.findOpen = true)) },
+    { id: 'find', group: 'Notes', label: 'Find in Note', keys: 'Mod+F', run: onNote(() => { store.findOpen = true; store.replaceOpen = false }) },
+    { id: 'replace', group: 'Notes', label: 'Find and Replace', keys: mac ? 'Mod+Alt+F' : 'Mod+H', keywords: 'replace all change substitute rename text word', run: editor(() => { store.findOpen = true; store.replaceOpen = true }) },
     ...(live
       ? [
           { id: 'pin', group: 'Notes', label: note.pinned ? 'Unpin Note' : 'Pin Note', run: onNote((id) => void store.togglePin(id)) },

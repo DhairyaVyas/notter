@@ -80,7 +80,7 @@ interface Found {
 const blockFormulas = new WeakMap<PMNode, Found[]>()
 
 /** Formulas in a textblock (offsets in its content). Code and links don't count. */
-function formulasIn(block: PMNode): Found[] {
+export function formulasIn(block: PMNode): Found[] {
   let found = blockFormulas.get(block)
   if (found) return found
   let text = ''

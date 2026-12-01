@@ -71,6 +71,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Reminders in notes (`/remind`, `⏰ 2026-12-01 09:00`), a Reminders list, `has:reminder` | 0.4 | ✅ | ✅ | ✅ | ✅ |
 | Reminder notifications | 0.4 | ✅ while Notter runs (also in the tray) | ✅ while Notter runs (also in the menu bar) | ✅ while Notter runs | ✅ also when Notter is closed |
 | Countdowns (`/countdown`, `⏳ 2026-12-25` shows "in 26 days") | 0.4 | ✅ | ✅ | ✅ | ✅ |
+| Find and Replace in a note (keeps bold, links and colours) | 0.5 | ✅ Ctrl+H | ✅ ⌘⌥F | ✅ Ctrl+H | ✅ arrow on the find bar |
 
 ---
 
@@ -128,6 +129,7 @@ Download the file for your system from the **Releases** page of this repository.
 | Today's note | Ctrl+D | ⌘D |
 | New folder | Ctrl+Shift+N | ⌘⇧N |
 | Find in this note | Ctrl+F | ⌘F |
+| Find and replace in this note | Ctrl+H | ⌘⌥F |
 | Search all notes (from any folder) | Ctrl+Shift+F | ⌘⇧F |
 | Back / Forward (last notes you opened) | Alt+← / Alt+→, or the mouse's back/forward buttons | ⌘[ / ⌘] |
 | Show or hide the outline | Ctrl+Shift+O | ⌘⇧O |
@@ -190,6 +192,11 @@ Download the file for your system from the **Releases** page of this repository.
   (the ↓ and ↑ keys move through them, Enter picks one).
 - **Where search looks:** the search box searches the folder (or tag) that's open; "Search All Notes" under it,
   or Ctrl+Shift+F (Mac: ⌘⇧F), searches everything.
+- **Find and replace in a note:** press **Ctrl+H** (Mac: ⌘⌥F), or open Find (Ctrl+F, or ••• → Find in Note) and click
+  the small arrow at its left. Type what to find and what to put instead, then click **Replace** (changes the
+  highlighted one and goes to the next; Enter in the "Replace with" box does the same) or **Replace All** (it shows how
+  many it changed; one Undo puts them all back). Capitals and accents don't matter ("cafe" also finds "Café"), and the
+  new text keeps the bold, link or colour of the old. Formulas and diagrams are left alone.
 - **Smart search (optional):** Settings → AI → Smart search → Turn On (a one-time 31 MB download). Searches then also
   show notes with **related words** ("teeth" finds "Dentist", "doctor appointment" finds "Dentist: teeth cleaning on
   Tuesday", "fitness" finds "Workout"). It knows words, not ideas: "trip" won't find a note that only mentions flights and
