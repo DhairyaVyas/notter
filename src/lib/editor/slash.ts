@@ -88,6 +88,8 @@ export interface SlashHost {
   onSketchRequest?: () => void
   /** /remind and /countdown: the picker that inserts one at the caret (reminders.ts). */
   openWhen?: (kind: 'reminder' | 'countdown') => void
+  /** /emoji: the emoji list opens at the ":" about to be put at `at` (emoji.ts). */
+  openEmoji?: (at: number) => void
 }
 
 // --------------------------------------------------------------- commands
@@ -453,6 +455,24 @@ const BUILT_INS: SlashCommand[] = [
     run: ({ editor }, range) => {
       // "[[" opens the list of notes (notelinks.ts), as if typed.
       removeQuery(editor, range, false).insertContent('[[').run()
+    },
+  }),
+  cmd({
+    name: 'emoji',
+    label: 'Emoji…',
+    group: 'Insert',
+    icon: 'emoji',
+    aliases: ['emojis', 'smiley', 'emoticon'],
+    inline: true,
+    run: ({ editor, host }, range) => {
+      // As if ":" had been typed: the emoji list opens there, then typing narrows it.
+      host.openEmoji?.(range.from)
+      removeQuery(editor, range, false)
+        .command(({ tr }) => {
+          tr.insertText(':')
+          return true
+        })
+        .run()
     },
   }),
   cmd({

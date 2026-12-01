@@ -34,6 +34,8 @@ import { createExtensions } from './extensions'
 import { checklistCommand, checklistInfo, type ChecklistAction, type ChecklistInfo } from './checklists'
 import { activeColors, applyColor, clearColors, openColorPalette } from './colors'
 import { createFolding, foldKeysOf, reveal, setFoldKeys, toggleFoldAtCaret } from './folding'
+import { createLinkTitles } from './linktitles'
+import { createEmoji } from './emoji'
 import { closePopup } from './popup'
 import { canReplace, findKey, findPlugin, replaceMatch, type FindMeta, type Match } from './find'
 import { acceptGhost, mathPlugin, setMathEnabled as dispatchMathEnabled, type EvaluateMath } from './math'
@@ -124,6 +126,10 @@ export interface EditorOptions {
   onSketchEdit?: (src: string) => void
   /** A reminder (⏰) was set or changed with the date picker (/remind or a click on one). */
   onReminderSet?: () => void
+  /** A web address pasted on its own: the page's title (or null), shown as the link's text when it arrives. */
+  linkTitle?: (url: string) => Promise<string | null>
+  /** Show page titles for pasted links (default true). Change it later with setLinkTitles(). */
+  linkTitles?: boolean
 }
 
 export interface ActiveState {
@@ -263,6 +269,8 @@ export interface NotterEditor {
   setFolds(folds: string[]): void
   /** Folds or unfolds the section the caret is in; false if there is none. */
   toggleFold(): boolean
+  /** Pasted web addresses get their page's title (and Google Maps links "📍 <place>"). */
+  setLinkTitles(on: boolean): void
   destroy(): void
 }
 
@@ -279,6 +287,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
   let highlightQuery = ''
   let slashOptions = normalizeSlashOptions(opts.slash)
   let selectAllMode: SelectAllMode = opts.selectAll ?? 'progressive'
+  let linkTitlesOn = opts.linkTitles ?? true
   const listeners = new Set<() => void>()
   const notify = () => listeners.forEach((cb) => cb())
 
@@ -287,6 +296,8 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     onReminderSet: () => opts.onReminderSet?.(),
   })
 
+  const emoji = createEmoji()
+
   const slash = createSlash({
     options: () => slashOptions,
     onLinkRequest: opts.onLinkRequest,
@@ -294,6 +305,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     onCsvRequest: opts.onCsvRequest,
     onSketchRequest: opts.onSketchRequest,
     openWhen: (kind) => reminders.open(kind),
+    openEmoji: (at) => emoji.openAt(at),
   })
 
   let linkOptions: NoteLinkOptions = {
@@ -351,6 +363,8 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       folding,
       reminders.extension,
       MoveLines,
+      createLinkTitles({ enabled: () => linkTitlesOn, fetchTitle: opts.linkTitle }),
+      emoji.extension,
     ],
     editorProps: {
       attributes: { class: 'notter-editor', spellcheck: 'true', autocapitalize: 'sentences' },
@@ -620,6 +634,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       if (!on) {
         slash.close()
         noteLinks.close()
+        emoji.close()
         closePopup()
         reminders.close()
       }
@@ -737,6 +752,9 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     getFolds: () => foldKeysOf(editor.state),
     setFolds: (folds) => setFoldKeys(editor.view, folds),
     toggleFold: () => toggleFoldAtCaret(editor.view),
+    setLinkTitles: (on) => {
+      linkTitlesOn = on
+    },
     destroy: () => {
       listeners.clear()
       outlineListeners.clear()

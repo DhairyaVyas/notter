@@ -312,6 +312,11 @@
             </select>
           </div>
           <p class="muted">Step by step: the first press selects the paragraph, the second the whole note without its title, the third everything.</p>
+          <label class="toggle">
+            <input type="checkbox" checked={s.linkTitles ?? true} onchange={(e) => store.updateSettings({ linkTitles: e.currentTarget.checked })} />
+            <span>Show page titles for pasted links</span>
+          </label>
+          <p class="muted">Paste a web address and the link shows the page's name (Google Maps links show the place, like “📍 Oludeniz Beach”). Undo ({isMac ? '⌘Z' : 'Ctrl+Z'}) brings the address back.</p>
         </section>
 
         <section>

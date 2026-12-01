@@ -77,9 +77,11 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Sort a table by a column, A→Z or Z→A (table button, right-click, `/sortaz`, `/sortza`) | 0.5 | ✅ | ✅ | ✅ | ✅ table button |
 | Tidy a checklist: move checked items to the bottom, uncheck all, check all, delete checked items (••• menu, `/movechecked`, `/uncheckall`, …) | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Resize pictures and sketches by dragging a corner; the size is saved in the note | 0.5 | ✅ | ✅ | ✅ | ✅ |
-| Home-screen widgets: a notes list (pinned, recent or one folder) and quick buttons | 0.5 | — | — | — | ✅ |
 | Find and Replace in a note (keeps bold, links and colours) | 0.5 | ✅ Ctrl+H | ✅ ⌘⌥F | ✅ Ctrl+H | ✅ arrow on the find bar |
 | Move lines, list items, table rows and whole sections up and down | 0.5 | ✅ Alt+↑ / Alt+↓ | ✅ ⌥↑ / ⌥↓ | ✅ Alt+↑ / Alt+↓ | — (needs a keyboard) |
+| Pasted web links show the page's title (Google Maps links: "📍 place name") | 0.5 | ✅ | ✅ | ✅ | ✅ |
+| Emoji picker: type `:` and a name (`:pin`, `:beach`), or `/emoji` | 0.5 | ✅ | ✅ | ✅ | ✅ |
+| Home-screen widgets: a notes list (pinned, recent or one folder) and quick buttons | 0.5 | — | — | — | ✅ |
 
 ---
 
@@ -142,6 +144,7 @@ Download the file for your system from the **Releases** page of this repository.
 | Back / Forward (last notes you opened) | Alt+← / Alt+→, or the mouse's back/forward buttons | ⌘[ / ⌘] |
 | Show or hide the outline | Ctrl+Shift+O | ⌘⇧O |
 | Insert anything (date, table, checklist, your snippets) | type `/` in a note | type `/` in a note |
+| Insert an emoji | type `:` and a name, e.g. `:pin` | type `:` and a name, e.g. `:pin` |
 | Select paragraph → note → everything | Ctrl+A (press again to grow) | ⌘A |
 | Copy as Markdown (the selection, or the whole note) | Ctrl+Shift+C | ⌘⇧C |
 | Move the line (or list item, table row, heading with its section) up / down | Alt+↑ / Alt+↓ | ⌥↑ / ⌥↓ |
@@ -172,6 +175,10 @@ Download the file for your system from the **Releases** page of this repository.
 - **Slash commands:** type `/` in a note for a menu: `/today`, `/date` (calendar), `/time`, `/datetime`,
   `/checklist`, `/table`, `/note` (link to a note), `/code`, `/quote`, `/divider`, `/sketch`, `/formula`, `/diagram`, headings and more. Make your own in **Settings → Snippets**
   (for example `/sig` for your signature). Date and time formats are in Settings → Editor.
+- **Emoji:** type `:` and a few letters of what you want, like `:pin`, `:beach` or `:blue square`, and pick from the
+  list (↑ ↓ and Enter, or click/tap). Typing more narrows it; Esc closes it. The ones you used lately come first.
+  `/emoji` opens the list too. The emoji goes into the note as an ordinary character. The `:` has to start a line or
+  follow a space or bracket, so times like `10:30` and web addresses are left alone.
 - **Tables:** click the table button (or type `/table`) for a new table. With the cursor in a table, the same
   button opens a menu to add or delete rows and columns (on a computer, right-click a cell for it too), or type
   `/row`, `/column`, `/deleterow`, `/deletecolumn` in a cell. Tab moves to the next cell (and adds a row at the
@@ -217,6 +224,9 @@ Download the file for your system from the **Releases** page of this repository.
 ### Links, tags and search
 - **Link notes:** type `[[` (or `/note`) and pick a note (or type a new title). Ctrl/⌘+click a link to open it. Under each note,
   **Linked from** lists the notes that link to it. Renaming a note updates the links to it.
+- **Web links:** paste a web address and it becomes a link; a moment later the link shows the page's name instead of
+  the address (Ctrl+Z, Mac: ⌘Z, brings the address back). Google Maps links show the place, like **📍 Oludeniz Beach**.
+  To link some text instead, select it first, then paste. Turn this off in Settings → Editor.
 - **Tags:** write `#idea`, `#work/meetings` anywhere in a note. Tags appear in the sidebar; click one to see its notes.
 - **Search filters:** `in:Work`, `#idea`, `is:pinned`, `is:locked`, `has:todo`, `has:image`, `has:attachment`, `has:reminder`,
   `edited:week`, `created:2026-11`, and `-` to exclude (`-in:Archive`). Click the search box to see them all

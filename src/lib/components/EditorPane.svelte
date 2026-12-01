@@ -135,6 +135,8 @@
       onSketchRequest: () => void openSketch(null),
       onSketchEdit: (src) => void editSketch(src),
       onReminderSet: () => store.reminderSet(),
+      linkTitle: (url) => api.linkTitle(url),
+      linkTitles: untrack(() => linkTitlesOn),
     })
     if (folds.length) editor.setFolds(folds)
     editor.setEditable(d.deleted == null)
@@ -346,11 +348,15 @@
     snippets: $state.snapshot(store.settings?.snippets ?? []),
   })
   const selectAllMode = $derived(store.settings?.selectAll ?? 'progressive')
+  const linkTitlesOn = $derived(store.settings?.linkTitles ?? true)
   $effect(() => {
     editor?.setSlashOptions(slashOptions)
   })
   $effect(() => {
     editor?.setSelectAllMode(selectAllMode)
+  })
+  $effect(() => {
+    editor?.setLinkTitles(linkTitlesOn)
   })
 
   // Trash notes are read-only.

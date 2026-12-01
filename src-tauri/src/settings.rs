@@ -36,6 +36,8 @@ pub struct Settings {
     pub folder_colors: std::collections::BTreeMap<String, String>,
     /// Ctrl/Cmd+A: "progressive" (paragraph, then note, then everything) or "all".
     pub select_all: String,
+    /// A web address pasted on its own becomes a link showing the page's title.
+    pub link_titles: bool,
     /// Heading outline next to the note.
     pub outline_visible: bool,
     /// "left" or "right".
@@ -138,6 +140,7 @@ impl Default for Settings {
             group_by_date: true,
             folder_colors: Default::default(),
             select_all: "progressive".into(),
+            link_titles: true,
             outline_visible: false,
             outline_side: "right".into(),
             date_format: "D MMM YYYY".into(),
@@ -306,6 +309,16 @@ mod tests {
             .merged(serde_json::json!({ "reminderNotifications": false }))
             .unwrap();
         assert!(!off.reminder_notifications);
+    }
+
+    #[test]
+    fn link_titles_are_on_by_default() {
+        let s: Settings = serde_json::from_str(r##"{ "accent": "#ff0000" }"##).unwrap();
+        assert!(s.link_titles);
+        let off = s
+            .merged(serde_json::json!({ "linkTitles": false }))
+            .unwrap();
+        assert!(!off.link_titles);
     }
 
     #[test]

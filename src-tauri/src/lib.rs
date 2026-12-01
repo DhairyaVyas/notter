@@ -174,6 +174,7 @@ pub fn run() {
             commands::import_folder,
             commands::check_for_update,
             commands::math_eval,
+            commands::link_title,
             commands::export_zip_share,
             commands::import_folder_android,
             commands::sync_status,

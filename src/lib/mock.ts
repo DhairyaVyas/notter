@@ -57,6 +57,7 @@ const settings: Settings = {
   groupByDate: true,
   folderColors: {},
   selectAll: 'progressive',
+  linkTitles: true,
   outlineVisible: false,
   outlineSide: 'right',
   dateFormat: 'D MMM YYYY',
@@ -571,6 +572,12 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
     return addonList()
   },
   addon_css: () => '',
+  // A made-up page title, after a moment (like a real page loading).
+  link_title: async (a) => {
+    await new Promise((r) => setTimeout(r, 800))
+    const host = new URL(String(a.url)).hostname.replace(/^www\./, '')
+    return /goo\.gl$/.test(host) ? '📍 Oludeniz Beach' : `Example page on ${host}`
+  },
   // Stand-in for meaning search: notes sharing a word "family" with the query.
   smart_search: (a) => {
     if (!smart.ready) return []

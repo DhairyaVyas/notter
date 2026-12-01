@@ -568,6 +568,15 @@
   }
 }
 
+/* The emoji list (":pin", /emoji): the emoji where the icon goes. */
+.notter-slash-icon.is-glyph {
+  min-width: 20px;
+  justify-content: center;
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+  font-size: 18px;
+  line-height: 1;
+}
+
 /* Date picker */
 .notter-date-picker {
   width: 260px;

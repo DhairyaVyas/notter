@@ -16,6 +16,9 @@ pub mod history;
 pub mod index;
 pub mod library;
 pub mod links;
+// Titles for pasted web links (uses the sync feature's HTTP stack).
+#[cfg(feature = "sync")]
+pub mod linktitle;
 pub mod lock;
 #[cfg(feature = "math")]
 pub mod math;

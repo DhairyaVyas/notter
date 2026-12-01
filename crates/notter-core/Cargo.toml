@@ -49,7 +49,7 @@ fend-core = { version = "1.5.9", optional = true }
 object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "http-base", "fs", "reqwest", "ring"], optional = true }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
-tokio = { version = "1", features = ["rt", "sync", "time"], optional = true }
+tokio = { version = "1", features = ["rt", "sync", "time", "net"], optional = true } # "net": link titles (reqwest turns it on anyway)
 futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
 base64 = { version = "0.23" } # sync + locked notes
 diffy = { version = "0.5", optional = true }

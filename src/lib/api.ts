@@ -41,6 +41,8 @@ export interface Settings {
   groupByDate: boolean
   folderColors: Record<string, string>
   selectAll: 'progressive' | 'all'
+  /** A web address pasted on its own becomes a link showing the page's title. */
+  linkTitles: boolean
   outlineVisible: boolean
   outlineSide: 'left' | 'right'
   dateFormat: string
@@ -422,6 +424,8 @@ export const api = {
   /** The add-on's stylesheet with its fonts inlined (KaTeX). */
   addonCss: (id: AddonStatus['id']) => call<string>('addon_css', { id }),
   scanProgress: () => call<ScanProgress>('scan_progress'),
+  /** The title of the web page at `url` (for a pasted link), or null. Google Maps links give "📍 <place>". */
+  linkTitle: (url: string) => call<string | null>('link_title', { url }),
   setPinned: (id: string, pinned: boolean) => call<NoteMeta>('set_pinned', { id, pinned }),
   setNoteMath: (id: string, math: boolean | null) => call<NoteMeta>('set_note_math', { id, math }),
   moveNote: (id: string, folder: string) => call<NoteMeta>('move_note', { id, folder }),
