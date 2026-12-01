@@ -72,6 +72,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Reminder notifications | 0.4 | ✅ while Notter runs (also in the tray) | ✅ while Notter runs (also in the menu bar) | ✅ while Notter runs | ✅ also when Notter is closed |
 | Countdowns (`/countdown`, `⏳ 2026-12-25` shows "in 26 days") | 0.4 | ✅ | ✅ | ✅ | ✅ |
 | Find and Replace in a note (keeps bold, links and colours) | 0.5 | ✅ Ctrl+H | ✅ ⌘⌥F | ✅ Ctrl+H | ✅ arrow on the find bar |
+| Move lines, list items, table rows and whole sections up and down | 0.5 | ✅ Alt+↑ / Alt+↓ | ✅ ⌥↑ / ⌥↓ | ✅ Alt+↑ / Alt+↓ | — (needs a keyboard) |
 
 ---
 
@@ -135,6 +136,7 @@ Download the file for your system from the **Releases** page of this repository.
 | Show or hide the outline | Ctrl+Shift+O | ⌘⇧O |
 | Insert anything (date, table, checklist, your snippets) | type `/` in a note | type `/` in a note |
 | Select paragraph → note → everything | Ctrl+A (press again to grow) | ⌘A |
+| Move the line (or list item, table row, heading with its section) up / down | Alt+↑ / Alt+↓ | ⌥↑ / ⌥↓ |
 | Checklist | Ctrl+Shift+L | ⌘⇧L |
 | Bold / Italic / Underline / Strikethrough | Ctrl+B / I / U / Shift+S | ⌘B / I / U / ⇧S |
 | Highlight (yellow) | Ctrl+Shift+H | ⌘⇧H |
@@ -166,6 +168,11 @@ Download the file for your system from the **Releases** page of this repository.
   arrow is always there: tap it). Everything up to the next heading of the same size folds away; click again to
   open it. `/foldall` and `/unfoldall` do the whole note. Folding only hides: the text is still saved and found by
   search, and Notter remembers what you folded in each note on this device.
+- **Move lines:** put the cursor in a line and press **Alt+↑** or **Alt+↓** (Mac: ⌥↑ / ⌥↓) to move it up or down; select
+  several lines to move them together. A list item takes the items under it along and stays in its own list; in a
+  table the row moves (the header row stays at the top); in a callout box or a column, lines stay inside it. A heading
+  takes its whole section along (everything up to the next heading of the same or a bigger size) and swaps places
+  with the section above or below; a folded heading moves with what it hides and stays folded. Undo puts a move back.
 - **Columns:** type `/columns` (or `/columns3` for three) to put boxes side by side; write anything in them (lists,
   checklists, tables, pictures). Click the small columns button to their right to add a third column or remove the
   columns (the text stays, one column after the other); or type `/removecolumns`. On a phone, or when the note is

@@ -37,6 +37,7 @@ import { closePopup } from './popup'
 import { canReplace, findKey, findPlugin, replaceMatch, type FindMeta, type Match } from './find'
 import { acceptGhost, mathPlugin, setMathEnabled as dispatchMathEnabled, type EvaluateMath } from './math'
 import { parseMarkdown, serializeMarkdown } from './markdown'
+import { moveBlocks, MoveLines } from './movelines'
 import { createNoteLinks, type NoteLinkOptions } from './notelinks'
 import { extractOutline, headingDOM, sameOutline, scrollToTop, type OutlineItem } from './outline'
 import { createReminders } from './reminders'
@@ -191,6 +192,8 @@ export interface NotterEditor {
   replace(text: string): { count: number; replaced: number }
   /** Replaces every match (formulas and diagrams are skipped) in one undo step. */
   replaceAll(text: string): { count: number; replaced: number }
+  /** Moves the line (list item, table row, heading with its section) up or down, as one undo step; false if it can't move. */
+  moveLines(dir: 'up' | 'down'): boolean
   /** Read-only mode (e.g. notes in Recently Deleted). */
   setEditable(on: boolean): void
   setSlashOptions(o: SlashOptions): void
@@ -322,6 +325,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       noteLinks.extension,
       folding,
       reminders.extension,
+      MoveLines,
     ],
     editorProps: {
       attributes: { class: 'notter-editor', spellcheck: 'true', autocapitalize: 'sentences' },
@@ -572,6 +576,12 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       for (let i = matches.length - 1; i >= 0; i--) replaceMatch(tr, matches[i], text)
       dispatchStep(tr)
       return { count: findKey.getState(editor.state)?.matches.length ?? 0, replaced: matches.length }
+    },
+    moveLines: (dir) => {
+      if (!editor.isEditable) return false
+      const moved = moveBlocks(editor.view, dir === 'up' ? -1 : 1)
+      editor.view.focus()
+      return moved
     },
     setEditable: (on: boolean) => {
       if (!on) {

@@ -106,6 +106,8 @@ export function buildCommands(): Command[] {
     { id: 'today', group: 'Editing', label: "Insert Today's Date", keywords: 'date', run: editor((ed) => ed.insertText(formatToday('date'))) },
     { id: 'now', group: 'Editing', label: 'Insert Current Time', keywords: 'time clock', run: editor((ed) => ed.insertText(formatToday('time'))) },
     { id: 'line-break', group: 'Editing', label: 'Line Break in the Same Paragraph', keys: 'Shift+Enter' },
+    { id: 'move-up', group: 'Editing', label: 'Move Line Up', keys: 'Alt+↑', keywords: 'move paragraph block list item row heading section reorder', run: editor((ed) => ed.moveLines('up')) },
+    { id: 'move-down', group: 'Editing', label: 'Move Line Down', keys: 'Alt+↓', keywords: 'move paragraph block list item row heading section reorder', run: editor((ed) => ed.moveLines('down')) },
     // Formatting
     { id: 'bold', group: 'Formatting', label: 'Bold', keys: 'Mod+B', run: editor((ed) => ed.toggleMark('bold')) },
     { id: 'italic', group: 'Formatting', label: 'Italic', keys: 'Mod+I', run: editor((ed) => ed.toggleMark('italic')) },
