@@ -1528,6 +1528,20 @@ impl SyncEngine {
                 if plan.local.is_empty() {
                     continue;
                 }
+                // A note too big to be one (over 10 MB) is left where it is: writing
+                // it would fail and stop every sync, and dropping it would spread as
+                // a deletion.
+                let too_big = plan.local.iter().any(|op| match op {
+                    LocalOp::Write { text, .. } | LocalOp::Copy { text, .. } => {
+                        text.len() as u64 > crate::library::MAX_NOTE_BYTES
+                    }
+                    LocalOp::Purge => false,
+                });
+                if too_big {
+                    plan.cancelled = true;
+                    report.skipped += 1;
+                    continue;
+                }
                 if let Some(expect) = &plan.expect {
                     let current = l.get(&plan.id).map(|m| m.hash.clone());
                     if current != *expect {

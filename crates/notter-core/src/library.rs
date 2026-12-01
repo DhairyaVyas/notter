@@ -19,7 +19,7 @@ use crate::note::{self, FrontMatter, Millis};
 use crate::{ATTACHMENTS_DIR, Error, Result, TRASH_DIR};
 
 /// Notes bigger than this are ignored (they're not hand-written notes).
-const MAX_NOTE_BYTES: u64 = 10 * 1024 * 1024;
+pub(crate) const MAX_NOTE_BYTES: u64 = 10 * 1024 * 1024;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
