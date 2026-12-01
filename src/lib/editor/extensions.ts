@@ -17,7 +17,6 @@ import { canJoin } from '@tiptap/pm/transform'
 import StarterKit from '@tiptap/starter-kit'
 import { BulletList, TaskItem, TaskList } from '@tiptap/extension-list'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
-import { Image, type ImageOptions } from '@tiptap/extension-image'
 import { Bold } from '@tiptap/extension-bold'
 import { Italic } from '@tiptap/extension-italic'
 import { Strike } from '@tiptap/extension-strike'
@@ -27,6 +26,8 @@ import { mergeableLists } from './markdown/parse'
 import { Callout } from './callouts'
 import { Highlight, TextColor } from './colors'
 import { Column, Columns, ColumnsBehaviour } from './columns'
+// Pictures: shown through resolveImage, resized by dragging (v0.5)
+import { NotterImage } from './images'
 
 export interface ExtensionOptions {
   resolveImage?: (src: string) => string
@@ -290,36 +291,6 @@ export const Attachment = Node.create({
   },
   renderText({ node }) {
     return String(node.attrs.name || hrefFileName(String(node.attrs.href ?? '')))
-  },
-})
-
-/** Image stored with its Markdown src; displayed through `resolveImage`. */
-const NotterImage = Image.extend<ImageOptions & { resolveImage: (src: string) => string }>({
-  addOptions() {
-    return { ...this.parent!(), resolveImage: (src: string) => src }
-  },
-  addNodeView() {
-    const resolve = this.options.resolveImage
-    return ({ node: initial }) => {
-      const img = document.createElement('img')
-      img.className = 'note-image'
-      const apply = (node: PMNode) => {
-        img.setAttribute('src', resolve(String(node.attrs.src ?? '')))
-        for (const name of ['alt', 'title'] as const) {
-          if (node.attrs[name]) img.setAttribute(name, String(node.attrs[name]))
-          else img.removeAttribute(name)
-        }
-      }
-      apply(initial)
-      return {
-        dom: img,
-        update: (node: PMNode) => {
-          if (node.type !== initial.type) return false
-          apply(node)
-          return true
-        },
-      }
-    }
   },
 })
 

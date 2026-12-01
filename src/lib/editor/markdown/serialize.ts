@@ -12,8 +12,9 @@
 //   indented by the width of their item marker.
 // - Bold **x**, italic *x*, strikethrough ~~x~~, code `x`, underline <u>x</u>,
 //   links [text](url "title"), bare autolinks when the text is the URL,
-//   images ![alt](src "title"), hard break "\" + newline (<br> where a
-//   backslash cannot work: headings, table cells, end of a paragraph).
+//   images ![alt](src "title") (300 px wide: ![alt|300](src)), hard break
+//   "\" + newline (<br> where a backslash cannot work: headings, table
+//   cells, end of a paragraph).
 // - Tables: GFM pipe tables, "| a | b |", delimiter "| --- | :-- | :-: | --: |".
 // - Raw HTML that the editor has no node for is written back verbatim.
 // - Highlight ==x== (<mark>x</mark> where "==" cannot work); coloured
@@ -33,6 +34,7 @@
 import { Fragment, type Mark, type Node as PMNode } from '@tiptap/pm/model'
 import { startsWithEntity } from './entities'
 import { COLUMN_BREAK, COLUMNS_CLOSE, COLUMNS_OPEN } from './formats'
+import { imageWidth, SIZE_AT_END } from './imagesize'
 import { EMPTY_PARAGRAPH, parseMarkdown } from './parse'
 import { scanFormulas } from '../formula-scan'
 
@@ -645,22 +647,29 @@ function codeSpan(text: string, mode: Mode): string {
 
 function image(node: PMNode): string {
   const alt = String(node.attrs.alt ?? '')
-  return `![${escapeAlt(alt)}](${destination(String(node.attrs.src ?? ''))}${title(node.attrs.title)})`
+  // A width is written after the description: "![Cat|300](…)" (imagesize.ts).
+  const width = imageWidth(node.attrs.width)
+  const size = width === null ? '' : `|${width}`
+  return `![${escapeAlt(alt, width === null)}${size}](${destination(String(node.attrs.src ?? ''))}${title(node.attrs.title)})`
 }
 
-function escapeAlt(alt: string): string {
+/** `bare`: no size is written after it, so a description ending like one ("a|300") must not read as one. */
+function escapeAlt(alt: string, bare = true): string {
   let depth = 0
   let balanced = true
   for (const c of alt) {
     if (c === '[') depth++
     else if (c === ']' && --depth < 0) balanced = false
   }
-  balanced &&= depth === 0
+  // marked reads "\\[" as "\[": a bracket after a backslash is escaped (and so all of them are).
+  balanced &&= depth === 0 && !/\\[[\]]/.test(alt)
+  const sizeLike = bare ? (SIZE_AT_END.exec(alt)?.index ?? -1) : -1
   let out = ''
   for (let i = 0; i < alt.length; i++) {
     const c = alt[i]
     const next = alt[i + 1]
-    if (c === '\\' && (next === undefined || ASCII_PUNCT.test(next))) out += '\\\\'
+    if (i === sizeLike) out += '&#124;'
+    else if (c === '\\' && (next === undefined || ASCII_PUNCT.test(next))) out += '\\\\'
     else if ((c === '[' || c === ']') && !balanced) out += `\\${c}`
     else if (c === '&' && startsWithEntity(alt.slice(i))) out += '\\&'
     else out += c

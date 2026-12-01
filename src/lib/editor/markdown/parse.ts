@@ -18,6 +18,7 @@ import {
   SPAN_COLOR_TAG,
 } from './formats'
 import { blockFormulaExtension, inlineFormulaExtension } from '../formula-scan'
+import { splitImageSize } from './imagesize'
 
 /**
  * "==highlight==" (Obsidian, Typora). Stricter than emphasis so that math and
@@ -438,8 +439,10 @@ class Converter {
         }
         case 'image': {
           const t = token as Tokens.Image
+          // "![Cat|300](…)": 300 px wide (imagesize.ts).
+          const { label, width } = splitImageSize(t.text)
           out.push(
-            this.node('image', { src: t.href, alt: decodeEntities(t.text) || null, title: t.title || null }).mark(marks),
+            this.node('image', { src: t.href, alt: readAlt(label) || null, title: t.title || null, width }).mark(marks),
           )
           break
         }
@@ -487,6 +490,17 @@ class Converter {
     if (textColor && SPAN_COLOR_TAG.test(raw)) return { mark: textColor.create({ tag: raw }), tag: 'span' }
     return null
   }
+}
+
+/**
+ * An image's description from its label (marked has already removed the
+ * backslashes before "[" and "]"): other "\x" escapes and "&…;" references
+ * are read like in text, so what serialize.ts escapes comes back as it was.
+ */
+function readAlt(label: string): string {
+  return label.replace(/\\([!-/:-@[-`{-~])|&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/g, (whole, punct?: string) =>
+    punct ?? decodeEntities(whole),
+  )
 }
 
 /** Two adjacent lists that Markdown reads back as one list. */

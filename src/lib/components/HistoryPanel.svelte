@@ -2,7 +2,7 @@
   // Version history of one note: the saved versions (newest first), a read-only
   // preview, and "Restore". Also lists notes deleted permanently that still have
   // versions (opened from Recently Deleted).
-  import { marked } from 'marked'
+  import { htmlMarked } from '../editor/markdown/imagesize'
   import { api, isTauri, type DeletedNoteWithHistory, type NoteVersion, type VersionDoc, type VersionReason } from '../api'
   import { longDate } from '../dates'
   import { store } from '../store.svelte'
@@ -123,7 +123,7 @@
 
   const html = $derived.by(() => {
     if (!preview) return ''
-    const out = marked.parse(preview.body, { gfm: true, breaks: true, async: false }) as string
+    const out = htmlMarked.parse(preview.body, { gfm: true, breaks: true, async: false }) as string
     const dir = preview.dir
     // Show images from the notes folder; never run anything from the note.
     const doc = new DOMParser().parseFromString(out, 'text/html')

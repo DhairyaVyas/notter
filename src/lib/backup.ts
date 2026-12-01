@@ -2,7 +2,7 @@
 // PDF…". The zip is written by Rust (streamed, with progress events); on a
 // computer it goes where the save dialog says, on Android to the share sheet.
 
-import { marked } from 'marked'
+import { htmlMarked } from './editor/markdown/imagesize'
 import { api, call, isTauri, listen, type NoteMeta, type ZipProgress, type ZipSummary } from './api'
 import { formatDate } from './editor'
 import { canPrint } from './share'
@@ -124,7 +124,7 @@ async function noteSection(m: NoteMeta, showFolder: boolean): Promise<HTMLElemen
     return section
   }
   const doc = await api.readNote(m.id)
-  body.innerHTML = marked.parse(showLinks(withoutTitle(doc.body)), { gfm: true, async: false }) as string
+  body.innerHTML = htmlMarked.parse(showLinks(withoutTitle(doc.body)), { gfm: true, async: false }) as string
   body.querySelectorAll('script, iframe, object, embed, style, link, meta').forEach((el) => el.remove())
   body.querySelectorAll('*').forEach((el) => {
     for (const a of [...el.attributes]) if (/^on/i.test(a.name)) el.removeAttribute(a.name)

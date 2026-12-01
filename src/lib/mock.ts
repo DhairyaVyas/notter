@@ -25,6 +25,7 @@ import { BREAK, isLinkableTitle, scanText, tagKey, titleKey as noteLinkKey, type
 import { formatDate } from './editor/dateformat'
 import { scanWhen } from './editor/whenscan'
 import { fileNameOf } from './csv'
+import { withoutImageSize } from './editor/markdown/imagesize'
 
 const DAY = 86_400_000
 const now = Date.now()
@@ -106,7 +107,7 @@ function strip(line: string): string {
   return line
     .replace(/^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+|>\s*)/, '')
     .replace(/[*_~`]|<\/?u>/g, '')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(!?)\[([^\]]*)\]\([^)]*\)/g, (_m, image: string, text: string) => (image ? withoutImageSize(text) : text))
     .trim()
 }
 
