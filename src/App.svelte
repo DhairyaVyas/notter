@@ -39,6 +39,8 @@
     store
       .init()
       .then(() => {
+        // Shared text and reminder taps open in the main window, not in a note's own window.
+        if (store.solo) return
         unwatchShares = watchShares()
         unwatchTaps = watchReminderTaps()
       })
@@ -67,6 +69,11 @@
     if (isTauri) {
       void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
         unlistenClose = await getCurrentWindow().onCloseRequested(async (event) => {
+          // A note in its own window saves and closes (Tauri closes it after this).
+          if (store.solo) {
+            await store.flushEditor?.()
+            return
+          }
           // The app decides what closing means: quit, or (keep running in the
           // tray) hide the window, which it has already done.
           event.preventDefault()
@@ -102,6 +109,30 @@
     const widths: Record<string, string> = { narrow: '600px', normal: '720px', wide: '920px', full: '100%' }
     root.style.setProperty('--note-width', widths[s.noteWidth] ?? '720px')
   })
+
+  // A note in its own window: the window is named after the note, and closes
+  // once the note is gone (deleted for good, here or in another window).
+  let soloShown = false
+  $effect(() => {
+    if (!store.solo || !store.loaded) return
+    const title = store.selected?.title || (store.selected ? 'New Note' : '')
+    if (store.selectedId) soloShown = true
+    else if (soloShown || !store.notes.has(store.solo)) {
+      void closeSoloWindow()
+      return
+    }
+    if (!isTauri) {
+      document.title = title || 'Notter'
+      return
+    }
+    void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().setTitle(title || 'Notter'))
+  })
+
+  async function closeSoloWindow() {
+    if (!isTauri) return window.close()
+    const { getCurrentWindow } = await import('@tauri-apps/api/window')
+    await getCurrentWindow().destroy()
+  }
 
   // Whole-app zoom (Ctrl/Cmd + = / - / 0).
   $effect(() => {
@@ -268,6 +299,10 @@
   <div class="boot"></div>
 {:else if !store.hasLibrary}
   <Welcome />
+{:else if store.solo}
+  <div class="solo">
+    {#if store.selectedId}<EditorPane />{/if}
+  </div>
 {:else if store.narrow}
   <div class="stack">
     {#each ['folders', 'list', 'editor'] as const as p (p)}
@@ -383,6 +418,11 @@
   .no-sidebar .sidebar-col,
   .no-list .list-col {
     border-right: 0;
+  }
+
+  .solo {
+    position: relative;
+    height: 100%;
   }
 
   .stack {

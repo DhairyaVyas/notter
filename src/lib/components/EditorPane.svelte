@@ -12,6 +12,7 @@
   import Outline from './Outline.svelte'
   import Toolbar from './Toolbar.svelte'
   import { tableMenuItems } from '../tableMenu'
+  import { openNoteWindow } from '../windows'
   import { createVisualHost, onRenderersChanged, retryAddons } from '../addons'
   import type { Sketch } from '../sketch'
 
@@ -610,6 +611,12 @@
           { label: meta.pinned ? 'Unpin Note' : 'Pin Note', icon: meta.pinned ? 'unpin' : 'pin', action: () => void store.togglePin(id) },
           { label: 'Move to…', icon: 'move', action: () => (store.moveTarget = id) },
           { label: 'Duplicate', icon: 'copy', action: () => void store.duplicateNote(id) },
+          ...(canOpenWindows
+            ? [
+                ...(store.solo ? [] : [{ label: 'Open in New Window', icon: 'window', action: () => void openInWindow(id, false) }]),
+                { label: 'Open Side by Side', icon: 'side-by-side', action: () => void openInWindow(id, true) },
+              ]
+            : []),
           {
             label: selectedMarkdown(id) ? 'Copy Selection as Markdown' : 'Copy as Markdown',
             icon: 'clipboard',
@@ -648,6 +655,18 @@
     store.menu = { x, y, items }
   }
 
+  /** Notes open in their own window on computers (phones show one screen at a time). */
+  const canOpenWindows = $derived(!!store.info && store.info.platform !== 'android' && store.info.platform !== 'ios')
+
+  async function openInWindow(id: string, side: boolean) {
+    await flush()
+    try {
+      await openNoteWindow(id, store.notes.get(id)?.title ?? '', side)
+    } catch (e) {
+      store.showError(e)
+    }
+  }
+
   /** Phones: the outline as a menu of headings (with the dividers between them as lines). */
   function outlineMenu(x: number, y: number) {
     const ed = editor
@@ -682,7 +701,9 @@
 
 <section class="editor-pane" aria-label="Note">
   <header class="bar">
-    {#if store.narrow}
+    {#if store.solo}
+      <!-- A note in its own window: there's no note list here. -->
+    {:else if store.narrow}
       <button
         class="icon-btn back"
         onclick={() => {
@@ -725,7 +746,7 @@
       <div class="spacer"></div>
     {/if}
 
-    {#if store.settings?.listCollapsed && !store.narrow}
+    {#if store.settings?.listCollapsed && !store.narrow && !store.solo}
       <button class="icon-btn" onclick={() => store.newNote()} aria-label="New note" title="New note"><Icon name="compose" /></button>
     {/if}
     {#if meta?.locked && editor}
@@ -773,7 +794,7 @@
             </span>
             {#each crumbs as c, i (i)}
               {#if i > 0}<span class="sep" aria-hidden="true">›</span>{/if}
-              <button class="crumb" onclick={c.go}>{c.label}</button>
+              {#if store.solo}<span class="crumb">{c.label}</span>{:else}<button class="crumb" onclick={c.go}>{c.label}</button>{/if}
             {/each}
           </nav>
           <span class="dot" aria-hidden="true">·</span>

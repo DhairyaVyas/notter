@@ -6,6 +6,7 @@ mod history;
 mod links;
 mod lock;
 mod mobile;
+mod notewindows;
 mod reminders;
 mod secrets;
 mod settings;
@@ -57,8 +58,10 @@ pub fn run() {
             .plugin(
                 tauri_plugin_window_state::Builder::default()
                     .with_state_flags(WINDOW_STATE)
-                    // The Quick Note window places itself.
+                    // The Quick Note window places itself; note windows open
+                    // next to the window they came from.
                     .with_denylist(&[capture::LABEL])
+                    .with_filter(|label| !label.starts_with(notewindows::PREFIX))
                     .build(),
             );
     }
@@ -207,6 +210,7 @@ pub fn run() {
             capture::take_share,
             background::background_status,
             background::close_main_window,
+            notewindows::open_note_window,
             reminders::list_reminders,
             reminders::reminder_permission,
             reminders::open_notification_settings,

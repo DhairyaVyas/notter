@@ -8,6 +8,7 @@ import { copyAsMarkdown, copyNote, exportNote, printNote, canPrint } from './sha
 import { store } from './store.svelte'
 import { backUpAllNotes } from './backup'
 import { templateMenuCentered } from './templateMenus'
+import { openNoteWindow } from './windows'
 
 export interface Command {
   id: string
@@ -21,6 +22,8 @@ export interface Command {
 }
 
 const isMac = () => store.info?.platform === 'macos'
+/** Computers open notes in their own windows; phones show one screen at a time. */
+const canOpenWindows = () => !!store.info && store.info.platform !== 'android' && store.info.platform !== 'ios'
 
 /** "Mod+Shift+F" -> "Ctrl+Shift+F" or "⌘⇧F". */
 export function keyLabel(keys: string, mac = isMac()): string {
@@ -64,6 +67,12 @@ export function buildCommands(): Command[] {
           { id: 'history', group: 'Notes', label: 'Version History…', keywords: 'versions undo restore older backup', run: onNote((id) => (store.history = { kind: 'note', id })) },
           { id: 'word-count', group: 'Notes', label: 'Word Count', keywords: 'words characters statistics reading time length', run: editor(() => store.showWordCount()) },
           { id: 'duplicate', group: 'Notes', label: 'Duplicate Note', keywords: 'copy', run: onNote((id) => void store.duplicateNote(id)) },
+          ...(canOpenWindows()
+            ? [
+                ...(store.solo ? [] : [{ id: 'new-window', group: 'Notes', label: 'Open Note in New Window', keywords: 'window separate detach', run: onNote((id) => void openNoteWindow(id, note.title, false).catch((e) => store.showError(e))) }]),
+                { id: 'side-by-side', group: 'Notes', label: 'Open Note Side by Side', keywords: 'window split two notes compare', run: onNote((id) => void openNoteWindow(id, note.title, true).catch((e) => store.showError(e))) },
+              ]
+            : []),
           { id: 'move', group: 'Notes', label: 'Move Note to…', keywords: 'folder', run: onNote((id) => (store.moveTarget = id)) },
           { id: 'copy-text', group: 'Notes', label: 'Copy Note as Text', keywords: 'share clipboard', run: onNote((id) => void copyNote(id, 'text')) },
           { id: 'copy-md', group: 'Notes', label: 'Copy Note as Markdown', keywords: 'share clipboard raw source', run: onNote((id) => void copyNote(id, 'markdown')) },

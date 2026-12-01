@@ -11,6 +11,8 @@
     pin: 'M9 4h6l-1 6 3 3H7l3-3ZM12 13v8',
     unpin: 'M9 4h6l-1 6 3 3H7l3-3ZM12 13v8M4 4l16 16',
     sidebar: 'M4 5h16v14H4ZM9.5 5v14',
+    window: 'M3 6h12v12H3ZM3 9.5h12M15 9h6v11H8v-2',
+    'side-by-side': 'M3 5h8v14H3ZM13 5h8v14h-8ZM3 8.5h8M13 8.5h8',
     list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
     alarm: 'M12 21a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM12 9.8v3.7l2.4 1.5M4.2 6.2l3.2-2.7M19.8 6.2l-3.2-2.7',
     'chevron-right': 'M9 6l6 6-6 6',

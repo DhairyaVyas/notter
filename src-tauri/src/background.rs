@@ -255,12 +255,17 @@ mod desktop {
             )
         };
         if quitting {
+            crate::notewindows::close_all(app).await;
             app.exit(0);
         } else if tray {
             // Locked notes lock when the window closes, as they did when that quit Notter.
             let _ = crate::lock::lock_session(app.clone()).await;
-        } else if let Some(w) = app.get_webview_window(MAIN) {
-            let _ = w.destroy();
+        } else {
+            // Quitting: notes open in their own windows save and close first.
+            crate::notewindows::close_all(app).await;
+            if let Some(w) = app.get_webview_window(MAIN) {
+                let _ = w.destroy();
+            }
         }
     }
 

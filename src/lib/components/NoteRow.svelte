@@ -18,6 +18,7 @@
     onmenu,
     onpin,
     ondelete,
+    onopen = undefined,
   }: {
     note: NoteMeta
     snippet: string | null
@@ -33,6 +34,8 @@
     onmenu: (x: number, y: number) => void
     onpin: () => void
     ondelete: () => void
+    /** Double-click: open the note in its own window (computers). */
+    onopen?: () => void
   } = $props()
 
   const title = $derived(note.title || 'New Note')
@@ -123,6 +126,11 @@
     draggable={note.deleted == null && !swipeable}
     style:transform={dx ? `translateX(${dx}px)` : undefined}
     onclick={click}
+    ondblclick={(e) => {
+      if (!onopen || e.ctrlKey || e.metaKey || e.shiftKey) return
+      e.preventDefault()
+      onopen()
+    }}
     onkeydown={(e) => e.key === 'Enter' && onselect()}
     oncontextmenu={(e) => {
       e.preventDefault()

@@ -22,6 +22,7 @@ import { matchesFilters, parseQuery, type FilterContext } from './searchFilters'
 import { fillTemplate, noteLinkKey, parseDue, reminderLabel, type NotterEditor, type TemplateCaret } from './editor'
 import { dailyFolder, dailyTitle, findDailyNote, folderTemplate, relinkAttachments, templateSettingsAfterFolderMove } from './templates'
 import { textStats, type TextStats } from './wordcount'
+import { listenToOtherWindows, soloNoteId, WindowNewsSender, type WindowNews } from './windows'
 
 export type View =
   | { kind: 'all' }
@@ -259,6 +260,10 @@ class Store {
   private navIndex = -1
   private navigating = false
   private refreshing: Promise<void> | null = null
+  /** Tells notes opened in their own windows (and the main window) about changes made here. */
+  private news = new WindowNewsSender()
+  /** This window shows only this note (opened with "Open in New Window"); null in the main window. */
+  readonly solo = soloNoteId()
   private refreshAgain = false
   private changedIds = new Set<string>()
 
@@ -386,8 +391,14 @@ class Store {
     this.defaultFolder = b.defaultFolder
     if (b.library) this.applySnapshot(b.library)
     this.hasLibrary = !!b.library
+    // A note in its own window shows just that note.
+    if (this.solo && this.notes.has(this.solo)) {
+      this.selectedId = this.solo
+      this.pane = 'editor'
+    }
     this.loaded = true
     await listen<Changes>('library-changed', (c) => void this.onExternalChange(c))
+    await listenToOtherWindows((n) => this.fromOtherWindow(n))
     await listen<ScanProgress>('scan-progress', (p) => (this.scan = p.finished ? null : p))
     await listen<LockStatus>('lock-status', (st) => (this.lockStatus = st))
     await listen<SmartStatus>('smart-status', (st) => (this.smart = st))
@@ -399,6 +410,27 @@ class Store {
     this.lockStatus = await api.lockStatus().catch(() => null)
     const p = await api.scanProgress().catch(() => null)
     if (p && !p.finished) this.scan = p
+  }
+
+  /** A snapshot after a change made in this window (the other windows reload theirs). */
+  private applyLocal(s: Snapshot): void {
+    this.applySnapshot(s)
+    this.news.everything()
+  }
+
+  /** Another window changed notes, folders or settings. */
+  private fromOtherWindow(n: WindowNews): void {
+    if (n.settings) this.settings = n.settings
+    if (n.refresh) {
+      void this.onExternalChange({ changed: n.metas.map((m) => m.id), removed: n.removed, foldersChanged: true })
+      return
+    }
+    if (!n.metas.length && !n.removed.length) return
+    n.metas.forEach((m) => this.put(m))
+    n.removed.forEach((id) => this.drop(id))
+    this.externalChanges = { ids: new Set(n.metas.map((m) => m.id)), seq: this.externalChanges.seq + 1 }
+    this.refreshTags()
+    if (this.query) void this.runSearch(this.query)
   }
 
   applySnapshot(s: Snapshot): void {
@@ -441,14 +473,20 @@ class Store {
     // History belongs to the old folder.
     this.nav = []
     this.navIndex = -1
-    this.applySnapshot(snap)
+    this.applyLocal(snap)
     this.hasLibrary = true
     if (this.settings) this.settings = { ...this.settings, notesFolder: path }
   }
 
   // -- helpers -------------------------------------------------------------------
 
+  /** A note changed in this window (the other windows are told). */
   upsert(meta: NoteMeta): void {
+    this.put(meta)
+    this.news.note(meta)
+  }
+
+  private put(meta: NoteMeta): void {
     const old = this.notes.get(meta.id)
     const next = new Map(this.notes)
     next.set(meta.id, meta)
@@ -458,6 +496,11 @@ class Store {
   }
 
   private remove(id: string): void {
+    this.drop(id)
+    this.news.gone(id)
+  }
+
+  private drop(id: string): void {
     const next = new Map(this.notes)
     next.delete(id)
     this.notes = next
@@ -776,7 +819,7 @@ class Store {
       if (meta) this.upsert(meta)
     }
     const snap = await this.guard(api.listNotes())
-    if (snap) this.applySnapshot(snap)
+    if (snap) this.applyLocal(snap)
     this.clearMulti()
     this.notify(`Restored ${ids.length} notes`)
   }
@@ -982,7 +1025,7 @@ class Store {
       const before = new Set(this.folders)
       const snap = await this.guard(api.createFolder(parent, name))
       if (!snap) return null
-      this.applySnapshot(snap)
+      this.applyLocal(snap)
       parent = snap.folders.find((f) => !before.has(f)) ?? want
     }
     return parent
@@ -1200,7 +1243,7 @@ class Store {
     this.upsert(meta)
     if (meta.folder && !this.folders.includes(meta.folder)) {
       const snap = await this.guard(api.listNotes())
-      if (snap) this.applySnapshot(snap)
+      if (snap) this.applyLocal(snap)
     }
     this.notify(`Restored to ${meta.folder ? folderName(meta.folder) : 'Notes'}`)
   }
@@ -1219,6 +1262,7 @@ class Store {
     ids.forEach((i) => next.delete(i))
     this.notes = next
     if (this.selectedId && !next.has(this.selectedId)) this.selectedId = null
+    ids.forEach((i) => this.news.gone(i))
   }
 
   async moveNote(id: string, folder: string): Promise<void> {
@@ -1248,7 +1292,7 @@ class Store {
     const before = new Set(this.folders)
     const snap = await this.guard(api.createFolder(parent, name.trim()))
     if (!snap) return
-    this.applySnapshot(snap)
+    this.applyLocal(snap)
     const created = snap.folders.find((f) => !before.has(f))
     if (created) void this.selectView({ kind: 'folder', path: created })
   }
@@ -1308,7 +1352,7 @@ class Store {
     if (!snap) return
     const renamed = snap.folders.find((f) => !before.has(f) && f.split('/').length === path.split('/').length)
     const wasViewing = this.view.kind === 'folder' && this.view.path === path
-    this.applySnapshot(snap)
+    this.applyLocal(snap)
     if (renamed) this.moveFolderColors(path, renamed)
     if (wasViewing && renamed) this.view = { kind: 'folder', path: renamed }
   }
@@ -1320,7 +1364,7 @@ class Store {
     if (!snap) return
     const depth = (parent ? parent.split('/').length : 0) + 1
     const moved = snap.folders.find((f) => !before.has(f) && f.split('/').length === depth)
-    this.applySnapshot(snap)
+    this.applyLocal(snap)
     if (moved) this.moveFolderColors(path, moved)
   }
 
@@ -1343,7 +1387,7 @@ class Store {
       this.moveFolderColors(path, null)
       if (this.view.kind === 'folder' && (this.view.path === path || this.view.path.startsWith(path + '/')))
         this.view = { kind: 'all' }
-      this.applySnapshot(snap)
+      this.applyLocal(snap)
     }
   }
 
@@ -1351,7 +1395,10 @@ class Store {
 
   async updateSettings(patch: Partial<Settings> | Record<string, unknown>): Promise<void> {
     const s = await this.guard(api.updateSettings(patch))
-    if (s) this.settings = s
+    if (s) {
+      this.settings = s
+      this.news.setting(s)
+    }
   }
 }
 

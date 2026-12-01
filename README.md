@@ -73,6 +73,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Countdowns (`/countdown`, `⏳ 2026-12-25` shows "in 26 days") | 0.4 | ✅ | ✅ | ✅ | ✅ |
 | More note fonts: Inter, Easy to Read, Lora, Handwriting, and a Rounded font on every device (built in, 0.75 MB) | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Copy as Markdown: the selected text, or the whole note exactly as it is in its file (Ctrl+Shift+C) | 0.5 | ✅ | ✅ ⌘⇧C | ✅ | ✅ ••• menu |
+| Open a note in its own window, or two notes side by side (double-click a note) | 0.5 | ✅ | ✅ | ✅ | — (one screen at a time) |
 
 ---
 
@@ -267,6 +268,10 @@ the tray. (On Linux the tray needs `libayatana-appindicator3`, which most deskto
   what's inside attached CSV and TSV files (the first 2 MB of each), showing the matching row; locked notes are
   left out.
 - **Several notes at once:** Ctrl/⌘-click or Shift-click notes in the list, then move, pin or delete them together.
+- **A note in its own window:** double-click a note in the list, or right-click it (or its ••• menu) → **Open in
+  New Window**. **Open Side by Side** puts the main window on the left half of the screen and the note on the right,
+  so you can read one note while writing another. Each note gets one window; opening it again brings that window to
+  the front. Changes in one window show in the others as soon as they're saved. Closing Notter closes them too.
 - **Favourite folders:** right-click a folder → Add to Favourites.
 - **Text size, font and line width:** Settings → Editor, with a preview of the font. Fonts: System, **Inter**,
   **Easy to Read** (Atkinson Hyperlegible, made for low vision), **Rounded**, Serif, **Lora**, **Handwriting** (Caveat)

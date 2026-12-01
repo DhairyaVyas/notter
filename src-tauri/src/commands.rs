@@ -95,11 +95,19 @@ pub async fn bootstrap(app: AppHandle, state: State<'_, AppState>) -> CmdResult<
 /// Shows the window once the UI has drawn (avoids a blank flash at startup).
 /// Returns how long start-up took, in milliseconds.
 #[tauri::command]
-pub async fn frontend_ready(app: AppHandle) -> CmdResult<u64> {
+pub async fn frontend_ready(app: AppHandle, window: tauri::WebviewWindow) -> CmdResult<u64> {
     let elapsed = crate::STARTED
         .get()
         .map(|t| t.elapsed().as_millis() as u64)
         .unwrap_or(0);
+    // A note in its own window: it waited hidden until its page drew.
+    #[cfg(desktop)]
+    if window.label() != "main" {
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(elapsed);
+    }
+    let _ = window;
     log::info!("ready {elapsed} ms after start");
     // Started at sign-in: the window waits in the tray until it's opened.
     #[cfg(desktop)]
@@ -801,15 +809,15 @@ mod tests {
 /// Opens the system print dialog for the window (the UI shows only the note
 /// while printing). "Save as PDF" lives in that dialog.
 #[tauri::command]
-pub async fn print_page(app: AppHandle) -> CmdResult<()> {
+pub async fn print_page(window: tauri::WebviewWindow) -> CmdResult<()> {
+    // The window that asked: the main one, or a note in its own window.
     #[cfg(desktop)]
     {
-        let w = app.get_webview_window("main").ok_or("No window")?;
-        w.print().map_err(err)
+        window.print().map_err(err)
     }
     #[cfg(not(desktop))]
     {
-        let _ = app;
+        let _ = window;
         Err("Printing isn't available on this device. Use Share instead.".into())
     }
 }

@@ -4,6 +4,7 @@
   import { copyNote, shareMenu } from '../share'
   import { store, viewTitle, folderName, type ListItem, type MenuItem } from '../store.svelte'
   import { templateMenu } from '../templateMenus'
+  import { openNoteWindow } from '../windows'
   import { searchTerms } from '../text'
   import Icon from './Icon.svelte'
   import NoteRow from './NoteRow.svelte'
@@ -61,6 +62,18 @@
     return item.kind === 'header' ? 34 : rowHeight
   }
 
+  /** Notes open in their own window on computers (double-click, or the right-click menu). */
+  const canOpenWindows = $derived(!!store.info && store.info.platform !== 'android' && store.info.platform !== 'ios')
+
+  async function openInWindow(id: string, side: boolean) {
+    await store.flushEditor?.()
+    try {
+      await openNoteWindow(id, store.notes.get(id)?.title ?? '', side)
+    } catch (e) {
+      store.showError(e)
+    }
+  }
+
   function noteMenu(id: string, x: number, y: number) {
     const m = store.notes.get(id)
     if (!m) return
@@ -80,6 +93,12 @@
             { label: m.pinned ? 'Unpin Note' : 'Pin Note', icon: m.pinned ? 'unpin' : 'pin', action: () => void store.togglePin(id) },
             { label: 'Move to…', icon: 'move', action: () => (store.moveTarget = id) },
             { label: 'Duplicate', icon: 'copy', action: () => void store.duplicateNote(id) },
+            ...(canOpenWindows
+              ? [
+                  { label: 'Open in New Window', icon: 'window', action: () => void openInWindow(id, false) },
+                  { label: 'Open Side by Side', icon: 'side-by-side', action: () => void openInWindow(id, true) },
+                ]
+              : []),
             { label: 'Version History…', icon: 'history', action: () => { store.history = { kind: 'note', id } } },
             { label: 'Copy as Markdown', icon: 'clipboard', disabled: m.locked, action: () => void copyNote(id, 'markdown') },
             { label: 'Share…', icon: 'share', disabled: m.locked, action: () => shareMenu(id, x, y) },
@@ -373,6 +392,7 @@
               onmenu={(x, y) => noteMenu(item.note.id, x, y)}
               onpin={() => (item.note.deleted == null ? store.togglePin(item.note.id) : store.restoreNote(item.note.id))}
               ondelete={() => store.deleteNote(item.note.id)}
+              onopen={canOpenWindows && item.note.deleted == null ? () => void openInWindow(item.note.id, false) : undefined}
             />
           {/if}
         {/snippet}
