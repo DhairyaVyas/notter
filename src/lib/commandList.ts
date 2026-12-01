@@ -127,6 +127,15 @@ export function buildCommands(): Command[] {
     { id: 'sort-table-za', group: 'Editing', label: 'Sort Table Column Z→A', keywords: 'table rows order descending reverse alphabetical', run: editor((ed) => sortTable(ed, 'sortDesc')) },
     { id: 'move-up', group: 'Editing', label: 'Move Line Up', keys: 'Alt+↑', keywords: 'move paragraph block list item row heading section reorder', run: editor((ed) => ed.moveLines('up')) },
     { id: 'move-down', group: 'Editing', label: 'Move Line Down', keys: 'Alt+↓', keywords: 'move paragraph block list item row heading section reorder', run: editor((ed) => ed.moveLines('down')) },
+    // Several cursors: computers only (it needs a keyboard).
+    ...(canOpenWindows()
+      ? [
+          { id: 'cursor-above', group: 'Editing', label: 'Add Cursor Above', keys: 'Mod+Alt+↑', keywords: 'multiple cursors multi cursor caret column edit several lines', run: editor((ed) => ed.addCursor('up')) },
+          { id: 'cursor-below', group: 'Editing', label: 'Add Cursor Below', keys: 'Mod+Alt+↓', keywords: 'multiple cursors multi cursor caret column edit several lines', run: editor((ed) => ed.addCursor('down')) },
+          { id: 'select-next', group: 'Editing', label: 'Select Next Match', keys: 'Mod+Shift+D', keywords: 'multiple cursors multi select occurrence same word rename add selection', run: editor((ed) => ed.selectNextMatch()) },
+          { id: 'select-all-matches', group: 'Editing', label: 'Select All Matches', keywords: 'multiple cursors multi select every occurrence same word rename change all', run: editor((ed) => ed.selectAllMatches()) },
+        ]
+      : []),
     // Formatting
     { id: 'bold', group: 'Formatting', label: 'Bold', keys: 'Mod+B', run: editor((ed) => ed.toggleMark('bold')) },
     { id: 'italic', group: 'Formatting', label: 'Italic', keys: 'Mod+I', run: editor((ed) => ed.toggleMark('italic')) },

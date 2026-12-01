@@ -15,6 +15,7 @@ import { Suggestion, exitSuggestion, type SuggestionMatch, type SuggestionProps,
 import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history'
 import { PluginKey, type Transaction } from '@tiptap/pm/state'
 import { BREAK } from './linkscan'
+import { MultiSelection } from './multicursor'
 import { blockText } from './notelinks'
 import { SlashMenu, placePopup, type MenuEntry } from './slash-ui'
 
@@ -208,9 +209,9 @@ class EmojiSuggest {
       allowedPrefixes: null,
       decorationClass: 'slash-query',
       findSuggestionMatch: (trigger) => matchEmoji(trigger, this.openedAt),
-      allow: ({ isActive }) => {
+      allow: ({ state, isActive }) => {
         this.wasActive = !!isActive // for shouldShow, called next
-        return true
+        return !(state.selection instanceof MultiSelection) // no popups with several cursors
       },
       shouldShow: ({ query, range, transaction }) => {
         const typed = isTyping(transaction)

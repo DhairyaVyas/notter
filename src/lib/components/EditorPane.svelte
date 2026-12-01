@@ -606,7 +606,11 @@
   })
 
   function findKey(e: KeyboardEvent) {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && e.altKey && canSelectAll) {
+      // Alt+Enter: every match gets a cursor (type to change them all).
+      e.preventDefault()
+      selectAllFound()
+    } else if (e.key === 'Enter') {
       e.preventDefault()
       if (e.shiftKey) editor?.findPrev()
       else editor?.findNext()
@@ -644,6 +648,19 @@
     const r = editor.replaceAll(replaceText)
     findCount = r.count
     showReplaceNote(`Replaced ${r.replaced}`)
+  }
+
+  // Select All: a cursor at every match (computers only: it needs a keyboard).
+  const canSelectAll = $derived(canReplace && !!store.info && store.info.platform !== 'android' && store.info.platform !== 'ios')
+  function selectAllFound() {
+    if (!editor || !canSelectAll || !findQuery) return
+    const n = editor.selectAllFound()
+    if (!n) return
+    // Close the bar but keep the selection; the note has the focus to type.
+    store.findOpen = false
+    findQuery = ''
+    findCount = 0
+    void tick().then(() => editor?.focus())
   }
 
   function showReplaceNote(text: string | null) {
@@ -859,8 +876,18 @@
             aria-label="Replace with"
             spellcheck="false"
           />
-          <button class="link-btn" onclick={replaceOne} disabled={!findCount}>Replace</button>
-          <button class="link-btn" onclick={replaceAll} disabled={!findCount}>Replace All</button>
+          <span class="replace-actions">
+            <button class="link-btn" onclick={replaceOne} disabled={!findCount}>Replace</button>
+            <button class="link-btn" onclick={replaceAll} disabled={!findCount}>Replace All</button>
+            {#if canSelectAll}
+              <button
+                class="link-btn"
+                onclick={selectAllFound}
+                disabled={!findCount}
+                title="Put a cursor at every match, then type to change them all (Alt+Enter)">Select All</button
+              >
+            {/if}
+          </span>
         </div>
       {/if}
     </div>
@@ -998,9 +1025,21 @@
     gap: 6px;
   }
 
-  /* The replace field lines up with the find field. */
+  /* The replace field lines up with the find field; in a narrow window the
+     buttons go under it. */
   .replace-row {
+    flex-wrap: wrap;
     padding-left: 30px;
+  }
+
+  .find .replace-row input {
+    flex: 1 1 120px;
+  }
+
+  .replace-actions {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
   }
 
   .replace-row .link-btn {

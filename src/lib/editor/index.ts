@@ -42,6 +42,7 @@ import { acceptGhost, mathPlugin, setMathEnabled as dispatchMathEnabled, type Ev
 import { parseMarkdown, serializeMarkdown } from './markdown'
 import { selectionMarkdown } from './markdown/selection'
 import { moveBlocks, MoveLines } from './movelines'
+import { addCursor, MultiCursor, selectAllMatches, selectNextMatch } from './multicursor'
 import { createNoteLinks, type NoteLinkOptions } from './notelinks'
 import { extractOutline, headingDOM, sameOutline, scrollToTop, type OutlineItem } from './outline'
 import { createReminders } from './reminders'
@@ -225,6 +226,14 @@ export interface NotterEditor {
   replaceAll(text: string): { count: number; replaced: number }
   /** Moves the line (list item, table row, heading with its section) up or down, as one undo step; false if it can't move. */
   moveLines(dir: 'up' | 'down'): boolean
+  /** Adds a cursor on the line above the top cursor / below the bottom one (Ctrl+Alt+↑ / ↓). */
+  addCursor(dir: 'up' | 'down'): boolean
+  /** Selects the word at the cursor, or also the next place with the selected text (Ctrl+Shift+D). */
+  selectNextMatch(): boolean
+  /** Selects every place with the selected text (or the word at the cursor), each with a cursor; how many. */
+  selectAllMatches(): number
+  /** Selects every match of the find bar's text (see setHighlight), the current one as the main cursor; how many. */
+  selectAllFound(): number
   /** Read-only mode (e.g. notes in Recently Deleted). */
   setEditable(on: boolean): void
   setSlashOptions(o: SlashOptions): void
@@ -363,6 +372,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       folding,
       reminders.extension,
       MoveLines,
+      MultiCursor,
       createLinkTitles({ enabled: () => linkTitlesOn, fetchTitle: opts.linkTitle }),
       emoji.extension,
     ],
@@ -629,6 +639,28 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       const moved = moveBlocks(editor.view, dir === 'up' ? -1 : 1)
       editor.view.focus()
       return moved
+    },
+    addCursor: (dir) => {
+      const added = addCursor(editor.view, dir === 'up' ? -1 : 1)
+      editor.view.focus()
+      return added
+    },
+    selectNextMatch: () => {
+      const done = selectNextMatch(editor.view)
+      editor.view.focus()
+      return done
+    },
+    selectAllMatches: () => {
+      const n = selectAllMatches(editor.view)
+      editor.view.focus()
+      return n
+    },
+    selectAllFound: () => {
+      const find = findKey.getState(editor.state)
+      if (!find?.query) return 0
+      const n = selectAllMatches(editor.view, find.query, find.matches[find.current]?.from)
+      editor.view.focus()
+      return n
     },
     setEditable: (on: boolean) => {
       if (!on) {

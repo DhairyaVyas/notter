@@ -79,6 +79,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Resize pictures and sketches by dragging a corner; the size is saved in the note | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Find and Replace in a note (keeps bold, links and colours) | 0.5 | ✅ Ctrl+H | ✅ ⌘⌥F | ✅ Ctrl+H | ✅ arrow on the find bar |
 | Move lines, list items, table rows and whole sections up and down | 0.5 | ✅ Alt+↑ / Alt+↓ | ✅ ⌥↑ / ⌥↓ | ✅ Alt+↑ / Alt+↓ | — (needs a keyboard) |
+| Several cursors: type, delete or paste in many places at once | 0.5 | ✅ Alt+click, Ctrl+Alt+↑ / ↓, Ctrl+Shift+D | ✅ ⌥-click, ⌥⌘↑ / ↓, ⌘⇧D | ✅ Alt+click, Ctrl+Alt+↑ / ↓, Ctrl+Shift+D | — (needs a keyboard) |
 | Pasted web links show the page's title (Google Maps links: "📍 place name") | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Emoji picker: type `:` and a name (`:pin`, `:beach`), or `/emoji` | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Home-screen widgets: a notes list (pinned, recent or one folder) and quick buttons | 0.5 | — | — | — | ✅ |
@@ -148,6 +149,9 @@ Download the file for your system from the **Releases** page of this repository.
 | Select paragraph → note → everything | Ctrl+A (press again to grow) | ⌘A |
 | Copy as Markdown (the selection, or the whole note) | Ctrl+Shift+C | ⌘⇧C |
 | Move the line (or list item, table row, heading with its section) up / down | Alt+↑ / Alt+↓ | ⌥↑ / ⌥↓ |
+| Add a cursor (type in several places at once) | Alt+click, or Ctrl+Alt+↑ / ↓ | ⌥-click, or ⌥⌘↑ / ↓ |
+| Also select the next copy of the selected word (press again for more) | Ctrl+Shift+D | ⌘⇧D |
+| Back to one cursor | Esc | Esc |
 | Checklist | Ctrl+Shift+L | ⌘⇧L |
 | Bold / Italic / Underline / Strikethrough | Ctrl+B / I / U / Shift+S | ⌘B / I / U / ⇧S |
 | Highlight (yellow) | Ctrl+Shift+H | ⌘⇧H |
@@ -238,6 +242,14 @@ Download the file for your system from the **Releases** page of this repository.
   highlighted one and goes to the next; Enter in the "Replace with" box does the same) or **Replace All** (it shows how
   many it changed; one Undo puts them all back). Capitals and accents don't matter ("cafe" also finds "Café"), and the
   new text keeps the bold, link or colour of the old. Formulas and diagrams are left alone.
+- **Several cursors:** hold **Alt** (Mac: ⌥) and click to put another cursor there (hold Alt and drag to select
+  another piece of text), or press **Ctrl+Alt+↓ / ↑** (Mac: ⌥⌘↓ / ↑; on Windows and Linux Shift+Alt+↓ / ↑ works too) to add one on the
+  line below / above. To change a word everywhere, double-click it and press **Ctrl+Shift+D** (Mac: ⌘⇧D) to also
+  select the next place with the same word (each press adds one more), or click **Select All** in Find and Replace
+  (or press Alt+Enter in the find box) to select every match. Then whatever you type, delete or paste happens at every
+  cursor, and Bold, Italic and colours work on every selection. Copying copies every selected piece, one per line;
+  pasting as many lines as there are cursors puts one line at each. Press **Esc**, or click anywhere, to go back to one
+  cursor. Ctrl+Z (Mac: ⌘Z) undoes the typing at all cursors at once.
 - **Smart search (optional):** Settings → AI → Smart search → Turn On (a one-time 31 MB download). Searches then also
   show notes with **related words** ("teeth" finds "Dentist", "doctor appointment" finds "Dentist: teeth cleaning on
   Tuesday", "fitness" finds "Workout"). It knows words, not ideas: "trip" won't find a note that only mentions flights and

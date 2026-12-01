@@ -30,6 +30,39 @@
   background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
+/* Several cursors (multicursor.ts): the extra ones and their selections. */
+.notter-editor .multi-selected {
+  background: rgba(217, 119, 43, 0.25);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.notter-editor .multi-caret {
+  position: relative;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 2px solid var(--accent);
+  pointer-events: none;
+  word-break: normal;
+  animation: multi-caret-blink 1.1s steps(1) infinite;
+}
+
+.notter-editor:not(.ProseMirror-focused) .multi-caret {
+  animation: none;
+  opacity: 0.45;
+}
+
+@keyframes multi-caret-blink {
+  50% {
+    border-left-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notter-editor .multi-caret {
+    animation: none;
+  }
+}
+
 /* Apple Notes style: every line is a paragraph, spacing comes from empty lines. */
 .notter-editor p {
   margin: 0;

@@ -20,6 +20,7 @@ import { Mark, type Node as PMNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { BREAK, OBJECT, isLinkableTitle, scanText, tagKey, tagLength, tagMayFollow, titleKey } from './linkscan'
+import { MultiSelection } from './multicursor'
 import { SlashMenu, placePopup, type MenuEntry } from './slash-ui'
 
 export interface NoteSuggestion {
@@ -308,9 +309,9 @@ class LinkSuggest {
       allowedPrefixes: null,
       decorationClass: 'notter-link-query',
       findSuggestionMatch: (trigger) => (this.kind === 'note' ? matchNote(trigger) : matchTag(trigger)),
-      allow: ({ isActive }) => {
+      allow: ({ state, isActive }) => {
         this.wasActive = !!isActive // for shouldShow, called next
-        return true
+        return !(state.selection instanceof MultiSelection) // no popups with several cursors
       },
       shouldShow: ({ query, transaction }) => (this.wasActive || isTyping(transaction)) && this.list(query).length > 0,
       command: ({ range, props }) => this.insert(props, range),

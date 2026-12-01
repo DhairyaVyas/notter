@@ -20,6 +20,7 @@ import { checklistCommand, inChecklist, type ChecklistAction } from './checklist
 import { openColorPalette } from './colors'
 import { addColumn, insertColumns, removeColumns } from './columns'
 import { foldAll, headingAt, toggleFoldAtCaret } from './folding'
+import { MultiSelection } from './multicursor'
 import type { CalloutKind } from './markdown/formats'
 import { DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, formatDate, formatDateTime } from './dateformat'
 import { parseMarkdown } from './markdown'
@@ -894,7 +895,7 @@ class SlashController {
       decorationClass: 'slash-query',
       allow: ({ state, range, isActive }) => {
         this.wasActive = !!isActive // for shouldShow, called next
-        return slashAllowedAt(state, range)
+        return !(state.selection instanceof MultiSelection) && slashAllowedAt(state, range)
       },
       shouldShow: ({ query, range, transaction }) =>
         (this.wasActive || isTyping(transaction)) && this.available(query, transaction.doc, range.from).length > 0,
