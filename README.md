@@ -71,6 +71,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Reminders in notes (`/remind`, `⏰ 2026-12-01 09:00`), a Reminders list, `has:reminder` | 0.4 | ✅ | ✅ | ✅ | ✅ |
 | Reminder notifications | 0.4 | ✅ while Notter runs (also in the tray) | ✅ while Notter runs (also in the menu bar) | ✅ while Notter runs | ✅ also when Notter is closed |
 | Countdowns (`/countdown`, `⏳ 2026-12-25` shows "in 26 days") | 0.4 | ✅ | ✅ | ✅ | ✅ |
+| Sort a table by a column, A→Z or Z→A (table button, right-click, `/sortaz`, `/sortza`) | 0.5 | ✅ | ✅ | ✅ | ✅ table button |
 
 ---
 
@@ -159,6 +160,11 @@ Download the file for your system from the **Releases** page of this repository.
   button opens a menu to add or delete rows and columns (on a computer, right-click a cell for it too), or type
   `/row`, `/column`, `/deleterow`, `/deletecolumn` in a cell. Tab moves to the next cell (and adds a row at the
   end). Wide tables scroll sideways. There's no limit on columns.
+- **Sort a table:** put the cursor in the column to sort by, then use the table button (or right-click a cell) →
+  **Sort Column A→Z** or **Sort Column Z→A**, or type `/sortaz` or `/sortza` in a cell. The header row stays on top.
+  Numbers sort by value (9 before 10), capitals and accents don't matter, and empty cells go last. Rows that are
+  equal keep their order: to sort by Category and, inside each category, by Place, sort by Place first and then by
+  Category. Ctrl+Z (Mac: ⌘Z) puts the old order back.
 - **Outline:** the list icon at the top of a note shows its headings on the left or right (Settings → Editor).
 - **Fold a section:** point at a Title, Heading or Subheading and click the small arrow to its left (on a phone the
   arrow is always there: tap it). Everything up to the next heading of the same size folds away; click again to

@@ -157,7 +157,13 @@ export interface NotterEditor {
    */
   /** `afterAttachment`: put the table below the line holding the attachment chip with this href (else at the caret). */
   insertTableData(rows: string[][], header?: boolean, afterAttachment?: string): void
-  /** Adds or removes a row or column (or the whole table) where the caret is; false if it can't be done there. */
+  /**
+   * Adds or removes a row or column (or the whole table) where the caret is, or
+   * sorts the rows under the header by the caret's column ('sortAsc' A→Z,
+   * 'sortDesc' Z→A; empty cells last). One undo step. False if it can't be
+   * done there (read-only, not in a table, a row above the header, or sorting
+   * a table where a cell spans several rows).
+   */
   tableAction(action: TableAction): boolean
   /** For a right-click at (x, y): if it's in a table cell, puts the caret there and returns true. */
   selectCellAt(x: number, y: number): boolean

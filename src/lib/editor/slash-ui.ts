@@ -34,6 +34,8 @@ const ICONS = {
   deleteRow: '<rect x="4" y="4" width="16" height="9" rx="2"/><path d="M4 8.5h16M10 16l4 4M14 16l-4 4"/>',
   deleteCol: '<rect x="4" y="4" width="9" height="16" rx="2"/><path d="M8.5 4v16M16 10l4 4M20 10l-4 4"/>',
   deleteTable: '<path d="M4.5 7h15M10 7V5h4v2M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5"/>',
+  sortAsc: '<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M14 10.5l2.5-6.5 2.5 6.5M14.9 8.3h3.2M14 13.5h5l-5 6.5h5"/>',
+  sortDesc: '<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M14 4h5l-5 6.5h5M14 20l2.5-6.5 2.5 6.5M14.9 17.8h3.2"/>',
   code: '<path d="M9 7.5 4.5 12 9 16.5M15 7.5l4.5 4.5-4.5 4.5"/>',
   quote: '<path d="M6 6v12M10.5 8h8M10.5 12h8M10.5 16h5"/>',
   divider: '<path d="M4 12h16"/><path d="M8 7h8M8 17h8" opacity=".4"/>',

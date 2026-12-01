@@ -1,10 +1,13 @@
-// Adding and removing table rows and columns: the toolbar's table menu, the
-// right-click menu in a table and the table slash commands all come here.
+// Adding, removing and sorting table rows and columns: the toolbar's table
+// menu, the right-click menu in a table and the table slash commands all come
+// here.
 //
 // Markdown (GFM) tables always start with exactly one header row, so nothing
-// goes above it, and deleting it makes the next row the header.
+// goes above it, deleting it makes the next row the header, and sorting
+// leaves it on top.
 
-import type { Node as PMNode, Schema } from '@tiptap/pm/model'
+import { closeHistory } from '@tiptap/pm/history'
+import { Fragment, type Node as PMNode, type Schema } from '@tiptap/pm/model'
 import { TextSelection, type Command, type EditorState, type Transaction } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import {
@@ -22,7 +25,16 @@ import {
   selectedRect,
 } from '@tiptap/pm/tables'
 
-export type TableAction = 'rowAbove' | 'rowBelow' | 'colLeft' | 'colRight' | 'deleteRow' | 'deleteCol' | 'deleteTable'
+export type TableAction =
+  | 'rowAbove'
+  | 'rowBelow'
+  | 'colLeft'
+  | 'colRight'
+  | 'deleteRow'
+  | 'deleteCol'
+  | 'deleteTable'
+  | 'sortAsc'
+  | 'sortDesc'
 
 export interface TableInfo {
   /** The caret is in the header row (no row can go above it). */
@@ -79,12 +91,89 @@ function promoteHeader(tr: Transaction, tableStart: number) {
   })
 }
 
+// ------------------------------------------------------------------ sorting
+
+// "10" after "9"; capitals and accents don't count ("apple", "Äpple", "Apple" are equal).
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+/** Some cell spans more than one row: the rows can't be moved one by one. */
+function hasMergedRows(table: PMNode): boolean {
+  let merged = false
+  table.forEach((row) => row.forEach((cell) => void ((cell.attrs.rowspan ?? 1) > 1 && (merged = true))))
+  return merged
+}
+
+/** The text of the row's cell in column `col` (line breaks as spaces, trimmed). */
+function textInColumn(row: PMNode, col: number): string {
+  let at = 0
+  for (let i = 0; i < row.childCount; i++) {
+    const cell = row.child(i)
+    at += cell.attrs.colspan ?? 1
+    if (at > col) return cell.textBetween(0, cell.content.size, ' ', ' ').trim()
+  }
+  return ''
+}
+
+/** False when the table at `pos` can't be sorted (a cell spans several rows); true outside tables. */
+export function sortableAt(doc: PMNode, pos: number): boolean {
+  const $pos = doc.resolve(pos)
+  for (let d = $pos.depth; d > 0; d--) {
+    if ($pos.node(d).type.spec.tableRole === 'table') return !hasMergedRows($pos.node(d))
+  }
+  return true
+}
+
+/**
+ * Sorts the rows under the header by the caret's column (the first column of
+ * a cell selection): A→Z, or Z→A with `desc`. Empty cells go last either way;
+ * rows that compare equal keep their order. The selection stays on the same
+ * cells of the grid. False if a cell spans several rows.
+ */
+function sortRows(desc: boolean): Command {
+  return (state, dispatch) => {
+    const rect = selectedRect(state)
+    const { table, tableStart } = rect
+    if (hasMergedRows(table)) return false
+    const rows: { node: PMNode; text: string }[] = []
+    for (let i = 1; i < table.childCount; i++) rows.push({ node: table.child(i), text: textInColumn(table.child(i), rect.left) })
+    const sorted = [...rows].sort((a, b) => {
+      if (!a.text || !b.text) return (a.text ? 0 : 1) - (b.text ? 0 : 1)
+      return desc ? collator.compare(b.text, a.text) : collator.compare(a.text, b.text)
+    })
+    // Already in order: nothing to change (no undo step).
+    if (sorted.every((r, i) => r === rows[i]) || !dispatch) return true
+
+    const from = tableStart + table.child(0).nodeSize
+    const tr = state.tr.replaceWith(from, tableStart + table.content.size, Fragment.from(sorted.map((r) => r.node)))
+    const newTable = tr.doc.nodeAt(tableStart - 1)!
+    const map = TableMap.get(newTable)
+    const cellAt = (pos: number) => {
+      const { top, left } = rect.map.findCell(pos - tableStart)
+      return tableStart + map.positionAt(top, left, newTable)
+    }
+    const sel = state.selection
+    if (sel instanceof CellSelection) {
+      tr.setSelection(CellSelection.create(tr.doc, cellAt(sel.$anchorCell.pos), cellAt(sel.$headCell.pos)))
+    } else {
+      const cell = cellAround(sel.$from)
+      if (cell && cell.pos >= from) tr.setSelection(TextSelection.near(tr.doc.resolve(cellAt(cell.pos) + 1)))
+    }
+    dispatch(closeHistory(tr))
+    return true
+  }
+}
+
+// ------------------------------------------------------------------ commands
+
 const rowBelow = thenCaret(addRowAfter, (r) => [r.bottom, r.left])
 const rowAbove = thenCaret(addRowBefore, (r) => [r.top, r.left])
 const colRight = thenCaret(addColumnAfter, (r) => [r.top, r.right])
 const colLeft = thenCaret(addColumnBefore, (r) => [r.top, r.left])
 
-/** A ProseMirror command for `action`; false when it can't be done here (e.g. a row above the header). */
+/**
+ * A ProseMirror command for `action`; false when it can't be done here (e.g. a
+ * row above the header, or sorting a table with merged rows). Each is one undo step.
+ */
 export function tableCommand(action: TableAction): Command {
   return (state, dispatch) => {
     const info = tableInfo(state)
@@ -115,6 +204,10 @@ export function tableCommand(action: TableAction): Command {
         if (rect.left === 0 && rect.right === rect.map.width) return deleteTable(state, dispatch)
         return deleteColumn(state, dispatch)
       }
+      case 'sortAsc':
+        return sortRows(false)(state, dispatch)
+      case 'sortDesc':
+        return sortRows(true)(state, dispatch)
     }
   }
 }
