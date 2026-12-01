@@ -1038,13 +1038,13 @@ impl Library {
         Ok(meta)
     }
 
-    /// Is `rel` already used by a file (case-insensitively), other than `except`?
-    fn path_taken(&self, rel: &str, except: Option<&str>) -> bool {
+    /// Is `rel` already used by a file (case-insensitively), other than
+    /// `except`? `notes`: the paths of all notes, lowercased.
+    fn path_taken(&self, rel: &str, except: Option<&str>, notes: &HashSet<String>) -> bool {
         if except.is_some_and(|e| e.eq_ignore_ascii_case(rel)) {
             return false;
         }
-        let lower = rel.to_lowercase();
-        self.abs(rel).exists() || self.notes.values().any(|m| m.path.to_lowercase() == lower)
+        notes.contains(&rel.to_lowercase()) || self.abs(rel).exists()
     }
 
     /// Chooses the file path for a note with `title` in `dir`, keeping the
@@ -1059,7 +1059,11 @@ impl Library {
                 return cur.to_string();
             }
         }
-        let name = unique_file_name(&stem, "md", |n| self.path_taken(&join(dir, n), current));
+        // Lowercased once here, not once per name tried ("x 2", "x 3", …).
+        let notes: HashSet<String> = self.notes.values().map(|m| m.path.to_lowercase()).collect();
+        let name = unique_file_name(&stem, "md", |n| {
+            self.path_taken(&join(dir, n), current, &notes)
+        });
         join(dir, &name)
     }
 
@@ -1565,6 +1569,10 @@ impl Library {
     /// contain an id). `path_hint` is the path the note has elsewhere; it
     /// decides the folder. The text is written exactly as given.
     pub fn write_raw(&mut self, path_hint: &str, text: &str) -> Result<NoteMeta> {
+        // Bigger files aren't notes (the scan skips them too).
+        if text.len() as u64 > MAX_NOTE_BYTES {
+            return Err(Error::Invalid("note is bigger than 10 MB".into()));
+        }
         let parsed = note::parse(text);
         let id = parsed
             .fm

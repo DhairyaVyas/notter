@@ -21,7 +21,8 @@
 //! reminders to show on a device that runs Notter (desktop), given what it
 //! showed before ([`NotifyLog`]).
 
-use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
@@ -47,6 +48,9 @@ pub const MISSED_HOURS: i64 = 24;
 
 /// Longest line text kept for a reminder (characters).
 const MAX_TEXT: usize = 200;
+/// Most reminders kept for one note (the first ones; no real note has that
+/// many, and each is a row in the index and maybe a notification).
+const MAX_REMINDERS: usize = 1000;
 /// The emoji variation selector, which may follow the symbol.
 const VS16: char = '\u{FE0F}';
 
@@ -98,6 +102,7 @@ pub fn scan(md: &str) -> Vec<Marker> {
 fn scan_inline(md: &str, range: Range<usize>, out: &mut Vec<Marker>) {
     let b = md.as_bytes();
     let end = range.end;
+    let mut skips = links::Skips::new(md, range.clone());
     let mut i = range.start;
     while i < end {
         match b[i] {
@@ -108,19 +113,13 @@ fn scan_inline(md: &str, range: Range<usize>, out: &mut Vec<Marker>) {
                     1
                 };
             }
-            b'`' => {
-                let n = links::run_length(b, i, end, b'`');
-                i = match links::closing_backticks(b, i + n, end, n) {
-                    Some(close) => close + n,
-                    None => i + n,
-                };
-            }
-            b'<' => i = links::html_end(md, i, end).unwrap_or(i + 1),
+            b'`' => i = skips.code_span_end(i),
+            b'<' => i = skips.html_end(i).unwrap_or(i + 1),
             b'!' if b.get(i + 1) == Some(&b'[') && b.get(i + 2) != Some(&b'[') => {
-                i = links::markdown_link_end(md, i + 1, end).unwrap_or(i + 1);
+                i = skips.markdown_link_end(i + 1).unwrap_or(i + 1);
             }
             b'[' if b.get(i + 1) != Some(&b'[') => {
-                i = links::markdown_link_end(md, i, end).unwrap_or(i + 1);
+                i = skips.markdown_link_end(i).unwrap_or(i + 1);
             }
             // The first byte of ⏰ and ⏳ (a char boundary: other bytes of
             // multi-byte characters are never 0xE2).
@@ -241,24 +240,41 @@ pub fn of_note(fm: &FrontMatter, body: &str) -> Vec<NoteReminder> {
 pub fn extract(md: &str) -> Vec<NoteReminder> {
     let markers = scan(md);
     let mut out = Vec::new();
-    for m in markers.iter().filter(|m| m.kind == Kind::Reminder) {
-        let (start, end) = line_bounds(md, m.range.start);
-        // The line's text without any of the markers on it.
-        let mut line = String::with_capacity(end - start);
-        let mut last = start;
-        for other in markers
-            .iter()
-            .filter(|o| o.range.start >= start && o.range.end <= end)
-        {
-            line.push_str(&md[last..other.range.start]);
-            last = other.range.end;
-        }
-        line.push_str(&md[last..end]);
+    // The line of the last reminder: its range, its text and whether it's
+    // ticked (worked out once for all the reminders on it).
+    let mut line: Option<(Range<usize>, String, bool)> = None;
+    // The first marker that may be on the line (they come in order).
+    let mut first = 0;
+    let reminders = markers.iter().filter(|m| m.kind == Kind::Reminder);
+    for m in reminders.take(MAX_REMINDERS) {
+        let (_, text, done) = match line.take() {
+            Some(l) if l.0.contains(&m.range.start) => line.insert(l),
+            _ => {
+                let (start, end) = line_bounds(md, m.range.start);
+                while markers[first].range.start < start {
+                    first += 1;
+                }
+                // The line's text without any of the markers on it.
+                let mut text = String::with_capacity(end - start);
+                let mut last = start;
+                for other in markers[first..]
+                    .iter()
+                    .take_while(|o| o.range.start < end)
+                    .filter(|o| o.range.end <= end)
+                {
+                    text.push_str(&md[last..other.range.start]);
+                    last = other.range.end;
+                }
+                text.push_str(&md[last..end]);
+                let done = is_ticked(&md[start..end]);
+                line.insert((start..end, plain_line(&text), done))
+            }
+        };
         out.push(NoteReminder {
             due: m.due().format(DUE_FORMAT).to_string(),
             timed: m.time.is_some(),
-            text: plain_line(&line),
-            done: is_ticked(&md[start..end]),
+            text: text.clone(),
+            done: *done,
         });
     }
     out
@@ -436,6 +452,8 @@ impl Planner {
     /// are ignored), and remembers them as shown. The next pass starts at `now`.
     pub fn take(&mut self, due: &[Reminder], now: NaiveDateTime) -> Vec<Alert> {
         let mut alerts: Vec<Alert> = Vec::new();
+        // Where the alert of each note and time is in `alerts`.
+        let mut at_index: HashMap<(&str, NaiveDateTime), usize> = HashMap::new();
         for r in due {
             let Some(at) = r.due_at() else { continue };
             if r.done || at <= self.from || at > now {
@@ -445,15 +463,18 @@ impl Planner {
             if self.log.shown.contains_key(&key) {
                 continue;
             }
-            match alerts.iter_mut().find(|a| a.note == r.id && a.due == at) {
-                Some(a) => a.texts.push(r.text.clone()),
-                None => alerts.push(Alert {
-                    note: r.id.clone(),
-                    title: r.title.clone(),
-                    texts: vec![r.text.clone()],
-                    due: at,
-                    missed: now - at > Duration::minutes(2),
-                }),
+            match at_index.entry((r.id.as_str(), at)) {
+                Entry::Occupied(e) => alerts[*e.get()].texts.push(r.text.clone()),
+                Entry::Vacant(e) => {
+                    e.insert(alerts.len());
+                    alerts.push(Alert {
+                        note: r.id.clone(),
+                        title: r.title.clone(),
+                        texts: vec![r.text.clone()],
+                        due: at,
+                        missed: now - at > Duration::minutes(2),
+                    });
+                }
             }
         }
         alerts.sort_by(|a, b| a.due.cmp(&b.due).then_with(|| a.note.cmp(&b.note)));

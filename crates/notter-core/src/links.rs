@@ -27,7 +27,7 @@
 //! The editor (src/lib/editor/linkscan.ts) applies the same rules to the
 //! text it shows, so what is highlighted there is what the index finds here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use serde::Serialize;
@@ -46,6 +46,18 @@ const TAG_PREFIXES: &[char] = &[
 
 /// Longest `[[…]]` content looked at (a runaway `[[` on a long line isn't a link).
 const MAX_LINK_BYTES: usize = 1000;
+
+/// Most distinct links kept for one note (the first ones; no real note
+/// comes close, and each costs a snippet and a row in the index).
+const MAX_LINKS: usize = 10_000;
+
+/// Lines longer than this (in bytes) get link snippets from the text around
+/// each link rather than from the whole line, which would be slow with many
+/// links on it. No real note has lines that long.
+const LONG_LINE: usize = 10_000;
+
+/// How much text on each side of a link on a long line its snippet comes from (bytes).
+const SNIPPET_REACH: usize = 400;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -200,6 +212,8 @@ pub fn extract(md: &str) -> NoteLinks {
     let mut out = NoteLinks::default();
     let mut tags = HashSet::new();
     let mut links = HashSet::new();
+    // The text of the last snippet (a line with many links is read once).
+    let mut last = None;
     for found in scan(md) {
         match found {
             Found::Tag(t) => {
@@ -209,11 +223,14 @@ pub fn extract(md: &str) -> NoteLinks {
                 }
             }
             Found::Link(l) => {
+                if out.links.len() >= MAX_LINKS {
+                    continue;
+                }
                 let key = title_key(&l.target);
                 if links.insert(key.clone()) {
                     out.links.push(LinkTarget {
                         key,
-                        snippet: snippet_at(md, &l),
+                        snippet: snippet_at(md, &l, &mut last),
                         target: l.target,
                     });
                 }
@@ -311,6 +328,7 @@ pub(crate) fn text_chunks(md: &str, mut f: impl FnMut(Range<usize>)) {
 fn scan_inline(md: &str, range: Range<usize>, out: &mut Vec<Found>) {
     let b = md.as_bytes();
     let end = range.end;
+    let mut skips = Skips::new(md, range.clone());
     let mut i = range.start;
     while i < end {
         match b[i] {
@@ -322,17 +340,11 @@ fn scan_inline(md: &str, range: Range<usize>, out: &mut Vec<Found>) {
                     1
                 };
             }
-            b'`' => {
-                let n = run_length(b, i, end, b'`');
-                i = match closing_backticks(b, i + n, end, n) {
-                    Some(close) => close + n,
-                    None => i + n,
-                };
-            }
-            b'<' => i = html_end(md, i, end).unwrap_or(i + 1),
+            b'`' => i = skips.code_span_end(i),
+            b'<' => i = skips.html_end(i).unwrap_or(i + 1),
             b'!' if b.get(i + 1) == Some(&b'[') && b.get(i + 2) != Some(&b'[') => {
                 // Image: alt text and src are skipped.
-                i = markdown_link_end(md, i + 1, end).unwrap_or(i + 1);
+                i = skips.markdown_link_end(i + 1).unwrap_or(i + 1);
             }
             b'[' => {
                 if b.get(i + 1) == Some(&b'[')
@@ -343,7 +355,7 @@ fn scan_inline(md: &str, range: Range<usize>, out: &mut Vec<Found>) {
                 } else {
                     // A Markdown link: its text and URL are skipped (the
                     // editor shows them as a link, not as text).
-                    i = markdown_link_end(md, i, end).unwrap_or(i + 1);
+                    i = skips.markdown_link_end(i).unwrap_or(i + 1);
                 }
             }
             b'#' => match parse_tag(md, i, end) {
@@ -504,16 +516,246 @@ pub(crate) fn markdown_link_end(md: &str, i: usize, end: usize) -> Option<usize>
     }
 }
 
-/// End of an inline HTML tag or `<autolink>` starting at `i`.
-pub(crate) fn html_end(md: &str, i: usize, end: usize) -> Option<usize> {
-    let b = md.as_bytes();
-    let next = *b.get(i + 1)?;
-    if !(next.is_ascii_alphabetic() || matches!(next, b'/' | b'!' | b'?')) {
-        return None;
+/// Where the code spans, inline HTML and Markdown links that start in one
+/// chunk of inline text end, for the scanners here and in crate::reminders.
+/// A scanner only moves forward, so rather than searching ahead from every
+/// `` ` ``, `<` and `[` (slow on a line full of them), each answer comes
+/// from one pass over the chunk.
+pub(crate) struct Skips<'a> {
+    md: &'a str,
+    range: Range<usize>,
+    /// The last search for the end of an HTML tag: where it started and the
+    /// `>` or line break it found.
+    html_stop: Option<(usize, Option<usize>)>,
+    /// The starts of the runs of backticks, by length (made when first needed).
+    ticks: Option<HashMap<usize, Vec<usize>>>,
+    /// The Markdown links (made when first needed; None inside: a chunk too
+    /// long for them, see [`LinkEnds::new`]).
+    links: Option<Option<LinkEnds>>,
+}
+
+impl<'a> Skips<'a> {
+    pub(crate) fn new(md: &'a str, range: Range<usize>) -> Self {
+        Skips {
+            md,
+            range,
+            html_stop: None,
+            ticks: None,
+            links: None,
+        }
     }
-    let rest = &md[i..end];
-    let stop = rest.find(['>', '\n'])?;
-    (rest.as_bytes()[stop] == b'>').then_some(i + stop + 1)
+
+    /// Where the code span opened by the backticks at `i` ends; if nothing
+    /// closes it, where those backticks end (they are plain text then).
+    pub(crate) fn code_span_end(&mut self, i: usize) -> usize {
+        let b = self.md.as_bytes();
+        let n = run_length(b, i, self.range.end, b'`');
+        let range = self.range.clone();
+        let ticks = self.ticks.get_or_insert_with(|| backtick_runs(b, range));
+        // It closes at the next run of exactly as many backticks.
+        let close = ticks.get(&n).and_then(|starts| {
+            let k = starts.partition_point(|&s| s < i + n);
+            starts.get(k).copied()
+        });
+        match close {
+            Some(close) => close + n,
+            None => i + n,
+        }
+    }
+
+    /// End of an inline HTML tag or `<autolink>` starting at `i`.
+    pub(crate) fn html_end(&mut self, i: usize) -> Option<usize> {
+        let b = self.md.as_bytes();
+        let next = *b.get(i + 1)?;
+        if !(next.is_ascii_alphabetic() || matches!(next, b'/' | b'!' | b'?')) {
+            return None;
+        }
+        // The first '>' or line break from `i` (found once, used by every
+        // `<` before it).
+        let stop = match self.html_stop {
+            Some((from, found)) if from <= i && found.is_none_or(|s| s >= i) => found,
+            _ => {
+                let found = self.md[i..self.range.end].find(['>', '\n']).map(|p| i + p);
+                self.html_stop = Some((i, found));
+                found
+            }
+        }?;
+        (b[stop] == b'>').then_some(stop + 1)
+    }
+
+    /// End of the Markdown link or image text + destination starting with
+    /// the `[` at `i` (as [`markdown_link_end`] finds it).
+    pub(crate) fn markdown_link_end(&mut self, i: usize) -> Option<usize> {
+        let (md, range) = (self.md, self.range.clone());
+        let links = self
+            .links
+            .get_or_insert_with(|| LinkEnds::new(md, range.clone()));
+        match links.as_ref().and_then(|l| l.end_of(md, i)) {
+            Some(end) => end,
+            None => markdown_link_end(md, i, range.end),
+        }
+    }
+}
+
+/// The starts of the runs of backticks in `range`, by run length.
+fn backtick_runs(b: &[u8], range: Range<usize>) -> HashMap<usize, Vec<usize>> {
+    let mut runs: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut j = range.start;
+    while j < range.end {
+        if b[j] == b'`' {
+            let n = run_length(b, j, range.end, b'`');
+            runs.entry(n).or_default().push(j);
+            j += n;
+        } else {
+            j += 1;
+        }
+    }
+    runs
+}
+
+/// The Markdown links of a chunk, found in one pass that matches brackets
+/// and parentheses with stacks the way [`markdown_link_end`] matches them:
+/// a backslash hides the next byte and a line break ends whatever is open.
+/// Offsets are from the start of the chunk.
+struct LinkEnds {
+    start: usize,
+    len: usize,
+    /// Each `[` that starts a link and where the link ends (after its `)`),
+    /// in order.
+    ends: Vec<(u32, u32)>,
+}
+
+/// Not closed.
+const OPEN: u32 = u32::MAX;
+/// Marks a `>` among the `(` waiting for their `)`.
+const ANGLE: u32 = 1 << 31;
+/// A `(` whose `)` doesn't matter (it doesn't follow a `]`).
+const NO_SLOT: u32 = ANGLE - 1;
+
+impl LinkEnds {
+    /// None for a chunk of 2 GB or more (the offsets are 31-bit).
+    fn new(md: &str, range: Range<usize>) -> Option<LinkEnds> {
+        let b = md.as_bytes().get(range.clone())?;
+        if b.len() >= NO_SLOT as usize {
+            return None;
+        }
+        // `[`s closed by a `]` that a `(` follows: (offset of `[`, of `]`).
+        let mut closed: Vec<(u32, u32)> = Vec::new();
+        // The `(` right after a `]` and the `)` closing it.
+        let mut parens: Vec<(u32, u32)> = Vec::new();
+        // The first `>` after "](<" and the first `)` after it that closes a
+        // `(` opened before it: where the destination `(<a b>…)` ends.
+        let mut angles: Vec<(u32, u32)> = Vec::new();
+        let mut breaks: Vec<u32> = Vec::new();
+        // Open `[`s, and the `(`s and `>`s waiting for a `)` (slots in
+        // `parens`, or ANGLE + slot in `angles`).
+        let mut open: Vec<u32> = Vec::new();
+        let mut waiting: Vec<u32> = Vec::new();
+        let mut want_angle = false;
+        let mut j = 0;
+        while j < b.len() {
+            let at = j as u32;
+            match b[j] {
+                b'\\' => j += 1,
+                b'\n' => {
+                    breaks.push(at);
+                    open.clear();
+                    waiting.clear();
+                    want_angle = false;
+                }
+                b'[' => open.push(at),
+                b']' => {
+                    if let Some(o) = open.pop()
+                        && b.get(j + 1) == Some(&b'(')
+                    {
+                        closed.push((o, at));
+                    }
+                }
+                b'(' => {
+                    if j > 0 && b[j - 1] == b']' {
+                        waiting.push(parens.len() as u32);
+                        parens.push((at, OPEN));
+                    } else {
+                        waiting.push(NO_SLOT);
+                    }
+                }
+                b'<' if j >= 2 && b[j - 1] == b'(' && b[j - 2] == b']' => want_angle = true,
+                b'>' if want_angle => {
+                    want_angle = false;
+                    waiting.push(ANGLE | angles.len() as u32);
+                    angles.push((at, OPEN));
+                }
+                b')' => {
+                    // Closes the `>`s waiting on top, then one `(`.
+                    while let Some(&w) = waiting.last()
+                        && w & ANGLE != 0
+                    {
+                        angles[(w & !ANGLE) as usize].1 = at;
+                        waiting.pop();
+                    }
+                    if let Some(w) = waiting.pop()
+                        && w != NO_SLOT
+                    {
+                        parens[w as usize].1 = at;
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        let len = b.len();
+        let mut ends: Vec<(u32, u32)> = Vec::new();
+        for (o, c) in closed {
+            let paren = c + 1;
+            let close = if paren as usize + 1 < len && b[paren as usize + 1] == b'<' {
+                // "(<…>…)": the `)` counts from the first `>` on (same line).
+                let k = angles.partition_point(|a| a.0 <= paren + 1);
+                let next_break = breaks.get(breaks.partition_point(|&n| n <= paren + 1));
+                match angles.get(k) {
+                    Some(&(gt, close)) if next_break.is_none_or(|&n| n > gt) => close,
+                    _ => OPEN,
+                }
+            } else {
+                parens
+                    .binary_search_by_key(&paren, |p| p.0)
+                    .map_or(OPEN, |k| parens[k].1)
+            };
+            if close != OPEN {
+                ends.push((o, close + 1));
+            }
+        }
+        ends.sort_unstable();
+        Some(LinkEnds {
+            start: range.start,
+            len,
+            ends,
+        })
+    }
+
+    /// Where the link starting with the `[` at `i` ends (None inside: not a
+    /// link). None when this pass can't tell: the `[` is escaped as seen
+    /// from the start of the chunk.
+    fn end_of(&self, md: &str, i: usize) -> Option<Option<usize>> {
+        let rel = i.checked_sub(self.start)?;
+        if rel >= self.len {
+            return Some(None);
+        }
+        let backslashes = md.as_bytes()[self.start..i]
+            .iter()
+            .rev()
+            .take_while(|&&c| c == b'\\')
+            .count();
+        if backslashes % 2 == 1 {
+            return None;
+        }
+        let rel = rel as u32;
+        Some(
+            self.ends
+                .binary_search_by_key(&rel, |e| e.0)
+                .ok()
+                .map(|k| self.start + self.ends[k].1 as usize),
+        )
+    }
 }
 
 /// End of a bare URL ("https://…", "www.…") starting at `i`.
@@ -546,23 +788,6 @@ fn url_end(md: &str, i: usize, end: usize) -> Option<usize> {
 
 pub(crate) fn run_length(b: &[u8], i: usize, end: usize, c: u8) -> usize {
     b[i..end].iter().take_while(|&&x| x == c).count()
-}
-
-/// Start of the next run of exactly `n` backticks at or after `from`.
-pub(crate) fn closing_backticks(b: &[u8], from: usize, end: usize, n: usize) -> Option<usize> {
-    let mut j = from;
-    while j < end {
-        if b[j] == b'`' {
-            let m = run_length(b, j, end, b'`');
-            if m == n {
-                return Some(j);
-            }
-            j += m;
-        } else {
-            j += 1;
-        }
-    }
-    None
 }
 
 // ---------------------------------------------------------------------------
@@ -693,31 +918,90 @@ fn links_as_text(line: &str) -> String {
     out
 }
 
-/// The line holding `link`, as plain text, cut to about 160 characters around it.
-fn snippet_at(md: &str, link: &WikiLink) -> String {
-    const MAX: usize = 160;
-    let start = md[..link.range.start].rfind('\n').map_or(0, |p| p + 1);
-    let end = md[link.range.end..]
-        .find('\n')
-        .map_or(md.len(), |p| link.range.end + p);
-    let plain = note::strip_line(&links_as_text(&md[start..end]));
-    let chars: Vec<char> = plain.chars().collect();
-    if chars.len() <= MAX {
-        return plain;
-    }
-    // Start a little before the link's text.
+/// The text link snippets come from: a line of Markdown, as plain text.
+struct SnippetText {
+    /// Byte range of the line.
+    line: Range<usize>,
+    /// The part of it read: all of it, unless it's a [`LONG_LINE`].
+    part: Range<usize>,
+    /// That part as plain text, also by character.
+    plain: String,
+    chars: Vec<char>,
+}
+
+/// The line holding `link`, as plain text, cut to about 160 characters
+/// around it. `last`: the text of the previous snippet, reused when it is
+/// the same (a line with many links is read once).
+fn snippet_at(md: &str, link: &WikiLink, last: &mut Option<SnippetText>) -> String {
+    let at = link.range.start;
+    let line = match last {
+        Some(t) if t.line.contains(&at) => t.line.clone(),
+        _ => {
+            let start = md[..at].rfind('\n').map_or(0, |p| p + 1);
+            let end = md[link.range.end..]
+                .find('\n')
+                .map_or(md.len(), |p| link.range.end + p);
+            start..end
+        }
+    };
+    let part = if line.len() <= LONG_LINE {
+        line.clone()
+    } else {
+        // A very long line: only the text around the link, in steps so
+        // that links close together share it.
+        let step = SNIPPET_REACH;
+        let from = (at.saturating_sub(step).max(line.start) - line.start) / step * step;
+        let to = (link.range.end + step - line.start).div_ceil(step) * step;
+        let mut from = line.start + from;
+        let mut to = (line.start + to).min(line.end);
+        while !md.is_char_boundary(from) {
+            from -= 1;
+        }
+        while !md.is_char_boundary(to) {
+            to += 1;
+        }
+        from..to
+    };
+    let text = match last.take() {
+        Some(t) if t.part == part => last.insert(t),
+        _ => {
+            let plain = note::strip_line(&links_as_text(&md[part.clone()]));
+            last.insert(SnippetText {
+                chars: plain.chars().collect(),
+                plain,
+                line,
+                part,
+            })
+        }
+    };
     let shown = link.alias.as_deref().unwrap_or(&link.target);
-    let at = plain
-        .find(shown)
-        .map(|byte| plain[..byte].chars().count())
-        .unwrap_or(0);
-    let from = at.saturating_sub(40).min(chars.len() - MAX);
+    let before = text.part.start > text.line.start;
+    let after = text.part.end < text.line.end;
+    cut_around(&text.plain, &text.chars, shown, before, after)
+}
+
+/// `plain` (`chars`: the same by character) cut to 160 characters starting a
+/// little before the first `shown` in it, with "…" where text is left out
+/// (`before`, `after`: text was left out already).
+fn cut_around(plain: &str, chars: &[char], shown: &str, before: bool, after: bool) -> String {
+    const MAX: usize = 160;
+    let (from, to) = if chars.len() <= MAX {
+        (0, chars.len())
+    } else {
+        // Start a little before the link's text.
+        let at = plain
+            .find(shown)
+            .map(|byte| plain[..byte].chars().count())
+            .unwrap_or(0);
+        let from = at.saturating_sub(40).min(chars.len() - MAX);
+        (from, from + MAX)
+    };
     let mut s = String::new();
-    if from > 0 {
+    if from > 0 || before {
         s.push('…');
     }
-    s.extend(&chars[from..from + MAX]);
-    if from + MAX < chars.len() {
+    s.extend(&chars[from..to]);
+    if to < chars.len() || after {
         s.push('…');
     }
     s
@@ -989,6 +1273,27 @@ mod tests {
     }
 
     #[test]
+    fn markdown_links_code_and_html_end_where_they_did() {
+        let cases: [(&str, &[&str]); 9] = [
+            // Nested brackets and parentheses, `<…>` destinations.
+            ("[a [b] c](u #x) #y", &["y"]),
+            ("[a](<b)c> #x) #y", &["y"]),
+            ("[a](b (c) #x) #y", &["y"]),
+            ("![i](<x y> #a) #b [l](u \"t #c\") #d", &["b", "d"]),
+            // A line break or an escape: not a link.
+            ("[a](b\n#c) #d", &["c", "d"]),
+            ("\\[a](b #c) #d", &["c", "d"]),
+            // Code spans close at a run of as many backticks.
+            ("`` a ` #b `` #c", &["c"]),
+            ("``` #a `` #b", &["a", "b"]),
+            ("<b>#x</b> <#y> a<b #z", &["x", "z"]),
+        ];
+        for (md, want) in cases {
+            assert_eq!(tags(md), want, "{md:?}");
+        }
+    }
+
+    #[test]
     fn finds_links() {
         assert_eq!(targets("[[Note]]"), ["Note"]);
         assert_eq!(
@@ -1087,6 +1392,23 @@ mod tests {
         };
         assert_eq!(of_note(&fm, "# T #tag [[x]]"), NoteLinks::default());
         assert_eq!(of_note(&FrontMatter::default(), "#tag").tags.len(), 1);
+    }
+
+    #[test]
+    fn links_on_one_line_share_its_snippet() {
+        let x = extract("# T\n\nSee [[A]], [[B]] and [[C|cee]] here.\n\n[[D]] too\n");
+        assert_eq!(
+            x.links
+                .iter()
+                .map(|l| (l.target.as_str(), l.snippet.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("A", "See A, B and cee here."),
+                ("B", "See A, B and cee here."),
+                ("C", "See A, B and cee here."),
+                ("D", "D too"),
+            ]
+        );
     }
 
     #[test]

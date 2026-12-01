@@ -12,6 +12,7 @@
 //!   `#anchors`. Images (`![..](..)`) and code blocks are skipped.
 //! * Each file is read up to [`MAX_FILE_BYTES`] and a note's files up to
 //!   [`MAX_NOTE_BYTES`] together, cut at the last line break inside the cap.
+//!   Only the first [`MAX_TABLES`] files a note links count.
 //! * Text is UTF-8 (a byte order mark is skipped), or UTF-16 when the file
 //!   starts with its byte order mark. Files that look binary are skipped.
 //! * Records follow RFC 4180: quoted fields may hold the delimiter, line
@@ -21,12 +22,15 @@
 //!
 //! Locked notes never get any of this (see `library::index_text`).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Most bytes read from one file.
 pub const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 /// Most bytes read from all the files one note links.
 pub const MAX_NOTE_BYTES: usize = 8 * 1024 * 1024;
+/// Most table files looked at for one note (the first ones it links).
+pub const MAX_TABLES: usize = 100;
 /// Between the cells of a record.
 const CELL_SEPARATOR: &str = " · ";
 /// Delimiters a `.csv` file may use, most likely first (wins ties).
@@ -73,14 +77,18 @@ pub fn append_linked_tables(
     }
     let dir = note_path.rsplit_once('/').map_or("", |(d, _)| d);
     let mut tables: Vec<LinkedTable> = Vec::new();
-    let mut read: Vec<PathBuf> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut read: HashSet<PathBuf> = HashSet::new();
     let mut real_root: Option<PathBuf> = None;
     let mut budget = MAX_NOTE_BYTES;
     for dest in table_links(body) {
+        if tables.len() >= MAX_TABLES {
+            break;
+        }
         let Some(rel) = resolve(dir, &dest) else {
             continue;
         };
-        if !is_table_name(&rel) || tables.iter().any(|t| t.path == rel) {
+        if !is_table_name(&rel) || !seen.insert(rel.clone()) {
             continue;
         }
         let abs = rel.split('/').fold(root.to_path_buf(), |p, s| p.join(s));
@@ -107,7 +115,7 @@ pub fn append_linked_tables(
             continue;
         };
         budget -= used;
-        read.push(real);
+        read.insert(real);
         let delimiter = if rel
             .rsplit_once('.')
             .is_some_and(|(_, e)| e.eq_ignore_ascii_case("tsv"))
