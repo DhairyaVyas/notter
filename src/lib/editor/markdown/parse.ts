@@ -17,7 +17,7 @@ import {
   MIN_COLUMNS,
   SPAN_COLOR_TAG,
 } from './formats'
-import { blockFormulaExtension, inlineFormulaExtension } from '../formula-scan'
+import { blockFormulaExtension, charBefore, inlineFormulaExtension, startWithin } from '../formula-scan'
 import { splitImageSize } from './imagesize'
 
 /**
@@ -30,17 +30,32 @@ const highlightSyntax: TokenizerExtension = {
   name: 'highlight',
   level: 'inline',
   start(src) {
-    const i = src.indexOf('==')
-    return i === -1 ? undefined : i
+    return startWithin(src, '==')
   },
   tokenizer(src, tokens) {
     if (!src.startsWith('==')) return undefined
-    const prev = tokens.at(-1)?.raw.slice(-1) ?? ''
+    const prev = charBefore(src, tokens) ?? ''
     if (prev === '=' || /[A-Za-z0-9]/.test(prev)) return undefined
-    const end = highlightEnd(src)
+    const end = highlightEndOnce(src, tokens)
     if (end === -1) return undefined
     return { type: 'highlight', raw: src.slice(0, end + 2), tokens: this.lexer.inlineTokens(src.slice(2, end)) }
   },
+}
+
+/**
+ * For each piece of text being read (keyed by the token list built for it), how
+ * close to its end an opening "==" was that nothing closes. `src` is always the
+ * rest of that text, so its length says where it starts, and a later opener
+ * can't find a closer either. Without this, a long line of "==a ==a …" searched
+ * to its end from every "==" and took minutes.
+ */
+const unclosedWithin = new WeakMap<object, number>()
+
+function highlightEndOnce(src: string, tokens: object): number {
+  if (src.length <= (unclosedWithin.get(tokens) ?? 0)) return -1
+  const end = highlightEnd(src)
+  if (end === -1 && /^==[^=\s]/.test(src)) unclosedWithin.set(tokens, src.length)
+  return end
 }
 
 /** Index of the "==" that closes the highlight opening `src`, or -1. */

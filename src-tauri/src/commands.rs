@@ -146,7 +146,11 @@ pub async fn update_settings(
     patch: serde_json::Value,
 ) -> CmdResult<Settings> {
     let before = state.settings();
-    let next = before.merged(patch)?;
+    let mut next = before.merged(patch)?;
+    // Sync and the notes folder change only through their own commands (which
+    // ask for the password again, or let the user pick the folder).
+    next.sync = before.sync.clone();
+    next.notes_folder = before.notes_folder.clone();
     state.set_settings(next.clone())?;
     // The tray icon and the sign-in entry follow the settings right away.
     #[cfg(desktop)]
@@ -619,7 +623,9 @@ pub async fn export_note(
 }
 
 /// The file a relative link in a note points to (e.g. `../_attachments/x.pdf`),
-/// checked to be inside the notes folder.
+/// checked to be inside the notes folder. The link is checked as text before
+/// anything is looked up, so nothing outside the folder is ever touched: on
+/// Windows even looking at `\\server\share\x.pdf` sends the user's login to that server.
 pub(crate) fn attachment_path(
     state: &AppState,
     id: &str,
@@ -635,25 +641,76 @@ pub(crate) fn attachment_path(
             abs.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
         )
     };
+    const OUTSIDE: &str = "Only files inside your notes folder can be opened.";
     let rel = percent_decode(href.split(['?', '#']).next().unwrap_or(""));
-    let mut path = dir;
+    let path = join_inside(&root, &dir, &rel).ok_or(OUTSIDE)?;
+    let path = path
+        .canonicalize()
+        .map_err(|_| "That file isn't there any more.".to_string())?;
+    let root = root.canonicalize().map_err(err)?;
+    if !path.starts_with(&root) || !path.is_file() {
+        return Err(OUTSIDE.into());
+    }
+    Ok(path)
+}
+
+/// `rel` (parts separated by `/`) joined onto `dir`, or None if it isn't a plain
+/// relative link that stays inside `root` (no drive, `\\`, `:` or NUL anywhere).
+fn join_inside(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    rel: &str,
+) -> Option<std::path::PathBuf> {
+    let mut path = dir.to_path_buf();
     for part in rel.split('/') {
         match part {
             "" | "." => {}
             ".." => {
                 path.pop();
             }
+            p if p.contains(['\\', ':', '\0']) => return None,
             p => path.push(p),
         }
     }
-    let path = path
-        .canonicalize()
-        .map_err(|_| "That file isn't there any more.".to_string())?;
-    let root = root.canonicalize().map_err(err)?;
-    if !path.starts_with(&root) || !path.is_file() {
-        return Err("Only files inside your notes folder can be opened.".into());
+    (path.starts_with(root) && path != root).then_some(path)
+}
+
+/// File types a click in a note opens in their app. Anything else (programs,
+/// scripts, shortcuts…) is only shown in its folder: a link can read
+/// "Invoice.pdf" while the file it points to is a program.
+const OPENABLE: &[&str] = &[
+    // documents
+    "pdf", "txt", "md", "markdown", "rtf", "csv", "tsv", "doc", "docx", "xls", "xlsx", "ppt",
+    "pptx", "odt", "ods", "odp", "pages", "numbers", "key", "epub", "ics", "vcf",
+    // pictures
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", "svg",
+    // audio
+    "mp3", "m4a", "wav", "ogg", "oga", "opus", "flac", "aac", "aif", "aiff", // video
+    "mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv",
+    // archives (they open as a folder)
+    "zip",
+];
+
+fn openable(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| OPENABLE.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+fn not_openable(path: &std::path::Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        format!(
+            "For safety, Notter only opens documents, pictures, audio and video. \u{201c}{name}\u{201d} wasn't opened."
+        )
+    } else {
+        format!(
+            "For safety, Notter only opens documents, pictures, audio and video. \u{201c}{name}\u{201d} is shown in its folder instead."
+        )
     }
-    Ok(path)
 }
 
 /// Opens a file linked from a note (e.g. a PDF in _attachments) with the system's
@@ -668,6 +725,16 @@ pub async fn open_attachment(
     name: Option<String>,
 ) -> CmdResult<()> {
     let path = attachment_path(&state, &id, &href)?;
+    #[cfg(not(target_os = "android"))]
+    if !openable(&path) {
+        use tauri_plugin_opener::OpenerExt;
+        app.opener().reveal_item_in_dir(&path).map_err(err)?;
+        return Err(not_openable(&path));
+    }
+    #[cfg(target_os = "android")]
+    if !openable(&path) {
+        return Err(not_openable(&path));
+    }
     #[cfg(target_os = "android")]
     {
         // Other apps can't read Notter's private folder: give them a copy in the
@@ -811,6 +878,55 @@ mod tests {
         assert_eq!(super::percent_decode("My%20File.pdf"), "My File.pdf");
         assert_eq!(super::percent_decode("caf%C3%A9%2"), "café%2");
         assert_eq!(super::percent_decode("plain"), "plain");
+    }
+
+    #[test]
+    fn links_stay_inside_the_notes_folder() {
+        use std::path::{Path, PathBuf};
+        let root = Path::new("/n");
+        let dir = Path::new("/n/Work");
+        let join = |rel: &str| super::join_inside(root, dir, rel);
+        assert_eq!(
+            join("../_attachments/a.pdf"),
+            Some(PathBuf::from("/n/_attachments/a.pdf"))
+        );
+        assert_eq!(join("x.pdf"), Some(PathBuf::from("/n/Work/x.pdf")));
+        assert_eq!(join("../../etc/passwd"), None);
+        assert_eq!(join(".."), None);
+        // Windows network shares, drives and hidden streams never get looked up.
+        assert_eq!(join(r"\\evil.example\s\x.pdf"), None);
+        assert_eq!(join("C:x.exe"), None);
+        assert_eq!(join("a.pdf:stream"), None);
+        assert_eq!(join("a\0.pdf"), None);
+    }
+
+    #[test]
+    fn only_documents_and_media_open() {
+        use std::path::Path;
+        for ok in ["a.pdf", "b.JPG", "c.docx", "d.mp4", "e.zip", "f.csv"] {
+            assert!(super::openable(Path::new(ok)), "{ok}");
+        }
+        for no in [
+            "a.exe",
+            "b.bat",
+            "c.lnk",
+            "d.url",
+            "e.hta",
+            "f.js",
+            "g.vbs",
+            "h.scr",
+            "i.msi",
+            "j.ps1",
+            "k.cmd",
+            "l.desktop",
+            "m.app",
+            "n.sh",
+            "o.html",
+            "p.docm",
+            "noext",
+        ] {
+            assert!(!super::openable(Path::new(no)), "{no}");
+        }
     }
 }
 
@@ -964,9 +1080,11 @@ pub async fn sync_test(
     device_name: Option<String>,
 ) -> CmdResult<String> {
     let saved = crate::sync::secrets_of(&app);
+    // The saved password only for the saved server: never sent to a new address.
+    let same = crate::sync::same_server(&config, &state.settings().sync);
     let secret = secret
         .filter(|s| !s.is_empty())
-        .or_else(|| saved.get(crate::sync::SECRET_KEY));
+        .or_else(|| same.then(|| saved.get(crate::sync::SECRET_KEY)).flatten());
     let passphrase = passphrase
         .filter(|s| !s.is_empty())
         .or_else(|| saved.get(crate::sync::PASSPHRASE_KEY));

@@ -5,6 +5,7 @@
   import { htmlMarked } from '../editor/markdown/imagesize'
   import { api, isTauri, type DeletedNoteWithHistory, type NoteVersion, type VersionDoc, type VersionReason } from '../api'
   import { longDate } from '../dates'
+  import { imageUrl, rootPartsOf, sanitizeHtml } from '../safehtml'
   import { store } from '../store.svelte'
   import Icon from './Icon.svelte'
 
@@ -110,30 +111,14 @@
     }
   }
 
-  function resolveImage(dir: string, src: string): string {
-    if (/^(https?|data|blob|asset):/i.test(src) || !isTauri || !convertFileSrc) return src
-    const sep = dir.includes('\\') ? '\\' : '/'
-    const parts = dir.split(/[\\/]/)
-    for (const seg of decodeURI(src).split('/')) {
-      if (seg === '..') parts.pop()
-      else if (seg && seg !== '.') parts.push(seg)
-    }
-    return convertFileSrc(parts.join(sep))
-  }
-
   const html = $derived.by(() => {
     if (!preview) return ''
     const out = htmlMarked.parse(preview.body, { gfm: true, breaks: true, async: false }) as string
     const dir = preview.dir
-    // Show images from the notes folder; never run anything from the note.
-    const doc = new DOMParser().parseFromString(out, 'text/html')
-    doc.querySelectorAll('script, iframe, object, embed, style').forEach((el) => el.remove())
-    doc.querySelectorAll('*').forEach((el) => {
-      for (const a of [...el.attributes]) if (/^on/i.test(a.name)) el.removeAttribute(a.name)
-    })
-    doc.querySelectorAll('img').forEach((img) => img.setAttribute('src', resolveImage(dir, img.getAttribute('src') ?? '')))
-    doc.querySelectorAll('a').forEach((a) => a.removeAttribute('href'))
-    return doc.body.innerHTML
+    const rootParts = rootPartsOf(dir, noteId ? store.notes.get(noteId)?.path : null)
+    // Only plain formatting, pictures from the notes folder and no links: an old
+    // version is shown, never run (see safehtml.ts).
+    return sanitizeHtml(out, { image: (src) => imageUrl(src, dir, rootParts, isTauri ? convertFileSrc : null) })
   })
 
   async function restore() {

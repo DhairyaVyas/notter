@@ -75,7 +75,7 @@ pub fn build_config(
     };
     let backend = match s.provider.as_str() {
         "s3" => BackendConfig::S3 {
-            endpoint: need(&s.s3_endpoint, "endpoint")?,
+            endpoint: secure_address(need(&s.s3_endpoint, "endpoint")?)?,
             bucket: need(&s.s3_bucket, "bucket name")?,
             region: if s.s3_region.trim().is_empty() {
                 "auto".into()
@@ -87,7 +87,7 @@ pub fn build_config(
             prefix: s.s3_prefix.trim().trim_matches('/').to_string(),
         },
         "webdav" => BackendConfig::WebDav {
-            url: need(&s.webdav_url, "server URL")?,
+            url: secure_address(need(&s.webdav_url, "server URL")?)?,
             username: s.webdav_username.trim().to_string(),
             password: secret.unwrap_or_default(),
         },
@@ -112,6 +112,65 @@ pub fn build_config(
         device_name,
         passphrase,
     }))
+}
+
+/// `url` unless it's plain `http://` to a server on the internet: that would send
+/// the password and the notes unprotected. Plain http is fine for a server on
+/// the user's own network (a NAS at 192.168.1.10, `nas.local`, this computer).
+fn secure_address(url: String) -> Result<String, String> {
+    let lower = url.trim_start().to_ascii_lowercase();
+    if !lower.starts_with("http://") {
+        return Ok(url);
+    }
+    let host = tauri::Url::parse(url.trim())
+        .ok()
+        .and_then(|u| {
+            u.host_str()
+                .map(|h| h.trim_matches(['[', ']']).to_ascii_lowercase())
+        })
+        .unwrap_or_default();
+    let local = match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        Ok(std::net::IpAddr::V6(ip)) => {
+            ip.is_loopback()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00 // fc00::/7, local addresses
+                || (ip.segments()[0] & 0xffc0) == 0xfe80 // fe80::/10, link-local
+        }
+        Err(_) => {
+            let name = host.trim_end_matches('.');
+            !name.is_empty()
+                && (name == "localhost"
+                    || !name.contains('.')
+                    || [".local", ".lan", ".home.arpa", ".internal", ".localhost"]
+                        .iter()
+                        .any(|end| name.ends_with(end)))
+        }
+    };
+    if local {
+        Ok(url)
+    } else {
+        Err("Please use an https:// address. Plain http:// would send your password and notes unprotected over the internet; it only works for a server on your own network (like http://192.168.1.10).".into())
+    }
+}
+
+/// The same storage: then a saved password or key may be used for it. A
+/// different address or account never gets the saved one (it might belong to
+/// someone else).
+pub fn same_server(a: &SyncSettings, b: &SyncSettings) -> bool {
+    let t = |s: &str| s.trim().trim_end_matches('/').to_string();
+    a.provider == b.provider
+        && match a.provider.as_str() {
+            "s3" => {
+                t(&a.s3_endpoint) == t(&b.s3_endpoint)
+                    && t(&a.s3_bucket) == t(&b.s3_bucket)
+                    && t(&a.s3_access_key) == t(&b.s3_access_key)
+            }
+            "webdav" => {
+                t(&a.webdav_url) == t(&b.webdav_url)
+                    && t(&a.webdav_username) == t(&b.webdav_username)
+            }
+            _ => true,
+        }
 }
 
 fn describe(e: &notter_core::Error) -> (&'static str, String) {
@@ -312,8 +371,11 @@ pub fn save_settings(
 ) -> Result<Settings, String> {
     let state = app.state::<AppState>();
     let secrets = secrets_of(app);
-    if let Some(s) = secret.filter(|s| !s.is_empty()) {
-        secrets.set(SECRET_KEY, &s)?;
+    match secret.filter(|s| !s.is_empty()) {
+        Some(s) => secrets.set(SECRET_KEY, &s)?,
+        // Another server or account: the saved password isn't for it.
+        None if !same_server(&config, &state.settings().sync) => secrets.delete(SECRET_KEY),
+        None => {}
     }
     if let Some(p) = passphrase.filter(|p| !p.is_empty()) {
         secrets.set(PASSPHRASE_KEY, &p)?;
@@ -336,4 +398,62 @@ pub fn save_settings(
     state.set_settings(settings.clone())?;
     state.sync.configure(app)?;
     Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{same_server, secure_address};
+    use crate::settings::SyncSettings;
+
+    #[test]
+    fn plain_http_only_on_the_home_network() {
+        for ok in [
+            "https://dav.example.com/notes",
+            "http://192.168.1.10:8080/dav",
+            "http://10.0.0.2",
+            "http://127.0.0.1:5000",
+            "http://[::1]/dav",
+            "http://[fd00::5]/",
+            "http://nas.local/dav",
+            "http://nas/dav",
+            "http://localhost:8080",
+        ] {
+            assert!(secure_address(ok.into()).is_ok(), "{ok}");
+        }
+        for no in [
+            "http://dav.example.com",
+            "http://8.8.8.8/dav",
+            "HTTP://evil.example/x",
+            "http://[2001:db8::1]/",
+        ] {
+            assert!(secure_address(no.into()).is_err(), "{no}");
+        }
+    }
+
+    #[test]
+    fn saved_password_only_for_the_same_server() {
+        let dav = |url: &str, user: &str| SyncSettings {
+            provider: "webdav".into(),
+            webdav_url: url.into(),
+            webdav_username: user.into(),
+            ..Default::default()
+        };
+        assert!(same_server(
+            &dav("https://a.example/dav/", "me"),
+            &dav("https://a.example/dav", " me")
+        ));
+        assert!(!same_server(
+            &dav("https://evil.example/dav", "me"),
+            &dav("https://a.example/dav", "me")
+        ));
+        assert!(!same_server(
+            &dav("https://a.example/dav", "you"),
+            &dav("https://a.example/dav", "me")
+        ));
+        let s3 = SyncSettings {
+            provider: "s3".into(),
+            ..dav("https://a.example/dav", "me")
+        };
+        assert!(!same_server(&s3, &dav("https://a.example/dav", "me")));
+    }
 }

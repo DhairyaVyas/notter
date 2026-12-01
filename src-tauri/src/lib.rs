@@ -33,6 +33,35 @@ const WINDOW_STATE: tauri_plugin_window_state::StateFlags =
     tauri_plugin_window_state::StateFlags::all()
         .difference(tauri_plugin_window_state::StateFlags::VISIBLE);
 
+/// Keeps every window on the app's own pages, so nothing in a note (or an old
+/// version of one) can send a window to a website, such as a fake Notter page
+/// asking for a password. Links open in the browser instead (`openExternal`).
+fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("notter-nav-guard")
+        .on_navigation(|_, url| {
+            let ok = app_page(url);
+            if !ok {
+                log::warn!(
+                    "Kept a window from leaving the app ({} address)",
+                    url.scheme()
+                );
+            }
+            ok
+        })
+        .build()
+}
+
+/// The app's own pages: `tauri://localhost` (macOS, Linux) or `http(s)://tauri.localhost`
+/// (Windows, Android), and the dev server while developing.
+fn app_page(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "tauri" => true,
+        "http" | "https" => url.host_str() == Some("tauri.localhost") || cfg!(dev),
+        "about" => url.path() == "blank",
+        _ => false,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     STARTED.get_or_init(std::time::Instant::now);
@@ -43,6 +72,7 @@ pub fn run() {
         builder = builder.plugin(background::single_instance());
     }
     builder = builder
+        .plugin(nav_guard())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(mobile::init())

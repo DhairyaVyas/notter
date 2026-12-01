@@ -406,6 +406,51 @@ function renderTextblock(node: PMNode, mode: Mode, level: Level): string {
  * to keep nesting valid, and whitespace at a mark's edges is moved outside of
  * it (CommonMark ignores "** x**").
  */
+/** How much of the end of a line being written is kept at hand (see Pieces). */
+const TAIL = 256
+
+/**
+ * The Markdown for one line, built from pieces and joined once at the end.
+ * Looking at the end of one long, growing string copies all of it each time,
+ * which made saving a line with thousands of formatted bits take seconds.
+ */
+class Pieces {
+  private parts: string[] = []
+  private tail = ''
+
+  /** The last character written so far. */
+  get last(): string | undefined {
+    return this.tail ? this.tail[this.tail.length - 1] : undefined
+  }
+
+  add(s: string): void {
+    if (!s) return
+    this.parts.push(s)
+    this.tail = s.length >= TAIL ? s.slice(-TAIL) : (this.tail + s).slice(-TAIL)
+  }
+
+  /** A "!" at the end (not itself escaped) gets a backslash: right before "[" it would make an image. */
+  escapeBang(): void {
+    if (!this.tail.endsWith('!')) return
+    let text = this.tail
+    let slashes = 0
+    while (slashes < text.length - 1 && text[text.length - 2 - slashes] === '\\') slashes++
+    if (slashes === text.length - 1 && text.length === TAIL) {
+      // A very long run of backslashes: count them all.
+      text = this.toString()
+      while (text[text.length - 2 - slashes] === '\\') slashes++
+    }
+    if (slashes % 2) return
+    const last = this.parts.length - 1
+    this.parts[last] = `${this.parts[last].slice(0, -1)}\\!`
+    this.tail = `${this.tail.slice(0, -1)}\\!`.slice(-TAIL)
+  }
+
+  toString(): string {
+    return this.parts.join('')
+  }
+}
+
 function renderInline(parent: PMNode, mode: Mode, level: Level): string {
   const nodes: PMNode[] = []
   parent.forEach((child) => nodes.push(child))
@@ -417,7 +462,7 @@ function renderInline(parent: PMNode, mode: Mode, level: Level): string {
     return marks.filter((m) => next && m.isInSet(next.marks) && (!next.isText || /\S/.test(next.text!)))
   })
   const active: Mark[] = []
-  let out = ''
+  const out = new Pieces()
   let trailing = ''
   let linkStyle: LinkStyle | null = null
   /** A bare URL ended right before the current node. */
@@ -426,10 +471,10 @@ function renderInline(parent: PMNode, mode: Mode, level: Level): string {
   const writeText = (text: string) => {
     if (mode !== 'p') text = text.replace(/\n/g, ' ')
     if (linkStyle === 'bare' || linkStyle === 'angle') {
-      out += text // autolinks are literal
+      out.add(text) // autolinks are literal
       return
     }
-    out += escapeText(text, level.esc, out ? out[out.length - 1] : undefined, linkStyle !== null)
+    out.add(escapeText(text, level.esc, out.last, linkStyle !== null))
   }
 
   const chooseLinkStyle = (mark: Mark, index: number): LinkStyle => {
@@ -474,7 +519,7 @@ function renderInline(parent: PMNode, mode: Mode, level: Level): string {
       case 'link':
         linkStyle = chooseLinkStyle(mark, index)
         // A literal "!" right before "[" would turn the link into an image.
-        if (linkStyle === 'bracket' && /(^|[^\\])(\\\\)*!$/.test(out)) out = `${out.slice(0, -1)}\\!`
+        if (linkStyle === 'bracket') out.escapeBang()
         return linkStyle === 'bare' ? '' : linkStyle === 'angle' ? '<' : '['
       default:
         return ''
@@ -516,25 +561,25 @@ function renderInline(parent: PMNode, mode: Mode, level: Level): string {
         // right after a bare URL (GFM would take the "\" into the URL).
         const next = nodes[index + 1]
         const backslash = mode === 'p' && !!next && next.type.name !== 'htmlInline' && !bareJustClosed
-        out += backslash ? '\\\n' : '<br>'
+        out.add(backslash ? '\\\n' : '<br>')
         break
       }
       case 'image':
-        out += image(node)
+        out.add(image(node))
         break
       case 'attachment': {
         // An ordinary link to the file; a "!" right before "[" would make it an image.
-        if (/(^|[^\\])(\\\\)*!$/.test(out)) out = `${out.slice(0, -1)}\\!`
+        out.escapeBang()
         let name = String(node.attrs.name ?? '')
         if (mode !== 'p') name = name.replace(/\n/g, ' ')
-        out += `[${escapeText(name, level.esc, '[', true)}](${destination(String(node.attrs.href ?? ''))}${title(node.attrs.title)})`
+        out.add(`[${escapeText(name, level.esc, '[', true)}](${destination(String(node.attrs.href ?? ''))}${title(node.attrs.title)})`)
         break
       }
       case 'htmlInline':
-        out += String(node.attrs.html ?? '')
+        out.add(String(node.attrs.html ?? ''))
         break
       default:
-        out += node.textContent
+        out.add(node.textContent)
     }
   }
 
@@ -604,7 +649,7 @@ function renderInline(parent: PMNode, mode: Mode, level: Level): string {
 
     let keep = 0
     while (keep < Math.min(active.length, len) && marks[keep].eq(active[keep])) keep++
-    while (keep < active.length) out += close(active.pop()!)
+    while (keep < active.length) out.add(close(active.pop()!))
 
     if (leading) writeText(leading)
 
@@ -612,11 +657,11 @@ function renderInline(parent: PMNode, mode: Mode, level: Level): string {
       while (active.length < len) {
         const add = marks[active.length]
         active.push(add)
-        const opening = open(add, index) // may rewrite `out` (see the "!" case)
-        out += opening
+        const opening = open(add, index) // may change `out` (see the "!" case)
+        out.add(opening)
       }
       if (text !== null) {
-        if (literal) out += codeSpan(text, mode)
+        if (literal) out.add(codeSpan(text, mode))
         else writeText(text)
       } else {
         renderLeaf(node, index)
@@ -626,7 +671,7 @@ function renderInline(parent: PMNode, mode: Mode, level: Level): string {
 
   nodes.forEach((node, index) => progress(node, index))
   progress(null, nodes.length)
-  return out
+  return out.toString()
 }
 
 function sortMarks(marks: readonly Mark[]): Mark[] {

@@ -7,6 +7,7 @@
   import { loadFolds, saveFolds } from '../folds'
   import { copyAsMarkdown, selectedMarkdown, shareMenu } from '../share'
   import { fold } from '../text'
+  import { imageUrl, rootPartsOf } from '../safehtml'
   import { store, type MenuItem } from '../store.svelte'
   import Icon from './Icon.svelte'
   import Outline from './Outline.svelte'
@@ -367,15 +368,8 @@
   // ---- images & links -----------------------------------------------------------
 
   function resolveImage(src: string): string {
-    if (/^(https?|data|blob|asset):/i.test(src) || !doc) return src
-    if (!isTauri || !convertFileSrc) return src
-    const sep = doc.dir.includes('\\') ? '\\' : '/'
-    const parts = doc.dir.split(/[\\/]/)
-    for (const seg of decodeURI(src).split('/')) {
-      if (seg === '..') parts.pop()
-      else if (seg && seg !== '.') parts.push(seg)
-    }
-    return convertFileSrc(parts.join(sep))
+    if (!doc) return ''
+    return imageUrl(src, doc.dir, rootPartsOf(doc.dir, doc.path), isTauri ? convertFileSrc : null)
   }
 
   async function onImageFile(file: File): Promise<string | null> {

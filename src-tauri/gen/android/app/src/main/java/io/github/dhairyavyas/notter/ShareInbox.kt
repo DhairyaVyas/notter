@@ -5,6 +5,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.IntentCompat
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Text shared to Notter from other apps ("Share -> Notter"), waiting for the
@@ -41,23 +45,40 @@ object ShareInbox {
         all
     }
 
-    /** The text of a shared file, or null if it can't be read or is over 1 MB. */
+    /** The text of a shared file, or null if it can't be read, isn't text, is over 1 MB or takes too long. */
     fun readText(context: Context, uri: Uri): String? {
+        // Only files another app hands over (content://). A file:// address would be
+        // read with Notter's own access, so another app could make Notter copy its
+        // private files (settings, the password check) into a note that syncs.
+        if (uri.scheme != "content" || uri.authority == context.packageName + ".fileprovider") return null
+        val type = try { context.contentResolver.getType(uri) } catch (e: Exception) { null }
+        if (type != null && !type.startsWith("text/")) return null
         val limit = 1024 * 1024
-        return try {
+        val stream = AtomicReference<InputStream?>(null)
+        val executor = Executors.newSingleThreadExecutor()
+        val task = executor.submit<String?> {
             context.contentResolver.openInputStream(uri)?.use { input ->
+                stream.set(input)
                 val out = ByteArrayOutputStream()
                 val buf = ByteArray(16 * 1024)
                 while (true) {
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
-                    if (out.size() > limit) return null
+                    if (out.size() > limit) return@submit null
                 }
                 out.toString("UTF-8")
             }
+        }
+        return try {
+            // A sender that never finishes must not hold up later shares.
+            task.get(15, TimeUnit.SECONDS)
         } catch (e: Exception) {
+            task.cancel(true)
+            try { stream.get()?.close() } catch (ignored: Exception) {}
             null
+        } finally {
+            executor.shutdownNow()
         }
     }
 }

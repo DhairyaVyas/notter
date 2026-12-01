@@ -6,6 +6,7 @@ import { htmlMarked } from './editor/markdown/imagesize'
 import { api, call, isTauri, listen, type NoteMeta, type ZipProgress, type ZipSummary } from './api'
 import { formatDate } from './editor'
 import { canPrint } from './share'
+import { imageUrl, rootPartsOf, sanitizeHtml } from './safehtml'
 import { folderName, store } from './store.svelte'
 
 /** "24.1 MB", "830 KB". */
@@ -124,25 +125,11 @@ async function noteSection(m: NoteMeta, showFolder: boolean): Promise<HTMLElemen
     return section
   }
   const doc = await api.readNote(m.id)
-  body.innerHTML = htmlMarked.parse(showLinks(withoutTitle(doc.body)), { gfm: true, async: false }) as string
-  body.querySelectorAll('script, iframe, object, embed, style, link, meta').forEach((el) => el.remove())
-  body.querySelectorAll('*').forEach((el) => {
-    for (const a of [...el.attributes]) if (/^on/i.test(a.name)) el.removeAttribute(a.name)
-  })
-  if (isTauri) {
-    toFileUrl ??= (await import('@tauri-apps/api/core')).convertFileSrc
-    const sep = doc.dir.includes('\\') ? '\\' : '/'
-    body.querySelectorAll('img').forEach((img) => {
-      const src = img.getAttribute('src') ?? ''
-      if (!src || /^[a-z][a-z0-9+.-]*:/i.test(src)) return
-      const parts = doc.dir.split(/[\\/]/)
-      for (const seg of decodeURI(src).split('/')) {
-        if (seg === '..') parts.pop()
-        else if (seg && seg !== '.') parts.push(seg)
-      }
-      img.src = toFileUrl!(parts.join(sep))
-    })
-  }
+  if (isTauri) toFileUrl ??= (await import('@tauri-apps/api/core')).convertFileSrc
+  const html = htmlMarked.parse(showLinks(withoutTitle(doc.body)), { gfm: true, async: false }) as string
+  const rootParts = rootPartsOf(doc.dir, doc.path)
+  // Cleaned before it's put in the page, so nothing in the note loads or runs (see safehtml.ts).
+  body.innerHTML = sanitizeHtml(html, { image: (src) => imageUrl(src, doc.dir, rootParts, toFileUrl), links: true })
   return section
 }
 

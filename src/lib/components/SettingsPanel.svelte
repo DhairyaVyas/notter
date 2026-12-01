@@ -58,6 +58,19 @@
   let showHelp = $state(false)
   let showAdvanced = $state(false)
   let updateMsg = $state<string | null>(null)
+  // The saved password or key is only used for the server it was saved for (sync.rs `same_server`).
+  const sameServer = $derived.by(() => {
+    const a = sync
+    const b = store.settings?.sync
+    const t = (v: string | undefined) => (v ?? '').trim().replace(/\/+$/, '')
+    if (!b || a.provider !== b.provider) return false
+    if (a.provider === 's3')
+      return t(a.s3Endpoint) === t(b.s3Endpoint) && t(a.s3Bucket) === t(b.s3Bucket) && t(a.s3AccessKey) === t(b.s3AccessKey)
+    return t(a.webdavUrl) === t(b.webdavUrl) && t(a.webdavUsername) === t(b.webdavUsername)
+  })
+  const secretHint = $derived(
+    !saved.secret ? '' : sameServer ? 'Saved securely — leave empty to keep' : 'Enter it again for this server',
+  )
 
   onMount(() => {
     call<{ secret: boolean; passphrase: boolean }>('sync_secrets_saved')
@@ -412,7 +425,7 @@
               <label><span>Endpoint</span><input type="url" bind:value={sync.s3Endpoint} placeholder="https://ACCOUNT_ID.r2.cloudflarestorage.com" spellcheck="false" /></label>
               <label><span>Bucket</span><input type="text" bind:value={sync.s3Bucket} placeholder="my-notes" spellcheck="false" /></label>
               <label><span>Access Key ID</span><input type="text" bind:value={sync.s3AccessKey} spellcheck="false" autocomplete="off" /></label>
-              <label><span>Secret Access Key</span><input type="password" bind:value={secret} placeholder={saved.secret ? 'Saved securely — leave empty to keep' : ''} autocomplete="off" /></label>
+              <label><span>Secret Access Key</span><input type="password" bind:value={secret} placeholder={secretHint} autocomplete="off" /></label>
               {#if showAdvanced}
                 <label><span>Region</span><input type="text" bind:value={sync.s3Region} placeholder="auto" spellcheck="false" /></label>
                 <label><span>Folder in bucket</span><input type="text" bind:value={sync.s3Prefix} placeholder="(optional)" spellcheck="false" /></label>
@@ -436,7 +449,7 @@
             <div class="form">
               <label><span>Server URL</span><input type="url" bind:value={sync.webdavUrl} placeholder="https://example.com/remote.php/dav/files/me/Notes" spellcheck="false" /></label>
               <label><span>Username</span><input type="text" bind:value={sync.webdavUsername} spellcheck="false" autocomplete="off" /></label>
-              <label><span>Password</span><input type="password" bind:value={secret} placeholder={saved.secret ? 'Saved securely — leave empty to keep' : ''} autocomplete="off" /></label>
+              <label><span>Password</span><input type="password" bind:value={secret} placeholder={secretHint} autocomplete="off" /></label>
             </div>
           {/if}
 

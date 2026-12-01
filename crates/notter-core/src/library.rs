@@ -669,7 +669,7 @@ impl Library {
     pub fn abs(&self, rel: &str) -> PathBuf {
         let mut p = self.root.clone();
         for part in rel.split('/').filter(|s| !s.is_empty()) {
-            p.push(part);
+            p.push(inside_part(part).as_ref());
         }
         p
     }
@@ -1792,11 +1792,46 @@ impl Library {
     }
 }
 
+/// One part of a path inside the notes folder, made unable to leave it: ".."
+/// and, on Windows, a drive ("C:x") or a `\\` would otherwise lead elsewhere.
+/// Real paths never have these (names are made safe before they become paths).
+fn inside_part(part: &str) -> std::borrow::Cow<'_, str> {
+    let bad = |c: char| c == '\0' || (cfg!(windows) && (c == ':' || c == '\\'));
+    if part == ".." {
+        "_".into()
+    } else if part.contains(bad) {
+        part.replace(bad, "_").into()
+    } else {
+        part.into()
+    }
+}
+
+/// An attachment name from sync or the app: a plain file name in `_attachments`.
 fn safe_attachment_name(name: &str) -> Result<String> {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.chars().count() == 4
+        && stem
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_ascii_digit() || "¹²³".contains(c)));
+    // On Windows a ":" makes a drive ("C:evil.dll" is written outside the notes
+    // folder) or a hidden stream, and names like "nul" are devices.
+    let windows_ok =
+        !cfg!(windows) || (!name.contains(':') && !device && !name.ends_with([' ', '.']));
     let ok = !name.is_empty()
         && !name.starts_with('.')
         && !name.contains(['/', '\\'])
-        && name != ".."
+        && !name.chars().any(char::is_control)
+        && windows_ok
         && name.len() <= 200;
     if ok {
         Ok(name.to_string())
@@ -1824,7 +1859,7 @@ fn remove_empty_dirs(dir: &Path) -> bool {
 
 #[cfg(test)]
 mod copy_title_tests {
-    use super::copy_title;
+    use super::{copy_title, inside_part, safe_attachment_name};
 
     #[test]
     fn adds_copy_to_the_title_line() {
@@ -1840,5 +1875,30 @@ mod copy_title_tests {
             "| a | b |\n|---|---|\n"
         );
         assert_eq!(copy_title("```\ncode\n```"), "```\ncode\n```");
+    }
+
+    #[test]
+    fn paths_stay_inside_the_notes_folder() {
+        assert_eq!(inside_part(".."), "_");
+        assert_eq!(inside_part("a\0b"), "a_b");
+        assert_eq!(inside_part("Work"), "Work");
+        assert!(safe_attachment_name("01j.png").is_ok());
+        for bad in ["", ".x", "../x", "a/b", "a\\b", "a\nb", "a\0b"] {
+            assert!(safe_attachment_name(bad).is_err(), "{bad:?}");
+        }
+        // On Windows a drive or a device name would be written elsewhere.
+        if cfg!(windows) {
+            for bad in [
+                "C:evil.dll",
+                "D:x.bat",
+                "a.pdf:stream",
+                "nul.png",
+                "COM1.txt",
+                "x.png.",
+            ] {
+                assert!(safe_attachment_name(bad).is_err(), "{bad:?}");
+            }
+            assert_eq!(inside_part("C:evil.dll"), "C_evil.dll");
+        }
     }
 }

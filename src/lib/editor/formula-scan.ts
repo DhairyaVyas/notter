@@ -175,17 +175,57 @@ function lastChar(tokens: Tokens.Generic[] | undefined): string | undefined {
   return s ? s[s.length - 1] : undefined
 }
 
+const LOOK_AHEAD = 2048
+
+/**
+ * For an inline extension's `start`: where `needle` next appears in `src`,
+ * looking only a little way ahead. Marked asks again from every place where
+ * the text could change, and searching to the end each time made one long
+ * line take seconds to minutes. When the needle isn't near, it says "maybe
+ * here" at a space near the end of the window (so no word, link or address is
+ * split): the plain text is only cut in two there and the search goes on.
+ */
+export function startWithin(src: string, needle: string): number | undefined {
+  if (src.length <= LOOK_AHEAD) {
+    const i = src.indexOf(needle)
+    return i === -1 ? undefined : i
+  }
+  const head = src.slice(0, LOOK_AHEAD)
+  const i = head.indexOf(needle)
+  if (i !== -1) return i
+  const space = head.lastIndexOf(' ')
+  return space > 0 ? space : LOOK_AHEAD - needle.length
+}
+
+const longestSeen = new WeakMap<object, string>()
+
+/**
+ * The source character just before `src` (the rest of the text being read;
+ * `tokens` is what was read before it), or undefined at its start. Marked keeps
+ * adding plain text to one growing token, and reading a character of that token
+ * copies all of it, so a long line took seconds: an earlier, longer `src` of
+ * the same text has the character instead.
+ */
+export function charBefore(src: string, tokens: Tokens.Generic[]): string | undefined {
+  const seen = longestSeen.get(tokens)
+  if (seen !== undefined && seen.length > src.length) return seen[seen.length - src.length - 1]
+  longestSeen.set(tokens, src)
+  const raw = tokens[tokens.length - 1]?.raw
+  return raw ? raw[raw.length - 1] : undefined
+}
+
 /** Inline "$…$" / "$$…$$": kept as literal text (the reader turns unknown tokens into their raw text). */
 export const inlineFormulaExtension: TokenizerExtension = {
   name: 'notterFormula',
   level: 'inline',
   start(src: string) {
-    const i = src.indexOf('$')
-    return i === -1 ? undefined : i
+    return startWithin(src, '$')
   },
   tokenizer(src: string, tokens: Tokens.Generic[]) {
     if (src[0] !== '$') return undefined
-    const f = formulaAt(src, 0, lastChar(tokens))
+    // After plain text the character before is that text's last one (see charBefore).
+    const prev = tokens[tokens.length - 1]?.type === 'text' ? charBefore(src, tokens) : lastChar(tokens)
+    const f = formulaAt(src, 0, prev)
     if (!f) return undefined
     const raw = src.slice(0, f.to)
     return { type: 'notterFormula', raw, text: raw }

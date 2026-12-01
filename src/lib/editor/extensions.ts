@@ -15,6 +15,7 @@ import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/s
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { canJoin } from '@tiptap/pm/transform'
 import StarterKit from '@tiptap/starter-kit'
+import { CodeBlock } from '@tiptap/extension-code-block'
 import { BulletList, TaskItem, TaskList } from '@tiptap/extension-list'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import { Bold } from '@tiptap/extension-bold'
@@ -392,6 +393,22 @@ const NotterKeymap = Extension.create({
   },
 })
 
+/**
+ * Code blocks: the language becomes one safe CSS class, so a made-up fence like
+ * "```x notter-popup" can't give the block the app's own classes (and their
+ * look). The whole info string stays in the note as written.
+ */
+const NotterCodeBlock = CodeBlock.extend({
+  renderHTML({ node, HTMLAttributes }) {
+    const lang = /^[\w+#.-]{1,40}/.exec(String(node.attrs.language ?? '').trim())?.[0]
+    return [
+      'pre',
+      mergeAttributes(this.options.HTMLAttributes, HTMLAttributes),
+      ['code', { class: lang ? this.options.languageClassPrefix + lang : null }, 0],
+    ]
+  },
+})
+
 // ------------------------------------------------------------------- set
 
 export function createExtensions(options: ExtensionOptions = {}): AnyExtension[] {
@@ -402,9 +419,11 @@ export function createExtensions(options: ExtensionOptions = {}): AnyExtension[]
       strike: false,
       code: false,
       bulletList: false,
+      codeBlock: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
       link: { openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: 'https' },
     }),
+    NotterCodeBlock,
     NotterBold,
     NotterItalic,
     NotterStrike,

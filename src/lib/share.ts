@@ -5,6 +5,7 @@ import { htmlMarked } from './editor/markdown/imagesize'
 import { api, call, isTauri } from './api'
 import { store, type MenuItem } from './store.svelte'
 import { markdownToPlain } from './text'
+import { safeDecodeURI, sanitizeHtml } from './safehtml'
 
 /** `exact`: the Markdown exactly as it is in the note's file (else as the editor writes it). */
 async function contentOf(id: string, exact = false): Promise<{ title: string; body: string }> {
@@ -38,12 +39,25 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 }
 
+/** A picture address that's fine in a saved web page: on the web, inside the page, or next to it. */
+function exportImage(src: string): string {
+  src = src.trim()
+  if (/^(https?:|data:image\/)/i.test(src)) return src
+  // No other schemes, and no "\\server\share" or "//server/share" paths (opening
+  // the page would send the Windows login to that server).
+  const plain = safeDecodeURI(src)
+  return /^[a-z][a-z0-9+.-]*:/i.test(src) || /^[\\/]{2}/.test(plain) || /[\\:]/.test(plain) ? '' : src
+}
+
 export function noteHtml(title: string, body: string): string {
-  const html = htmlMarked.parse(body, { gfm: true, async: false }) as string
+  const raw = htmlMarked.parse(body, { gfm: true, async: false }) as string
+  // Only formatting, pictures and web links: whoever opens the page runs nothing from the note.
+  const html = sanitizeHtml(raw, { image: exportImage, links: true })
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data:; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <style>
