@@ -122,6 +122,7 @@
     class:selected
     role="option"
     aria-selected={selected}
+    data-note={note.id}
     tabindex={selected ? 0 : -1}
     draggable={note.deleted == null && !swipeable}
     style:transform={dx ? `translateX(${dx}px)` : undefined}

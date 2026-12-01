@@ -83,6 +83,8 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Pasted web links show the page's title (Google Maps links: "📍 place name") | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Emoji picker: type `:` and a name (`:pin`, `:beach`), or `/emoji` | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Home-screen widgets: a notes list (pinned, recent or one folder) and quick buttons | 0.5 | — | — | — | ✅ |
+| Close the note: press Esc twice | 0.5 | ✅ | ✅ | ✅ | ✅ with a keyboard |
+| Safety check: links open only documents, pictures, audio and video; notes, old versions and saved web pages can't run anything | 0.5 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -152,6 +154,7 @@ Download the file for your system from the **Releases** page of this repository.
 | Add a cursor (type in several places at once) | Alt+click, or Ctrl+Alt+↑ / ↓ | ⌥-click, or ⌥⌘↑ / ↓ |
 | Also select the next copy of the selected word (press again for more) | Ctrl+Shift+D | ⌘⇧D |
 | Back to one cursor | Esc | Esc |
+| Close the note (a note in its own window closes) | Esc Esc (twice, quickly) | Esc Esc |
 | Checklist | Ctrl+Shift+L | ⌘⇧L |
 | Bold / Italic / Underline / Strikethrough | Ctrl+B / I / U / Shift+S | ⌘B / I / U / ⇧S |
 | Highlight (yellow) | Ctrl+Shift+H | ⌘⇧H |
@@ -316,7 +319,9 @@ the tray. (On Linux the tray needs `libayatana-appindicator3`, which most deskto
   The size is saved in the note the way Obsidian writes it, `![Cat|300](…)` (300 pixels wide); other apps still
   show the picture.
 - **Attach files:** drop any file (PDF, document…) into a note, or ••• → Attach File. It shows as a small chip:
-  click (or tap) it to open the file in its usual app; Backspace removes it.
+  click (or tap) it to open the file in its usual app; Backspace removes it. For your safety Notter only opens
+  documents, pictures, audio, video and .zip files this way: a program, script or shortcut (`.exe`, `.bat`, `.lnk`…)
+  is shown in its folder instead, so a link that says "Invoice.pdf" can never start a program.
 - **CSV files (spreadsheets):** drop a CSV file into a note, attach it, or type `/csv` (or Ctrl/⌘+/ → Import
   CSV…). A file that fits (up to 500 rows, 50 columns and 10,000 cells) becomes an editable table in the note
   (columns with nothing in them are left out of a very wide file); a bigger one is attached instead. Click (or tap) an attached CSV to see it in a fast viewer: click a column
@@ -418,7 +423,9 @@ Notter server. In the storage, your notes are plain `.md` files you can download
 
 ### Option 2: WebDAV
 Any WebDAV server works (Nextcloud, ownCloud, Synology, many NAS boxes). Enter the folder URL,
-username and password in **Settings → Sync → WebDAV**.
+username and password in **Settings → Sync → WebDAV**. Use an `https://` address; a plain `http://` one only
+works for a server on your own network (like `http://192.168.1.10`), because it would send your password and
+notes unprotected over the internet.
 
 ### How sync behaves
 - Syncs when the app opens, a few seconds after you stop typing, every minute while open, and when
@@ -428,7 +435,8 @@ username and password in **Settings → Sync → WebDAV**.
 - If the same note was edited on two devices, the changes are merged. If they can't be merged,
   you get both: the original and a copy named "Title (conflict – Device – date)". Text is never silently lost.
 - Deleting a note on one device moves it to Recently Deleted everywhere.
-- Passwords and keys are stored in your system's secure keychain (Android Keystore on phones).
+- Passwords and keys are stored in your system's secure keychain (Android Keystore on phones). A saved
+  password is only used for the server it was saved for: change the address or account and you type it again.
 
 ### End-to-end encryption (optional, off by default)
 With encryption on, everything in your bucket is scrambled with your passphrase before it leaves the

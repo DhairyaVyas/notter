@@ -209,7 +209,68 @@
     return !!el && (el.closest('.ProseMirror') !== null || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')
   }
 
+  // Esc twice quickly closes the open note (a note in its own window closes the
+  // window). An Esc that closes or clears something else (a menu, a popup, the
+  // find bar, extra cursors, a search) doesn't count. `escFree`: nothing was
+  // open when this Esc came (seen before anything handles it).
+  let escFree = false
+  let lastEsc = 0
+  const ESC_TWICE_MS = 600
+
+  function onKeyCapture(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return
+    const t = e.target instanceof HTMLElement ? e.target : null
+    const field = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')
+    escFree =
+      !e.repeat &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      !field &&
+      !store.findOpen &&
+      !store.multi.size &&
+      !store.menu &&
+      !document.querySelector('.notter-popup, [role="menu"], [role="dialog"], .multi-caret, .multi-selected')
+  }
+
+  function escTwice(e: KeyboardEvent) {
+    const open = !!store.selectedId && (store.solo || !store.narrow || store.pane === 'editor')
+    // The editor marks every Esc as handled (ProseMirror does), so only Esc
+    // elsewhere is checked for that; extra cursors are seen above.
+    const used = e.defaultPrevented && !(e.target instanceof Element && e.target.closest('.ProseMirror'))
+    if (!escFree || used || !open) {
+      lastEsc = 0
+      return
+    }
+    const now = performance.now()
+    if (now - lastEsc > ESC_TWICE_MS) {
+      lastEsc = now
+      return
+    }
+    lastEsc = 0
+    e.preventDefault()
+    void closeNote()
+  }
+
+  async function closeNote() {
+    if (store.solo) {
+      // Saves first (onCloseRequested), then the window closes.
+      if (!isTauri) return window.close()
+      const { getCurrentWindow } = await import('@tauri-apps/api/window')
+      return getCurrentWindow().close()
+    }
+    const id = store.selectedId
+    await store.closeNote()
+    await tick()
+    // Keyboard focus to the closed note in the list (arrows go on from there).
+    const row = id && !store.narrow ? document.querySelector<HTMLElement>(`.notes [data-note="${CSS.escape(id)}"]`) : null
+    if (row) row.focus()
+    else if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  }
+
   function onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') escTwice(e)
     if (!store.hasLibrary || store.dialog || store.passwordDialog || store.history || store.csv || store.wordCount) return
     const mod = isMac ? e.metaKey : e.ctrlKey
     // Back / Forward: Alt+←/→ (Windows, Linux), ⌘[ / ⌘] (Mac).
@@ -302,7 +363,7 @@
   }
 </script>
 
-<svelte:window bind:innerWidth={winW} onkeydown={onKey} onpopstate={onPopState} onmousedown={onMouseButton} onmouseup={onMouseButton} onauxclick={onMouseButton} />
+<svelte:window bind:innerWidth={winW} onkeydowncapture={onKeyCapture} onkeydown={onKey} onpopstate={onPopState} onmousedown={onMouseButton} onmouseup={onMouseButton} onauxclick={onMouseButton} />
 
 {#if failed}
   <main class="fatal">

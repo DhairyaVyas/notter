@@ -850,10 +850,35 @@ class Store {
     }
   }
 
+  /** The note Esc Esc closed last: the list's arrow keys go on from there. */
+  closedId: string | null = null
+
+  /**
+   * Closes the open note (Esc twice): back to the list on a phone or in a narrow
+   * window, otherwise no note is open and the list shows again.
+   */
+  async closeNote(): Promise<void> {
+    const id = this.selectedId
+    if (!id) return
+    this.findOpen = false
+    if (this.narrow) {
+      // Like the "Notes" back button.
+      await this.flushEditor?.()
+      this.pane = 'list'
+      return
+    }
+    await this.leaveCurrentNote()
+    if (this.selectedId !== id) return
+    this.selectedId = null
+    this.closedId = id
+    if (this.settings?.listCollapsed) void this.updateSettings({ listCollapsed: false })
+  }
+
   moveSelection(delta: number): void {
     const ids = this.orderedIds
     if (!ids.length) return
-    const i = this.selectedId ? ids.indexOf(this.selectedId) : -1
+    const at = this.selectedId ?? this.closedId
+    const i = at ? ids.indexOf(at) : -1
     const next = ids[Math.min(ids.length - 1, Math.max(0, i + delta))]
     void this.selectNote(next)
   }
