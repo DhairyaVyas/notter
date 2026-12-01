@@ -34,6 +34,7 @@ import { createExtensions } from './extensions'
 import { activeColors, applyColor, clearColors, openColorPalette } from './colors'
 import { createFolding, foldKeysOf, reveal, setFoldKeys, toggleFoldAtCaret } from './folding'
 import { createLinkTitles } from './linktitles'
+import { createEmoji } from './emoji'
 import { closePopup } from './popup'
 import { findKey, findPlugin, type FindMeta } from './find'
 import { acceptGhost, mathPlugin, setMathEnabled as dispatchMathEnabled, type EvaluateMath } from './math'
@@ -258,6 +259,8 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     onReminderSet: () => opts.onReminderSet?.(),
   })
 
+  const emoji = createEmoji()
+
   const slash = createSlash({
     options: () => slashOptions,
     onLinkRequest: opts.onLinkRequest,
@@ -265,6 +268,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     onCsvRequest: opts.onCsvRequest,
     onSketchRequest: opts.onSketchRequest,
     openWhen: (kind) => reminders.open(kind),
+    openEmoji: (at) => emoji.openAt(at),
   })
 
   let linkOptions: NoteLinkOptions = {
@@ -322,6 +326,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       folding,
       reminders.extension,
       createLinkTitles({ enabled: () => linkTitlesOn, fetchTitle: opts.linkTitle }),
+      emoji.extension,
     ],
     editorProps: {
       attributes: { class: 'notter-editor', spellcheck: 'true', autocapitalize: 'sentences' },
@@ -535,6 +540,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       if (!on) {
         slash.close()
         noteLinks.close()
+        emoji.close()
         closePopup()
         reminders.close()
       }

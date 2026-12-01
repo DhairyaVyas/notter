@@ -237,6 +237,7 @@ describe('when the menu opens', () => {
     await flush()
     expect(labels()).toEqual([
       'Link to note',
+      'Emoji…',
       'Add row below',
       'Add row above',
       'Add column right',

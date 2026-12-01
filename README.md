@@ -72,6 +72,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Reminder notifications | 0.4 | ✅ while Notter runs (also in the tray) | ✅ while Notter runs (also in the menu bar) | ✅ while Notter runs | ✅ also when Notter is closed |
 | Countdowns (`/countdown`, `⏳ 2026-12-25` shows "in 26 days") | 0.4 | ✅ | ✅ | ✅ | ✅ |
 | Pasted web links show the page's title (Google Maps links: "📍 place name") | 0.5 | ✅ | ✅ | ✅ | ✅ |
+| Emoji picker: type `:` and a name (`:pin`, `:beach`), or `/emoji` | 0.5 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -133,6 +134,7 @@ Download the file for your system from the **Releases** page of this repository.
 | Back / Forward (last notes you opened) | Alt+← / Alt+→, or the mouse's back/forward buttons | ⌘[ / ⌘] |
 | Show or hide the outline | Ctrl+Shift+O | ⌘⇧O |
 | Insert anything (date, table, checklist, your snippets) | type `/` in a note | type `/` in a note |
+| Insert an emoji | type `:` and a name, e.g. `:pin` | type `:` and a name, e.g. `:pin` |
 | Select paragraph → note → everything | Ctrl+A (press again to grow) | ⌘A |
 | Checklist | Ctrl+Shift+L | ⌘⇧L |
 | Bold / Italic / Underline / Strikethrough | Ctrl+B / I / U / Shift+S | ⌘B / I / U / ⇧S |
@@ -156,6 +158,10 @@ Download the file for your system from the **Releases** page of this repository.
 - **Slash commands:** type `/` in a note for a menu: `/today`, `/date` (calendar), `/time`, `/datetime`,
   `/checklist`, `/table`, `/note` (link to a note), `/code`, `/quote`, `/divider`, `/sketch`, `/formula`, `/diagram`, headings and more. Make your own in **Settings → Snippets**
   (for example `/sig` for your signature). Date and time formats are in Settings → Editor.
+- **Emoji:** type `:` and a few letters of what you want, like `:pin`, `:beach` or `:blue square`, and pick from the
+  list (↑ ↓ and Enter, or click/tap). Typing more narrows it; Esc closes it. The ones you used lately come first.
+  `/emoji` opens the list too. The emoji goes into the note as an ordinary character. The `:` has to start a line or
+  follow a space or bracket, so times like `10:30` and web addresses are left alone.
 - **Tables:** click the table button (or type `/table`) for a new table. With the cursor in a table, the same
   button opens a menu to add or delete rows and columns (on a computer, right-click a cell for it too), or type
   `/row`, `/column`, `/deleterow`, `/deletecolumn` in a cell. Tab moves to the next cell (and adds a row at the

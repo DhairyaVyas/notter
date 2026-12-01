@@ -101,6 +101,7 @@ export function buildCommands(): Command[] {
     { id: 'redo', group: 'Editing', label: 'Redo', keys: mac ? 'Mod+Shift+Z' : 'Mod+Y', run: editor((ed) => ed.redo()) },
     { id: 'select-all', group: 'Editing', label: 'Select Paragraph, Note, Everything', keys: 'Mod+A', keywords: 'select all' },
     { id: 'slash', group: 'Editing', label: 'Insert Anything (type / in a note)', keys: '/', keywords: 'slash commands date time table code' },
+    { id: 'emoji-colon', group: 'Editing', label: 'Insert an Emoji (type : and a name, like :pin)', keys: ':', keywords: 'emoji smiley picker' },
     { id: 'math', group: 'Editing', label: 'Keep a Math Result', keys: 'Tab', keywords: 'calculate =' },
     { id: 'today', group: 'Editing', label: "Insert Today's Date", keywords: 'date', run: editor((ed) => ed.insertText(formatToday('date'))) },
     { id: 'now', group: 'Editing', label: 'Insert Current Time', keywords: 'time clock', run: editor((ed) => ed.insertText(formatToday('time'))) },

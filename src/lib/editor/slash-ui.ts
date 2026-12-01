@@ -77,6 +77,7 @@ const ICONS = {
   next: '<path d="M9.5 6.5 15 12l-5.5 5.5"/>',
   alarm: '<circle cx="12" cy="13" r="7"/><path d="M12 9.5V13l2.5 1.5M4.5 5.5l3-2.5M19.5 5.5l-3-2.5"/>',
   hourglass: '<path d="M7 3.5h10M7 20.5h10M8 3.5v3a4 4 0 0 0 8 0v-3M8 20.5v-3a4 4 0 0 1 8 0v3"/>',
+  emoji: `<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0"/>${dot(9.3, 10)}${dot(14.7, 10)}`,
 }
 
 export type IconName = keyof typeof ICONS
@@ -148,6 +149,8 @@ export interface MenuEntry {
   hint: string
   group: string
   icon: IconName
+  /** Text shown instead of the icon (an emoji in the emoji list). */
+  glyph?: string
 }
 
 let menuIds = 0
@@ -200,7 +203,15 @@ export class SlashMenu {
       row.id = `${this.id}-${index}`
       row.dataset.index = String(index)
       row.setAttribute('role', 'option')
-      row.innerHTML = `<span class="notter-slash-icon">${icon(entry.icon)}</span>`
+      const mark = document.createElement('span')
+      mark.className = 'notter-slash-icon'
+      if (entry.glyph) {
+        mark.classList.add('is-glyph')
+        mark.textContent = entry.glyph
+      } else {
+        mark.innerHTML = icon(entry.icon)
+      }
+      row.appendChild(mark)
       const label = document.createElement('span')
       label.className = 'notter-slash-label'
       label.textContent = entry.label
