@@ -495,6 +495,14 @@ pub async fn math_eval(
     .map_err(err)?
 }
 
+/// The title of the web page at `url`, for a link pasted into a note, or None
+/// (no title, not a public web page, or no answer within 5 seconds). Google
+/// Maps links give "📍 <place>". See notter_core::linktitle.
+#[tauri::command]
+pub async fn link_title(url: String) -> Option<String> {
+    notter_core::linktitle::link_title(&url).await
+}
+
 /// Android: writes the .zip (all notes, or one `folder`) into the app's cache
 /// and opens the share sheet. `name` is the file name without ".zip".
 #[tauri::command]

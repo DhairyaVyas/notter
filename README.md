@@ -71,6 +71,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Reminders in notes (`/remind`, `⏰ 2026-12-01 09:00`), a Reminders list, `has:reminder` | 0.4 | ✅ | ✅ | ✅ | ✅ |
 | Reminder notifications | 0.4 | ✅ while Notter runs (also in the tray) | ✅ while Notter runs (also in the menu bar) | ✅ while Notter runs | ✅ also when Notter is closed |
 | Countdowns (`/countdown`, `⏳ 2026-12-25` shows "in 26 days") | 0.4 | ✅ | ✅ | ✅ | ✅ |
+| Pasted web links show the page's title (Google Maps links: "📍 place name") | 0.5 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -184,6 +185,9 @@ Download the file for your system from the **Releases** page of this repository.
 ### Links, tags and search
 - **Link notes:** type `[[` (or `/note`) and pick a note (or type a new title). Ctrl/⌘+click a link to open it. Under each note,
   **Linked from** lists the notes that link to it. Renaming a note updates the links to it.
+- **Web links:** paste a web address and it becomes a link; a moment later the link shows the page's name instead of
+  the address (Ctrl+Z, Mac: ⌘Z, brings the address back). Google Maps links show the place, like **📍 Oludeniz Beach**.
+  To link some text instead, select it first, then paste. Turn this off in Settings → Editor.
 - **Tags:** write `#idea`, `#work/meetings` anywhere in a note. Tags appear in the sidebar; click one to see its notes.
 - **Search filters:** `in:Work`, `#idea`, `is:pinned`, `is:locked`, `has:todo`, `has:image`, `has:attachment`, `has:reminder`,
   `edited:week`, `created:2026-11`, and `-` to exclude (`-in:Archive`). Click the search box to see them all
