@@ -246,13 +246,22 @@
     } else if (key === 'd' && !e.shiftKey && !e.altKey) {
       e.preventDefault()
       void store.openDailyNote()
+    } else if (isMac ? e.altKey && !e.shiftKey && (key === 'f' || e.code === 'KeyF') : key === 'h' && !e.shiftKey && !e.altKey) {
+      // Find and Replace: Ctrl+H, ⌘⌥F on a Mac (⌘H hides the app there).
+      e.preventDefault()
+      if (store.selectedId) {
+        store.findOpen = true
+        store.replaceOpen = true
+      }
     } else if (key === 'f' && e.shiftKey) {
       e.preventDefault()
       void store.searchAllNotes()
     } else if (key === 'f') {
       e.preventDefault()
-      if (store.selectedId) store.findOpen = true
-      else store.focusSearch?.()
+      if (store.selectedId) {
+        store.findOpen = true
+        store.replaceOpen = false
+      } else store.focusSearch?.()
     } else if (key === ',') {
       e.preventDefault()
       store.settingsOpen = true

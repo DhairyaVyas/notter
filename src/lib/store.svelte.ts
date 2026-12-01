@@ -207,6 +207,8 @@ class Store {
   /** Milliseconds from launch until the first screen was ready. */
   startupMs = $state<number | null>(null)
   findOpen = $state(false)
+  /** The find bar also shows its Replace row (Ctrl+H, Mac ⌘⌥F). */
+  replaceOpen = $state(false)
   /** The Ctrl+/ command list. */
   paletteOpen = $state(false)
   /** All #tags with how many notes use them (tree order). */

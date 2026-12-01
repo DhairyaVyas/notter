@@ -33,6 +33,12 @@
   let findQuery = $state('')
   let findCount = $state(0)
   let findInput: HTMLInputElement | undefined = $state()
+  // Replace (the find bar's second row)
+  let replaceText = $state('')
+  let replaceInput: HTMLInputElement | undefined = $state()
+  /** "Replaced 4", shown for a moment where the count is. */
+  let replaceNote = $state<string | null>(null)
+  let replaceNoteTimer: ReturnType<typeof setTimeout> | undefined
 
   let convertFileSrc: ((p: string) => string) | null = null
   if (isTauri) void import('@tauri-apps/api/core').then((m) => (convertFileSrc = m.convertFileSrc))
@@ -577,6 +583,22 @@
     if (store.findOpen) void tick().then(() => findInput?.focus())
   })
 
+  // Replace: only in notes that can be edited. Closing the find bar hides it.
+  const canReplace = $derived(!!editor && !readOnly)
+  const showReplace = $derived(store.replaceOpen && canReplace)
+  $effect(() => {
+    if (!store.findOpen) store.replaceOpen = false
+  })
+  // Opened for something already in the find field (Ctrl+H): type the replacement.
+  $effect(() => {
+    if (store.findOpen && store.replaceOpen && untrack(() => findQuery)) void tick().then(() => replaceInput?.focus())
+  })
+  // A new search shows its count again instead of "Replaced …".
+  $effect(() => {
+    void findQuery
+    untrack(() => showReplaceNote(null))
+  })
+
   function findKey(e: KeyboardEvent) {
     if (e.key === 'Enter') {
       e.preventDefault()
@@ -593,6 +615,37 @@
     findCount = 0
     editor?.focus()
   }
+
+  function replaceKey(e: KeyboardEvent) {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      replaceOne()
+    } else if (e.key === 'Escape') {
+      closeFind()
+    }
+  }
+
+  /** The current match, then on to the next one. */
+  function replaceOne() {
+    if (!editor || !canReplace || !findQuery) return
+    const r = editor.replace(replaceText)
+    findCount = r.count
+    showReplaceNote(r.replaced ? null : 'Replaced 0')
+  }
+
+  function replaceAll() {
+    if (!editor || !canReplace || !findQuery) return
+    const r = editor.replaceAll(replaceText)
+    findCount = r.count
+    showReplaceNote(`Replaced ${r.replaced}`)
+  }
+
+  function showReplaceNote(text: string | null) {
+    clearTimeout(replaceNoteTimer)
+    replaceNote = text
+    if (text) replaceNoteTimer = setTimeout(() => (replaceNote = null), 2500)
+  }
+  onDestroy(() => clearTimeout(replaceNoteTimer))
 
   // ---- note actions -------------------------------------------------------------------
 
@@ -761,20 +814,49 @@
   </header>
 
   {#if store.findOpen && meta}
-    <div class="find" role="search">
-      <Icon name="search" size={15} />
-      <input
-        bind:this={findInput}
-        bind:value={findQuery}
-        onkeydown={findKey}
-        placeholder="Find in note"
-        aria-label="Find in note"
-        spellcheck="false"
-      />
-      <span class="find-count">{findQuery ? `${findCount} found` : ''}</span>
-      <button class="icon-btn small" onclick={() => editor?.findPrev()} aria-label="Previous match" disabled={!findCount}><Icon name="arrow-up" size={15} /></button>
-      <button class="icon-btn small" onclick={() => editor?.findNext()} aria-label="Next match" disabled={!findCount}><Icon name="arrow-down" size={15} /></button>
-      <button class="link-btn" onclick={closeFind}>Done</button>
+    <div class="find" class:replaceable={canReplace} role="search">
+      <div class="find-row">
+        {#if canReplace}
+          <!-- Shows or hides the Replace row. -->
+          <button
+            class="icon-btn small"
+            onclick={() => (store.replaceOpen = !store.replaceOpen)}
+            aria-label={showReplace ? 'Hide replace' : 'Show replace'}
+            aria-expanded={showReplace}
+            title="Replace ({store.info?.platform === 'macos' ? '⌘⌥F' : 'Ctrl+H'})"
+          >
+            <Icon name={showReplace ? 'chevron-down' : 'chevron-right'} size={15} />
+          </button>
+        {:else}
+          <Icon name="search" size={15} />
+        {/if}
+        <input
+          bind:this={findInput}
+          bind:value={findQuery}
+          onkeydown={findKey}
+          placeholder="Find in note"
+          aria-label="Find in note"
+          spellcheck="false"
+        />
+        <span class="find-count" role="status">{replaceNote ?? (findQuery ? `${findCount} found` : '')}</span>
+        <button class="icon-btn small" onclick={() => editor?.findPrev()} aria-label="Previous match" disabled={!findCount}><Icon name="arrow-up" size={15} /></button>
+        <button class="icon-btn small" onclick={() => editor?.findNext()} aria-label="Next match" disabled={!findCount}><Icon name="arrow-down" size={15} /></button>
+        <button class="link-btn" onclick={closeFind}>Done</button>
+      </div>
+      {#if showReplace}
+        <div class="find-row replace-row">
+          <input
+            bind:this={replaceInput}
+            bind:value={replaceText}
+            onkeydown={replaceKey}
+            placeholder="Replace with"
+            aria-label="Replace with"
+            spellcheck="false"
+          />
+          <button class="link-btn" onclick={replaceOne} disabled={!findCount}>Replace</button>
+          <button class="link-btn" onclick={replaceAll} disabled={!findCount}>Replace All</button>
+        </div>
+      {/if}
     </div>
   {/if}
 
@@ -890,14 +972,39 @@
 
   .find {
     display: flex;
-    align-items: center;
-    gap: 6px;
+    flex-direction: column;
+    gap: 2px;
     margin: 0 16px 6px;
     padding: 4px 6px 4px 10px;
     border-radius: 9px;
     background: var(--field);
     color: var(--text-muted);
     animation: drop 140ms ease-out;
+  }
+
+  .find.replaceable {
+    padding-left: 4px;
+  }
+
+  .find-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* The replace field lines up with the find field. */
+  .replace-row {
+    padding-left: 30px;
+  }
+
+  .replace-row .link-btn {
+    padding: 5px 2px;
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+
+  .replace-row .link-btn:disabled {
+    color: var(--text-muted);
   }
 
   .find input {

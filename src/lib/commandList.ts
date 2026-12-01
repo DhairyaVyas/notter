@@ -62,7 +62,8 @@ export function buildCommands(): Command[] {
     { id: 'from-template', group: 'Notes', label: 'New Note from Template…', keywords: 'templates', run: () => templateMenuCentered() },
     { id: 'new-folder', group: 'Notes', label: 'New Folder', keys: 'Mod+Shift+N', run: () => void store.newFolder(store.view.kind === 'folder' ? store.view.path : '') },
     { id: 'search', group: 'Notes', label: 'Search All Notes', keys: 'Mod+Shift+F', run: () => void store.searchAllNotes() },
-    { id: 'find', group: 'Notes', label: 'Find in Note', keys: 'Mod+F', run: onNote(() => (store.findOpen = true)) },
+    { id: 'find', group: 'Notes', label: 'Find in Note', keys: 'Mod+F', run: onNote(() => { store.findOpen = true; store.replaceOpen = false }) },
+    { id: 'replace', group: 'Notes', label: 'Find and Replace', keys: mac ? 'Mod+Alt+F' : 'Mod+H', keywords: 'replace all change substitute rename text word', run: editor(() => { store.findOpen = true; store.replaceOpen = true }) },
     ...(live
       ? [
           { id: 'pin', group: 'Notes', label: note.pinned ? 'Unpin Note' : 'Pin Note', run: onNote((id) => void store.togglePin(id)) },
@@ -123,6 +124,8 @@ export function buildCommands(): Command[] {
     { id: 'delete-checked', group: 'Editing', label: 'Delete Checked Items', keywords: 'checklist todo remove done completed ticked', run: editor((ed) => runChecklistAction(ed, 'deleteChecked')) },
     { id: 'sort-table-az', group: 'Editing', label: 'Sort Table Column A→Z', keywords: 'table rows order ascending alphabetical', run: editor((ed) => sortTable(ed, 'sortAsc')) },
     { id: 'sort-table-za', group: 'Editing', label: 'Sort Table Column Z→A', keywords: 'table rows order descending reverse alphabetical', run: editor((ed) => sortTable(ed, 'sortDesc')) },
+    { id: 'move-up', group: 'Editing', label: 'Move Line Up', keys: 'Alt+↑', keywords: 'move paragraph block list item row heading section reorder', run: editor((ed) => ed.moveLines('up')) },
+    { id: 'move-down', group: 'Editing', label: 'Move Line Down', keys: 'Alt+↓', keywords: 'move paragraph block list item row heading section reorder', run: editor((ed) => ed.moveLines('down')) },
     // Formatting
     { id: 'bold', group: 'Formatting', label: 'Bold', keys: 'Mod+B', run: editor((ed) => ed.toggleMark('bold')) },
     { id: 'italic', group: 'Formatting', label: 'Italic', keys: 'Mod+I', run: editor((ed) => ed.toggleMark('italic')) },

@@ -14,9 +14,9 @@
 import './editor.css'
 import './blocks.css'
 import { Editor, Extension } from '@tiptap/core'
-import { redoDepth, undoDepth } from '@tiptap/pm/history'
+import { closeHistory, redoDepth, undoDepth } from '@tiptap/pm/history'
 import { Fragment, Slice } from '@tiptap/pm/model'
-import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state'
+import { EditorState, NodeSelection, TextSelection, type Transaction } from '@tiptap/pm/state'
 import {
   blockTypeOf,
   findList,
@@ -35,10 +35,11 @@ import { checklistCommand, checklistInfo, type ChecklistAction, type ChecklistIn
 import { activeColors, applyColor, clearColors, openColorPalette } from './colors'
 import { createFolding, foldKeysOf, reveal, setFoldKeys, toggleFoldAtCaret } from './folding'
 import { closePopup } from './popup'
-import { findKey, findPlugin, type FindMeta } from './find'
+import { canReplace, findKey, findPlugin, replaceMatch, type FindMeta, type Match } from './find'
 import { acceptGhost, mathPlugin, setMathEnabled as dispatchMathEnabled, type EvaluateMath } from './math'
 import { parseMarkdown, serializeMarkdown } from './markdown'
 import { selectionMarkdown } from './markdown/selection'
+import { moveBlocks, MoveLines } from './movelines'
 import { createNoteLinks, type NoteLinkOptions } from './notelinks'
 import { extractOutline, headingDOM, sameOutline, scrollToTop, type OutlineItem } from './outline'
 import { createReminders } from './reminders'
@@ -207,6 +208,17 @@ export interface NotterEditor {
   findNext(): void
   findPrev(): void
   clearHighlight(): void
+  /**
+   * Replaces the current match (or, if it is in a formula or diagram, the next
+   * one that isn't) and moves on to the next match. The new text takes the
+   * formatting of the match's first character. One undo step. `count`: the
+   * matches now; `replaced`: 1, or 0 if nothing could be replaced.
+   */
+  replace(text: string): { count: number; replaced: number }
+  /** Replaces every match (formulas and diagrams are skipped) in one undo step. */
+  replaceAll(text: string): { count: number; replaced: number }
+  /** Moves the line (list item, table row, heading with its section) up or down, as one undo step; false if it can't move. */
+  moveLines(dir: 'up' | 'down'): boolean
   /** Read-only mode (e.g. notes in Recently Deleted). */
   setEditable(on: boolean): void
   setSlashOptions(o: SlashOptions): void
@@ -338,6 +350,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       noteLinks.extension,
       folding,
       reminders.extension,
+      MoveLines,
     ],
     editorProps: {
       attributes: { class: 'notter-editor', spellcheck: 'true', autocapitalize: 'sentences' },
@@ -406,10 +419,29 @@ export function createEditor(opts: EditorOptions): NotterEditor {
   const move = (step: 1 | -1) => {
     if (!findKey.getState(editor.state)?.matches.length) return
     dispatchFind({ type: 'move', step })
+    selectCurrentMatch()
+  }
+
+  const selectCurrentMatch = () => {
     const { matches, current } = findKey.getState(editor.state)!
     const match = matches[current]
     if (match) editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, match.from, match.to)))
     scrollToCurrentMatch()
+  }
+
+  /** The matches Replace may change right now (none in a read-only note). */
+  const replaceable = (): { count: number; matches: Match[]; current: number } => {
+    const find = findKey.getState(editor.state)
+    const count = find?.matches.length ?? 0
+    if (!find || !count || !editor.isEditable) return { count, matches: [], current: -1 }
+    const { doc } = editor.state
+    return { count, matches: find.matches.filter((m) => canReplace(doc, m)), current: find.matches[Math.max(find.current, 0)].from }
+  }
+
+  /** An edit as an undo step of its own: typing just before or after it isn't merged in. */
+  const dispatchStep = (tr: Transaction) => {
+    editor.view.dispatch(closeHistory(tr))
+    editor.view.dispatch(closeHistory(editor.state.tr))
   }
 
   return {
@@ -554,6 +586,35 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     clearHighlight: () => {
       highlightQuery = ''
       dispatchFind({ type: 'clear' })
+    },
+    replace: (text) => {
+      const { count, matches, current } = replaceable()
+      // The current match, or the next one that can be replaced.
+      const match = matches.find((m) => m.from >= current) ?? matches[0]
+      if (!match) return { count, replaced: 0 }
+      const tr = editor.state.tr
+      replaceMatch(tr, match, text)
+      // The next match comes after the new text (which isn't searched again).
+      const end = match.from + text.length
+      tr.setSelection(TextSelection.create(tr.doc, end)).setMeta(findKey, { type: 'after', pos: end })
+      dispatchStep(tr)
+      selectCurrentMatch()
+      return { count: findKey.getState(editor.state)?.matches.length ?? 0, replaced: 1 }
+    },
+    replaceAll: (text) => {
+      const { count, matches } = replaceable()
+      if (!matches.length) return { count, replaced: 0 }
+      const tr = editor.state.tr
+      // From the last to the first, so the positions of the others stay right.
+      for (let i = matches.length - 1; i >= 0; i--) replaceMatch(tr, matches[i], text)
+      dispatchStep(tr)
+      return { count: findKey.getState(editor.state)?.matches.length ?? 0, replaced: matches.length }
+    },
+    moveLines: (dir) => {
+      if (!editor.isEditable) return false
+      const moved = moveBlocks(editor.view, dir === 'up' ? -1 : 1)
+      editor.view.focus()
+      return moved
     },
     setEditable: (on: boolean) => {
       if (!on) {

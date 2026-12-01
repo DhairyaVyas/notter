@@ -1,9 +1,14 @@
 // Find in note (Ctrl+F) and search highlighting: case- and accent-insensitive
 // ("cafe" matches "Café"), with a "current" match for next/previous.
+//
+// Replace (Ctrl+H, Mac ⌘⌥F) changes ordinary text only: matches in formulas
+// ("$…$", "$$" blocks) and diagrams are skipped, since they are drawn as
+// pictures. The new text takes the formatting of the match's first character.
 
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { formulasIn, isDiagramBlock } from './visuals'
 
 export interface Match {
   from: number
@@ -17,7 +22,12 @@ interface FindState {
   decorations: DecorationSet
 }
 
-export type FindMeta = { type: 'set'; query: string } | { type: 'move'; step: 1 | -1 } | { type: 'clear' }
+export type FindMeta =
+  | { type: 'set'; query: string }
+  | { type: 'move'; step: 1 | -1 }
+  | { type: 'clear' }
+  // Search again; the first match from `pos` on becomes current (after a replace).
+  | { type: 'after'; pos: number }
 
 export const findKey = new PluginKey<FindState>('notterFind')
 
@@ -77,6 +87,28 @@ export function findMatches(doc: PMNode, query: string): Match[] {
   return matches
 }
 
+/** Whether Replace may change this match: plain text, not part of a formula or a diagram. */
+export function canReplace(doc: PMNode, match: Match): boolean {
+  const $from = doc.resolve(match.from)
+  const block = $from.parent
+  if (!block.isTextblock || match.to > $from.end()) return false
+  if (block.type.name === 'mathBlock' || isDiagramBlock(block)) return false
+  let plain = true
+  doc.nodesBetween(match.from, match.to, (node) => {
+    if (node.isInline && !node.isText) plain = false
+  })
+  if (!plain) return false
+  const start = $from.start()
+  return !formulasIn(block).some((f) => start + f.from < match.to && start + f.to > match.from)
+}
+
+/** Replaces a match; the new text gets the formatting (bold, link, colour…) of its first character. */
+export function replaceMatch(tr: Transaction, match: Match, text: string) {
+  const marks = tr.doc.nodeAt(match.from)?.marks ?? []
+  if (text) tr.replaceWith(match.from, match.to, tr.doc.type.schema.text(text, marks))
+  else tr.delete(match.from, match.to)
+}
+
 function build(query: string, matches: Match[], current: number, doc: PMNode): FindState {
   if (!query) return EMPTY
   const decorations = DecorationSet.create(
@@ -104,6 +136,11 @@ export function findPlugin(): Plugin<FindState> {
           const n = value.matches.length
           if (!n) return value
           return build(value.query, value.matches, (value.current + meta.step + n) % n, state.doc)
+        }
+        if (meta?.type === 'after') {
+          const matches = findMatches(state.doc, value.query)
+          const next = matches.findIndex((m) => m.from >= meta.pos)
+          return build(value.query, matches, next !== -1 ? next : matches.length ? 0 : -1, state.doc)
         }
         if (!tr.docChanged || !value.query) return value
         // Re-run the search so highlights stay right while typing; keep the

@@ -78,6 +78,8 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Tidy a checklist: move checked items to the bottom, uncheck all, check all, delete checked items (••• menu, `/movechecked`, `/uncheckall`, …) | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Resize pictures and sketches by dragging a corner; the size is saved in the note | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Home-screen widgets: a notes list (pinned, recent or one folder) and quick buttons | 0.5 | — | — | — | ✅ |
+| Find and Replace in a note (keeps bold, links and colours) | 0.5 | ✅ Ctrl+H | ✅ ⌘⌥F | ✅ Ctrl+H | ✅ arrow on the find bar |
+| Move lines, list items, table rows and whole sections up and down | 0.5 | ✅ Alt+↑ / Alt+↓ | ✅ ⌥↑ / ⌥↓ | ✅ Alt+↑ / Alt+↓ | — (needs a keyboard) |
 
 ---
 
@@ -135,12 +137,14 @@ Download the file for your system from the **Releases** page of this repository.
 | Today's note | Ctrl+D | ⌘D |
 | New folder | Ctrl+Shift+N | ⌘⇧N |
 | Find in this note | Ctrl+F | ⌘F |
+| Find and replace in this note | Ctrl+H | ⌘⌥F |
 | Search all notes (from any folder) | Ctrl+Shift+F | ⌘⇧F |
 | Back / Forward (last notes you opened) | Alt+← / Alt+→, or the mouse's back/forward buttons | ⌘[ / ⌘] |
 | Show or hide the outline | Ctrl+Shift+O | ⌘⇧O |
 | Insert anything (date, table, checklist, your snippets) | type `/` in a note | type `/` in a note |
 | Select paragraph → note → everything | Ctrl+A (press again to grow) | ⌘A |
 | Copy as Markdown (the selection, or the whole note) | Ctrl+Shift+C | ⌘⇧C |
+| Move the line (or list item, table row, heading with its section) up / down | Alt+↑ / Alt+↓ | ⌥↑ / ⌥↓ |
 | Checklist | Ctrl+Shift+L | ⌘⇧L |
 | Bold / Italic / Underline / Strikethrough | Ctrl+B / I / U / Shift+S | ⌘B / I / U / ⇧S |
 | Highlight (yellow) | Ctrl+Shift+H | ⌘⇧H |
@@ -188,6 +192,11 @@ Download the file for your system from the **Releases** page of this repository.
   arrow is always there: tap it). Everything up to the next heading of the same size folds away; click again to
   open it. `/foldall` and `/unfoldall` do the whole note. Folding only hides: the text is still saved and found by
   search, and Notter remembers what you folded in each note on this device.
+- **Move lines:** put the cursor in a line and press **Alt+↑** or **Alt+↓** (Mac: ⌥↑ / ⌥↓) to move it up or down; select
+  several lines to move them together. A list item takes the items under it along and stays in its own list; in a
+  table the row moves (the header row stays at the top); in a callout box or a column, lines stay inside it. A heading
+  takes its whole section along (everything up to the next heading of the same or a bigger size) and swaps places
+  with the section above or below; a folded heading moves with what it hides and stays folded. Undo puts a move back.
 - **Columns:** type `/columns` (or `/columns3` for three) to put boxes side by side; write anything in them (lists,
   checklists, tables, pictures). Click the small columns button to their right to add a third column or remove the
   columns (the text stays, one column after the other); or type `/removecolumns`. On a phone, or when the note is
@@ -214,6 +223,11 @@ Download the file for your system from the **Releases** page of this repository.
   (the ↓ and ↑ keys move through them, Enter picks one).
 - **Where search looks:** the search box searches the folder (or tag) that's open; "Search All Notes" under it,
   or Ctrl+Shift+F (Mac: ⌘⇧F), searches everything.
+- **Find and replace in a note:** press **Ctrl+H** (Mac: ⌘⌥F), or open Find (Ctrl+F, or ••• → Find in Note) and click
+  the small arrow at its left. Type what to find and what to put instead, then click **Replace** (changes the
+  highlighted one and goes to the next; Enter in the "Replace with" box does the same) or **Replace All** (it shows how
+  many it changed; one Undo puts them all back). Capitals and accents don't matter ("cafe" also finds "Café"), and the
+  new text keeps the bold, link or colour of the old. Formulas and diagrams are left alone.
 - **Smart search (optional):** Settings → AI → Smart search → Turn On (a one-time 31 MB download). Searches then also
   show notes with **related words** ("teeth" finds "Dentist", "doctor appointment" finds "Dentist: teeth cleaning on
   Tuesday", "fitness" finds "Workout"). It knows words, not ideas: "trip" won't find a note that only mentions flights and
