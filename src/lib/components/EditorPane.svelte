@@ -13,6 +13,7 @@
   import Toolbar from './Toolbar.svelte'
   import { tableMenuItems } from '../tableMenu'
   import { openNoteWindow } from '../windows'
+  import { checklistMenuItems } from '../checklistMenu'
   import { createVisualHost, onRenderersChanged, retryAddons } from '../addons'
   import type { Sketch } from '../sketch'
 
@@ -629,6 +630,8 @@
             : { label: 'Lock Note', icon: 'lock', action: () => void store.lockNote(id) },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
           { label: 'Word Count', icon: 'text', disabled: !editor, action: () => store.showWordCount() },
+          // Only with the caret in a checklist (also how phones get them).
+          ...(editor ? checklistMenuItems(editor) : []),
           { label: 'Version History…', icon: 'history', action: () => { store.history = { kind: 'note', id } } },
           { label: 'Attach File…', icon: 'attach', disabled: !editor, action: () => void pickFile() },
           { label: 'Add Sketch…', icon: 'sketch', disabled: !editor, action: () => void openSketch(null) },

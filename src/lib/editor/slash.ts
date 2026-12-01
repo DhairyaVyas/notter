@@ -16,13 +16,14 @@ import { canSplit } from '@tiptap/pm/transform'
 import type { EditorView } from '@tiptap/pm/view'
 import { findList, listTypeOf, setBlock, toggleList, type BlockType, type ListType } from './commands'
 import { setCallout } from './callouts'
+import { checklistCommand, inChecklist, type ChecklistAction } from './checklists'
 import { openColorPalette } from './colors'
 import { addColumn, insertColumns, removeColumns } from './columns'
 import { foldAll, headingAt, toggleFoldAtCaret } from './folding'
 import type { CalloutKind } from './markdown/formats'
 import { DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, formatDate, formatDateTime } from './dateformat'
 import { parseMarkdown } from './markdown'
-import { tableCommand, type TableAction } from './tables'
+import { sortableAt, tableCommand, type TableAction } from './tables'
 import { DatePicker, SlashMenu, placePopup, type IconName } from './slash-ui'
 
 export interface Snippet {
@@ -154,8 +155,29 @@ const tableAction = (action: TableAction) => (ctx: RunContext, range: Range) => 
   tableCommand(action)(ctx.editor.state, ctx.editor.view.dispatch)
 }
 
-const tableCmd = (name: string, label: string, icon: IconName, action: TableAction, aliases: string[] = []): SlashCommand =>
-  cmd({ name, label, group: 'Table', icon, aliases, inline: true, tableOnly: true, run: tableAction(action) })
+const tableCmd = (
+  name: string,
+  label: string,
+  icon: IconName,
+  action: TableAction,
+  aliases: string[] = [],
+  when?: SlashCommand['when'],
+): SlashCommand => cmd({ name, label, group: 'Table', icon, aliases, inline: true, tableOnly: true, when, run: tableAction(action) })
+
+/** Only offered with the caret in a checklist. */
+const checklistCmd = (name: string, label: string, icon: IconName, action: ChecklistAction, aliases: string[] = []): SlashCommand =>
+  cmd({
+    name,
+    label,
+    group: 'Lists',
+    icon,
+    aliases,
+    when: inChecklist,
+    run: ({ editor }, range) => {
+      removeQuery(editor, range).run()
+      checklistCommand(action)(editor.state, editor.view.dispatch)
+    },
+  })
 
 const dayOffset = (days: number) => {
   const d = new Date()
@@ -340,6 +362,11 @@ const BUILT_INS: SlashCommand[] = [
   cmd({ name: 'bulleted', label: 'Bulleted list', group: 'Lists', icon: 'bulleted', aliases: ['bullet', 'ul'], run: listCommand('bulleted') }),
   cmd({ name: 'dashed', label: 'Dashed list', group: 'Lists', icon: 'dashed', aliases: ['dash'], run: listCommand('dashed') }),
   cmd({ name: 'numbered', label: 'Numbered list', group: 'Lists', icon: 'numbered', aliases: ['number', 'ol'], run: listCommand('numbered') }),
+  // Tidying a checklist (only with the caret in one)
+  checklistCmd('movechecked', 'Move checked items to bottom', 'moveChecked', 'moveCheckedToBottom', ['checkedtobottom', 'sortchecked', 'tidy']),
+  checklistCmd('uncheckall', 'Uncheck all', 'uncheckAll', 'uncheckAll', ['untickall', 'resetchecklist']),
+  checklistCmd('checkall', 'Check all', 'checkAll', 'checkAll', ['tickall', 'completeall']),
+  checklistCmd('deletechecked', 'Delete checked items', 'deleteChecked', 'deleteChecked', ['removechecked', 'clearchecked', 'clearcompleted']),
 
   // Insert
   cmd({
@@ -486,6 +513,9 @@ const BUILT_INS: SlashCommand[] = [
   tableCmd('deleterow', 'Delete row', 'deleteRow', 'deleteRow', ['removerow']),
   tableCmd('deletecolumn', 'Delete column', 'deleteCol', 'deleteCol', ['deletecol', 'removecolumn']),
   tableCmd('deletetable', 'Delete table', 'deleteTable', 'deleteTable', ['removetable']),
+  // Not offered in a table with merged rows, which can't be sorted.
+  tableCmd('sortaz', 'Sort column A→Z', 'sortAsc', 'sortAsc', ['sort', 'sortasc', 'ascending'], sortableAt),
+  tableCmd('sortza', 'Sort column Z→A', 'sortDesc', 'sortDesc', ['sortdesc', 'descending', 'reversesort'], sortableAt),
 
   // Date & time
   cmd({

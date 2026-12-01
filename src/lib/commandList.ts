@@ -9,6 +9,8 @@ import { store } from './store.svelte'
 import { backUpAllNotes } from './backup'
 import { templateMenuCentered } from './templateMenus'
 import { openNoteWindow } from './windows'
+import { sortTable } from './tableMenu'
+import { runChecklistAction } from './checklistMenu'
 
 export interface Command {
   id: string
@@ -115,6 +117,12 @@ export function buildCommands(): Command[] {
     { id: 'today', group: 'Editing', label: "Insert Today's Date", keywords: 'date', run: editor((ed) => ed.insertText(formatToday('date'))) },
     { id: 'now', group: 'Editing', label: 'Insert Current Time', keywords: 'time clock', run: editor((ed) => ed.insertText(formatToday('time'))) },
     { id: 'line-break', group: 'Editing', label: 'Line Break in the Same Paragraph', keys: 'Shift+Enter' },
+    { id: 'checked-to-bottom', group: 'Editing', label: 'Move Checked Items to Bottom', keywords: 'checklist todo tidy sort done ticked', run: editor((ed) => runChecklistAction(ed, 'moveCheckedToBottom')) },
+    { id: 'uncheck-all', group: 'Editing', label: 'Uncheck All', keywords: 'checklist todo reset untick clear boxes', run: editor((ed) => runChecklistAction(ed, 'uncheckAll')) },
+    { id: 'check-all', group: 'Editing', label: 'Check All', keywords: 'checklist todo tick done complete boxes', run: editor((ed) => runChecklistAction(ed, 'checkAll')) },
+    { id: 'delete-checked', group: 'Editing', label: 'Delete Checked Items', keywords: 'checklist todo remove done completed ticked', run: editor((ed) => runChecklistAction(ed, 'deleteChecked')) },
+    { id: 'sort-table-az', group: 'Editing', label: 'Sort Table Column A→Z', keywords: 'table rows order ascending alphabetical', run: editor((ed) => sortTable(ed, 'sortAsc')) },
+    { id: 'sort-table-za', group: 'Editing', label: 'Sort Table Column Z→A', keywords: 'table rows order descending reverse alphabetical', run: editor((ed) => sortTable(ed, 'sortDesc')) },
     // Formatting
     { id: 'bold', group: 'Formatting', label: 'Bold', keys: 'Mod+B', run: editor((ed) => ed.toggleMark('bold')) },
     { id: 'italic', group: 'Formatting', label: 'Italic', keys: 'Mod+I', run: editor((ed) => ed.toggleMark('italic')) },

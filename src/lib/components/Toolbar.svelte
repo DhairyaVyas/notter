@@ -50,7 +50,7 @@
     }
   }
 
-  /** In a table: its menu (add/delete rows and columns); elsewhere: a new 3×3 table. */
+  /** In a table: its menu (add/delete/sort rows and columns); elsewhere: a new 3×3 table. */
   function tableButton(e: MouseEvent) {
     if (!editor) return
     if (!active?.table) {
@@ -95,7 +95,7 @@
     onclick={tableButton}
     aria-label={active?.table ? 'Table options' : 'Insert table'}
     aria-haspopup={active?.table ? 'menu' : undefined}
-    title={active?.table ? 'Table: add or delete rows and columns' : 'Table'}><Icon name="table" /></button>
+    title={active?.table ? 'Table: add, delete or sort rows and columns' : 'Table'}><Icon name="table" /></button>
   <button class="icon-btn" class:active={active?.link} onclick={onlink} aria-label="Link" title="Link"><Icon name="link" /></button>
   <button class="icon-btn" onclick={onimage} aria-label="Insert image" title="Image"><Icon name="image" /></button>
   {#if !compact}

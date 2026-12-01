@@ -244,6 +244,8 @@ describe('when the menu opens', () => {
       'Delete row',
       'Delete column',
       'Delete table',
+      'Sort column A→Z',
+      'Sort column Z→A',
       'Today',
       'Pick a date…',
       'Current time',
