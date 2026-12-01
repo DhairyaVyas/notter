@@ -77,6 +77,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Sort a table by a column, A→Z or Z→A (table button, right-click, `/sortaz`, `/sortza`) | 0.5 | ✅ | ✅ | ✅ | ✅ table button |
 | Tidy a checklist: move checked items to the bottom, uncheck all, check all, delete checked items (••• menu, `/movechecked`, `/uncheckall`, …) | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Resize pictures and sketches by dragging a corner; the size is saved in the note | 0.5 | ✅ | ✅ | ✅ | ✅ |
+| Home-screen widgets: a notes list (pinned, recent or one folder) and quick buttons | 0.5 | — | — | — | ✅ |
 
 ---
 
@@ -287,6 +288,14 @@ the tray. (On Linux the tray needs `libayatana-appindicator3`, which most deskto
   what's inside attached CSV and TSV files (the first 2 MB of each), showing the matching row; locked notes are
   left out.
 - **Several notes at once:** Ctrl/⌘-click or Shift-click notes in the list, then move, pin or delete them together.
+- **Home-screen widgets (Android):** touch and hold an empty spot on the home screen → **Widgets** → **Notter**.
+  - **Notes list:** pick what it shows when you add it: **Pinned**, **Recent** or one folder. Tap a note to
+    open it, **+** for a new note (in that folder), or the list's name to show something else. It can be made
+    bigger or smaller. Locked notes show only their title.
+  - **Quick buttons:** **New note**, **Today** (today's note), **Last note** (the one you edited last) and
+    **Search**.
+
+  The widgets update a moment after you change a note, and keep working while Notter is closed.
 - **A note in its own window:** double-click a note in the list, or right-click it (or its ••• menu) → **Open in
   New Window**. **Open Side by Side** puts the main window on the left half of the screen and the note on the right,
   so you can read one note while writing another. Each note gets one window; opening it again brings that window to

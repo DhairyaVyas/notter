@@ -14,6 +14,7 @@ mod smart;
 mod state;
 mod sync;
 mod webaddons;
+mod widgets;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -215,6 +216,9 @@ pub fn run() {
             reminders::reminder_permission,
             reminders::open_notification_settings,
             reminders::take_reminder_tap,
+            widgets::widgets_update,
+            widgets::widget_sources,
+            widgets::take_widget_action,
         ])
         .build(tauri::generate_context!())
         .expect("error while starting the app")

@@ -14,6 +14,8 @@ class MainActivity : TauriActivity() {
       ShareInbox.offer(intent)
       // Opened by tapping a reminder notification.
       ReminderAlarms.offer(intent)
+      // Opened from a home-screen widget.
+      NotterWidgets.offer(intent)
     }
   }
 
@@ -23,6 +25,7 @@ class MainActivity : TauriActivity() {
     setIntent(intent)
     ShareInbox.offer(intent)
     ReminderAlarms.offer(intent)
+    NotterWidgets.offer(intent)
     super.onNewIntent(intent)
   }
 }

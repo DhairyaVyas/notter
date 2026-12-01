@@ -8,6 +8,7 @@
   import { watchShares } from './lib/receiveShare'
   import { copyAsMarkdown } from './lib/share'
   import { watchReminderTaps } from './lib/reminderTaps'
+  import { watchWidgets } from './lib/widgets.svelte'
   import CommandPalette from './lib/components/CommandPalette.svelte'
   import HistoryPanel from './lib/components/HistoryPanel.svelte'
   import CsvViewer from './lib/components/CsvViewer.svelte'
@@ -36,6 +37,8 @@
     let unwatchShares: (() => void) | undefined
     // A clicked reminder notification opens its note.
     let unwatchTaps: (() => void) | undefined
+    // Android: home-screen widgets.
+    let unwatchWidgets: (() => void) | undefined
     store
       .init()
       .then(() => {
@@ -43,6 +46,7 @@
         if (store.solo) return
         unwatchShares = watchShares()
         unwatchTaps = watchReminderTaps()
+        unwatchWidgets = watchWidgets()
       })
       .catch((e) => (failed = String(e)))
       .finally(async () => {
@@ -90,6 +94,7 @@
       unlistenClose?.()
       unwatchShares?.()
       unwatchTaps?.()
+      unwatchWidgets?.()
     }
   })
 

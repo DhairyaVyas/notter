@@ -303,6 +303,25 @@ export interface NotificationPermission {
 export const OPEN_NOTE_EVENT = 'open-note'
 /** Android: a reminder notification was tapped while Notter runs (call `api.takeReminderTap`). */
 export const REMINDER_TAP_EVENT = 'reminder-tapped'
+/** Android: a home-screen widget was tapped while Notter runs (call `api.takeWidgetAction`). */
+export const WIDGET_TAP_EVENT = 'widget-tapped'
+/** Android: a notes list widget now shows another folder (send the widgets their notes again). */
+export const WIDGETS_CHANGED_EVENT = 'widgets-changed'
+
+/** Android: which notes the home-screen widgets need. */
+export interface WidgetSources {
+  /** A notes list widget is on the home screen. */
+  lists: boolean
+  /** Folders shown by notes list widgets. */
+  folders: string[]
+}
+
+/** Android: what a tapped widget asked for. */
+export interface WidgetAction {
+  what: 'new' | 'today' | 'last' | 'search' | 'open'
+  note?: string | null
+  folder?: string | null
+}
 
 /** The Quick Note shortcut (desktop), for Settings. */
 export interface CaptureStatus {
@@ -500,6 +519,12 @@ export const api = {
   openNotificationSettings: () => call<void>('open_notification_settings'),
   /** Android: the note of the reminder notification tapped since the last call. */
   takeReminderTap: () => call<string | null>('take_reminder_tap'),
+  /** Android: hands the home-screen widgets what their lists show (JSON). */
+  widgetsUpdate: (data: string) => call<void>('widgets_update', { data }),
+  /** Android: which notes the home-screen widgets need. */
+  widgetSources: () => call<WidgetSources>('widget_sources'),
+  /** Android: the widget tap since the last call, if any. */
+  takeWidgetAction: () => call<WidgetAction | null>('take_widget_action'),
   // Keep running in the tray (desktop).
   backgroundStatus: () => call<BackgroundStatus>('background_status'),
   /** After the main window was asked to close and the open note is saved: quits,

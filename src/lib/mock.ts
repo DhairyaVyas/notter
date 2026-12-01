@@ -803,6 +803,10 @@ const reminderHandlers: Record<string, (a: Args) => unknown> = {
   reminder_permission: (): NotificationPermission => ({ granted: true, canOpenSettings: false }),
   open_notification_settings: () => undefined,
   take_reminder_tap: (): string | null => null,
+  // Android home-screen widgets: none in the browser.
+  widgets_update: () => undefined,
+  widget_sources: () => ({ lists: false, folders: [] }),
+  take_widget_action: () => null,
 }
 Object.assign(handlers, reminderHandlers)
 

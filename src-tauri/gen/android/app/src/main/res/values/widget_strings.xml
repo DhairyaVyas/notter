@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_list_name">Notes list</string>
+    <string name="widget_list_description">Your pinned notes, recent notes or one folder</string>
+    <string name="widget_quick_name">Quick buttons</string>
+    <string name="widget_quick_description">New note, today\'s note, last note and search</string>
+    <string name="widget_pinned">Pinned</string>
+    <string name="widget_recent">Recent</string>
+    <string name="widget_choose">Show in this widget</string>
+    <string name="widget_yesterday">Yesterday</string>
+    <string name="widget_new_note">New Note</string>
+    <string name="widget_locked">Locked</string>
+    <string name="widget_no_text">No additional text</string>
+    <string name="widget_no_pinned">No pinned notes yet.\nPin a note in Notter to see it here.</string>
+    <string name="widget_no_notes">No notes here yet.</string>
+    <string name="widget_open_app">Open Notter once to show your notes here.</string>
+    <string name="widget_add">New note</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_last">Last note</string>
+    <string name="widget_search">Search</string>
+</resources>

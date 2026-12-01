@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home-screen widgets (Widgets.kt): Notter's warm paper colours; dark ones in values-night. -->
+<resources>
+    <color name="widget_bg">#FFFFFAF4</color>
+    <color name="widget_text">#FF2A2522</color>
+    <color name="widget_muted">#FF7D736B</color>
+    <color name="widget_line">#FFEEE3D8</color>
+    <color name="widget_chip">#FFFBEEE2</color>
+    <color name="widget_accent">#FFD9772B</color>
+</resources>

@@ -3,4 +3,13 @@
     <style name="Theme.notter" parent="Theme.Material3.DayNight.NoActionBar">
         <!-- Customize your theme here. -->
     </style>
+
+    <!-- The widget's "Show in this widget" choice: only its dialog shows, over the home screen. -->
+    <style name="Theme.notter.WidgetConfig" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="colorPrimary">@color/widget_accent</item>
+    </style>
 </resources>

@@ -58,6 +58,11 @@ class ScheduleRemindersArgs {
 }
 
 @InvokeArg
+class UpdateWidgetsArgs {
+    var data: String = ""
+}
+
+@InvokeArg
 class NotificationPermissionArgs {
     var request: Boolean = false
 }
@@ -144,6 +149,42 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
     override fun onNewIntent(intent: Intent) {
         if (ShareInbox.hasPending()) trigger("share", JSObject())
         if (ReminderAlarms.hasTapped()) trigger("reminder", JSObject())
+        if (NotterWidgets.hasPending()) trigger("widget", JSObject())
+    }
+
+    override fun load(webView: android.webkit.WebView) {
+        // A notes list widget was set to show another folder while Notter runs: ask for its notes.
+        NotterWidgets.onSourcesChanged = { trigger("widgets", JSObject()) }
+    }
+
+    /** What the notes list widgets show (JSON from the app, see Widgets.kt). */
+    @Command
+    fun updateWidgets(invoke: Invoke) {
+        val args = invoke.parseArgs(UpdateWidgetsArgs::class.java)
+        NotterWidgets.saveData(activity.applicationContext, args.data)
+        invoke.resolve()
+    }
+
+    /** `{ lists, folders }`: a notes list widget is on the home screen, and the folders they show. */
+    @Command
+    fun widgetSources(invoke: Invoke) {
+        val (lists, folders) = NotterWidgets.sources(activity.applicationContext)
+        val ret = JSObject()
+        ret.put("lists", lists)
+        ret.put("folders", JSArray(folders))
+        invoke.resolve(ret)
+    }
+
+    /** The widget tap since the last call: `{ what, note?, folder? }` (none: no `what`). */
+    @Command
+    fun takeWidgetAction(invoke: Invoke) {
+        val ret = JSObject()
+        NotterWidgets.take()?.let {
+            ret.put("what", it.what)
+            it.note?.let { n -> ret.put("note", n) }
+            it.folder?.let { f -> ret.put("folder", f) }
+        }
+        invoke.resolve(ret)
     }
 
     /** The reminders coming up (they replace the ones handed over before). */
