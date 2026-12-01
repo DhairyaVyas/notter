@@ -72,6 +72,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Reminder notifications | 0.4 | ✅ while Notter runs (also in the tray) | ✅ while Notter runs (also in the menu bar) | ✅ while Notter runs | ✅ also when Notter is closed |
 | Countdowns (`/countdown`, `⏳ 2026-12-25` shows "in 26 days") | 0.4 | ✅ | ✅ | ✅ | ✅ |
 | Sort a table by a column, A→Z or Z→A (table button, right-click, `/sortaz`, `/sortza`) | 0.5 | ✅ | ✅ | ✅ | ✅ table button |
+| Tidy a checklist: move checked items to the bottom, uncheck all, check all, delete checked items (••• menu, `/movechecked`, `/uncheckall`, …) | 0.5 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -165,6 +166,12 @@ Download the file for your system from the **Releases** page of this repository.
   Numbers sort by value (9 before 10), capitals and accents don't matter, and empty cells go last. Rows that are
   equal keep their order: to sort by Category and, inside each category, by Place, sort by Place first and then by
   Category. Ctrl+Z (Mac: ⌘Z) puts the old order back.
+- **Tidy a checklist:** with the cursor anywhere in a checklist, open the note's ••• menu for **Move Checked Items to
+  Bottom**, **Uncheck All**, **Check All** and **Delete Checked Items** (or type `/movechecked`, `/uncheckall`,
+  `/checkall` or `/deletechecked` on an item). They work on the whole checklist, indented sub-items included. A
+  sub-item always stays under its item: it moves with it, and is deleted with it. Moving keeps the order within the
+  unchecked items and within the checked ones, at every level. Uncheck All is handy for a packing list you use
+  again; a reminder (⏰) on a line that is unticked again comes back on. Ctrl+Z (Mac: ⌘Z) undoes any of them.
 - **Outline:** the list icon at the top of a note shows its headings on the left or right (Settings → Editor).
 - **Fold a section:** point at a Title, Heading or Subheading and click the small arrow to its left (on a phone the
   arrow is always there: tap it). Everything up to the next heading of the same size folds away; click again to

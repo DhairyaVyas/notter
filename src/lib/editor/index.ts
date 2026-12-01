@@ -31,6 +31,7 @@ import {
   type ListType,
 } from './commands'
 import { createExtensions } from './extensions'
+import { checklistCommand, checklistInfo, type ChecklistAction, type ChecklistInfo } from './checklists'
 import { activeColors, applyColor, clearColors, openColorPalette } from './colors'
 import { createFolding, foldKeysOf, reveal, setFoldKeys, toggleFoldAtCaret } from './folding'
 import { closePopup } from './popup'
@@ -62,6 +63,7 @@ export type { FilledTemplate, TemplateCaret, TemplateOptions } from './template'
 export type { SlashCommandInfo, SlashGroup, SlashOptions, Snippet } from './slash'
 export type { OutlineItem } from './outline'
 export type { TableAction, TableInfo } from './tables'
+export type { ChecklistAction, ChecklistInfo } from './checklists'
 export type { SelectAllMode } from './selectall'
 export type { NoteLinkOptions, NoteSuggestion } from './notelinks'
 // Keys for matching note titles and tags exactly like the core does
@@ -167,6 +169,20 @@ export interface NotterEditor {
   tableAction(action: TableAction): boolean
   /** For a right-click at (x, y): if it's in a table cell, puts the caret there and returns true. */
   selectCellAt(x: number, y: number): boolean
+  /**
+   * The checklist holding the caret (the outermost one, sub-items included):
+   * how many items and how many are ticked; null when the caret isn't in one.
+   */
+  checklistInfo(): ChecklistInfo | null
+  /**
+   * Tidies the checklist holding the caret (the outermost one): 'moveCheckedToBottom'
+   * (unchecked items first, each group in its order; sub-items move with their
+   * item, nested checklists are tidied too), 'uncheckAll', 'checkAll' or
+   * 'deleteChecked' (an item's sub-items go with it). One undo step; nothing
+   * changes when there's nothing to do. False when the caret isn't in a
+   * checklist or the note is read-only.
+   */
+  checklistAction(action: ChecklistAction): boolean
   /** null removes the link. */
   setLink(href: string | null): void
   /** `alt`: the picture's description (e.g. "Sketch"). */
@@ -442,6 +458,13 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       return done
     },
     selectCellAt: (x, y) => selectCellAt(editor.view, x, y),
+    checklistInfo: () => checklistInfo(editor.state),
+    checklistAction: (action) => {
+      if (!editor.isEditable) return false
+      const done = checklistCommand(action)(editor.state, editor.view.dispatch)
+      editor.view.focus()
+      return done
+    },
     setLink: (href) => {
       const chain = editor.chain().focus()
       if (!href) {

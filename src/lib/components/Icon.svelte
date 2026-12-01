@@ -22,6 +22,8 @@
     check: 'M5 12.5l4.5 4.5L19 7.5',
     checklist: 'M4 6.5l1.5 1.5L8.5 5M4 12.5l1.5 1.5 3-3M4 18.5l1.5 1.5 3-3M12 7h8M12 13h8M12 19h8',
     'list-bullet': 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+    'checked-down': 'M4 7h8M4 12h8M4 17.5l1.5 1.5 3-3M17.5 4v15M14.5 16l3 3 3-3',
+    'uncheck-all': 'M4 5h4v4H4ZM4 11h4v4H4ZM4 17h4v4H4ZM12 7h8M12 13h8M12 19h8',
     'list-dash': 'M9 6h11M9 12h11M9 18h11M3.5 6h3M3.5 12h3M3.5 18h3',
     'list-number': 'M10 6h10M10 12h10M10 18h10M4 4.5h1.5v4M4 8.5h3M4 14.2c0-.9 3-.9 3 .5 0 1-3 1.6-3 3.3h3',
     table: 'M4 5h16v14H4ZM4 10h16M4 15h16M10 5v14',

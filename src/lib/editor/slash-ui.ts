@@ -26,6 +26,12 @@ const ICONS = {
   bulleted: `<path d="M9.5 6h11M9.5 12h11M9.5 18h11"/>${dot(4.75, 6, 1.4)}${dot(4.75, 12, 1.4)}${dot(4.75, 18, 1.4)}`,
   dashed: '<path d="M3 6h5M3 12h5M3 18h5M11 6h9.5M11 12h9.5M11 18h9.5"/>',
   numbered: '<path d="M11 6.5h9.5M11 17h9.5M4.6 5l1.9-1.2v5.7M4.3 14.9a1.8 1.8 0 1 1 3 1.3L4.3 19.5h3.4"/>',
+  moveChecked:
+    '<circle cx="6.5" cy="7" r="3"/><circle cx="6.5" cy="17" r="3"/><path d="M5.1 17.1l1 1 1.9-2.1M12.5 7h4.5M12.5 17h4.5M20 4.5v15M17.5 17l2.5 2.5 2.5-2.5"/>',
+  uncheckAll: '<circle cx="6.5" cy="7" r="3"/><circle cx="6.5" cy="17" r="3"/><path d="M12.5 7h8M12.5 17h8"/>',
+  checkAll:
+    '<circle cx="6.5" cy="7" r="3"/><path d="M5.1 7.1l1 1 1.9-2.1"/><circle cx="6.5" cy="17" r="3"/><path d="M5.1 17.1l1 1 1.9-2.1M12.5 7h8M12.5 17h8"/>',
+  deleteChecked: '<circle cx="7" cy="12" r="3.5"/><path d="M5.4 12.1l1.1 1.1 2.1-2.3M13.5 9l6 6M19.5 9l-6 6"/>',
   table: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M10 10v9"/>',
   rowBelow: '<rect x="4" y="4" width="16" height="9" rx="2"/><path d="M4 8.5h16M12 15.5v5M9.5 18h5"/>',
   rowAbove: '<rect x="4" y="11" width="16" height="9" rx="2"/><path d="M4 15.5h16M12 3.5v5M9.5 6h5"/>',
