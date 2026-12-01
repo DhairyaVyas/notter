@@ -1,5 +1,7 @@
 // Case- and accent-insensitive matching helpers (same folding as the Rust search).
 
+import { withoutImageSize } from './editor/markdown/imagesize'
+
 /** "Café" -> "cafe" */
 export function fold(s: string): string {
   return s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
@@ -76,7 +78,7 @@ export function markdownToPlain(md: string): string {
         `${s}${t[0].toUpperCase()}${t.slice(1).toLowerCase()}${title ? `: ${title}` : ''}`,
       )
     l = l
-      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) => withoutImageSize(alt)) // "Cat|300": no size
       .replace(/\[([^\]]+)\]\(<?([^)\s>]+)>?[^)]*\)/g, (_m, t: string, u: string) => (t === u ? t : `${t} (${u})`))
       .replace(/<\/?u>/g, '')
       .replace(/<mark(?:\s[^>]*)?>|<\/mark>|<span style="[^"]*">|<\/span>/g, '')

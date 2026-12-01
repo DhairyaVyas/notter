@@ -342,7 +342,14 @@ pub fn strip_inline(s: &str) -> String {
                     && chars.get(close + 1) == Some(&'(')
                     && let Some(end) = find_from(&chars, close + 2, ')')
                 {
-                    out.extend(&chars[i + 1..close]);
+                    let text = &chars[i + 1..close];
+                    // An image's size ("![Cat|300](…)") is not text.
+                    let image = i > 0 && chars[i - 1] == '!';
+                    out.extend(if image {
+                        without_image_size(text)
+                    } else {
+                        text
+                    });
                     i = end + 1;
                     continue;
                 }
@@ -453,6 +460,34 @@ pub fn strip_inline(s: &str) -> String {
         }
     }
     collapse_ws(&out)
+}
+
+/// An image's description without the width the app saves after it, the way
+/// Obsidian writes it: "Cat|300" or "Cat|300x200" -> "Cat" (in a table the
+/// "|" is written "\|"). Any other "|" stays.
+fn without_image_size(alt: &[char]) -> &[char] {
+    let mut end = alt.len();
+    let digits = |end: usize| {
+        alt[..end]
+            .iter()
+            .rev()
+            .take_while(|c| c.is_ascii_digit())
+            .count()
+    };
+    // "x200": a height (optional).
+    let n = digits(end);
+    if n > 0 && n <= 5 && end > n && alt[end - n - 1] == 'x' {
+        end -= n + 1;
+    }
+    let n = digits(end);
+    if n == 0 || n > 5 || end == n || alt[end - n] == '0' || alt[end - n - 1] != '|' {
+        return alt;
+    }
+    end -= n + 1;
+    if end > 0 && alt[end - 1] == '\\' {
+        end -= 1;
+    }
+    &alt[..end]
 }
 
 /// A numeric character reference at the start of `chars` ("&#32;", "&#x1F600;"):
@@ -711,6 +746,30 @@ mod tests {
             "# Title\n\n* **one**\n- two\n1. three\n> quote\n\n![cat](_attachments/c.png)",
         );
         assert_eq!(t, "Title\none\ntwo\nthree\nquote\ncat\n");
+    }
+
+    #[test]
+    fn image_sizes_are_not_text() {
+        // A resized picture: "![Cat|300](…)" (Obsidian's way of writing a width).
+        let body = "# Pets\n\n![Cat|300](_attachments/c.png) and ![Dog|120x80](d.png)\n\n| a |\n| --- |\n| ![Sketch\\|250](s.svg) |\n";
+        assert_eq!(plain_text(body), "Pets\nCat and Dog\na\nSketch\n");
+        assert_eq!(derive_preview(body), "Cat and Dog a Sketch");
+        assert_eq!(derive_title("![Sketch|400](_attachments/s.svg)"), "Sketch");
+        assert_eq!(derive_title("![|400](_attachments/s.svg)"), "");
+        // Other "|" in a description stay.
+        assert_eq!(strip_inline("![a|b](x.png)"), "a|b");
+        assert_eq!(strip_inline("![Score|0](x.png)"), "Score|0");
+        assert_eq!(strip_inline("![v|123456](x.png)"), "v|123456");
+        assert_eq!(strip_inline("![Catx200](x.png)"), "Catx200");
+        // Links aren't images: their text is kept as written.
+        assert_eq!(strip_inline("[Cat|300](x.png)"), "Cat|300");
+        // Still an image, still a has:image note, and its file is still found
+        // (e.g. for a folder's zip).
+        assert_eq!(flags("![Cat|300](_attachments/c.png)"), HAS_IMAGE);
+        assert_eq!(
+            crate::csvtext::link_destinations(body),
+            vec!["_attachments/c.png", "d.png", "s.svg"]
+        );
     }
 
     #[test]

@@ -76,6 +76,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Open a note in its own window, or two notes side by side (double-click a note) | 0.5 | ✅ | ✅ | ✅ | — (one screen at a time) |
 | Sort a table by a column, A→Z or Z→A (table button, right-click, `/sortaz`, `/sortza`) | 0.5 | ✅ | ✅ | ✅ | ✅ table button |
 | Tidy a checklist: move checked items to the bottom, uncheck all, check all, delete checked items (••• menu, `/movechecked`, `/uncheckall`, …) | 0.5 | ✅ | ✅ | ✅ | ✅ |
+| Resize pictures and sketches by dragging a corner; the size is saved in the note | 0.5 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -272,6 +273,11 @@ You can turn this off in Settings → General, and turn on **Open Notter when yo
 the tray. (On Linux the tray needs `libayatana-appindicator3`, which most desktops have.)
 
 ### More
+- **Resize pictures:** point at a picture (or click or tap it) and drag the small dot at its bottom-right or
+  bottom-left corner. It keeps its shape, and can't get smaller than a fingertip or wider than the text. Undo puts
+  the old size back; double-click (or double-tap) the dot for the picture's own size. Sketches resize the same way.
+  The size is saved in the note the way Obsidian writes it, `![Cat|300](…)` (300 pixels wide); other apps still
+  show the picture.
 - **Attach files:** drop any file (PDF, document…) into a note, or ••• → Attach File. It shows as a small chip:
   click (or tap) it to open the file in its usual app; Backspace removes it.
 - **CSV files (spreadsheets):** drop a CSV file into a note, attach it, or type `/csv` (or Ctrl/⌘+/ → Import
@@ -338,7 +344,8 @@ pinned: false
 - [x] Coffee
 ```
 
-- Images go in `_attachments` and are linked with normal relative Markdown links.
+- Images go in `_attachments` and are linked with normal relative Markdown links. A resized picture has its
+  width after a `|` in its description: `![Cat|300](../_attachments/cat.png)`.
 - Deleted notes are moved to the hidden `.trash` folder.
 - If another program (a text editor, an AI tool) changes or adds files, Notter notices within a second.
 - The search index and settings are kept separately in the app's own data folder and are rebuilt automatically.

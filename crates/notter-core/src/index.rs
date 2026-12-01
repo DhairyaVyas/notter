@@ -22,7 +22,8 @@ use crate::reminders::{NoteReminder, Reminder};
 //    the index, so existing notes are indexed again once.
 // 6: reminders (note_reminders), and the has:reminder flag.
 // 7: titles, previews and search text decode "&#32;"-style character references.
-const SCHEMA_VERSION: &str = "7";
+// 8: picture sizes (`![Cat|300](…)`) are left out of titles, previews and search text.
+const SCHEMA_VERSION: &str = "8";
 
 pub struct Index {
     conn: Connection,

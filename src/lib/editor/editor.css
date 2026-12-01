@@ -251,15 +251,78 @@
 
 /* --------------------------------------------------------------- images */
 
+/* A picture and its resize handles (images.ts). Never wider than the text. */
+.notter-editor .note-image-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+  line-height: 0;
+}
 .notter-editor img.note-image {
   max-width: 100%;
   height: auto;
   vertical-align: bottom;
   border-radius: 6px;
 }
-.notter-editor img.ProseMirror-selectednode {
+.notter-editor .ProseMirror-selectednode > img.note-image {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+.notter-editor .note-image-handle {
+  position: absolute;
+  bottom: 6px;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: var(--bg, #fff);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: opacity 0.12s;
+}
+/* A bigger area to grab than the dot itself. */
+.notter-editor .note-image-handle::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+.notter-editor .note-image-handle.is-right {
+  right: 6px;
+  cursor: nwse-resize;
+}
+.notter-editor .note-image-handle.is-left {
+  left: 6px;
+  cursor: nesw-resize;
+}
+.notter-editor .note-image-wrap:hover > .note-image-handle,
+.notter-editor .note-image-wrap.ProseMirror-selectednode > .note-image-handle,
+.notter-editor .note-image-wrap.is-resizing > .note-image-handle {
+  opacity: 1;
+  pointer-events: auto;
+}
+.notter-editor[contenteditable='false'] .note-image-handle {
+  display: none;
+}
+@media (pointer: coarse) {
+  .notter-editor .note-image-handle {
+    width: 20px;
+    height: 20px;
+  }
+  .notter-editor .note-image-handle::before {
+    inset: -12px;
+  }
+}
+@media print {
+  .notter-editor .note-image-handle {
+    display: none !important;
+  }
 }
 
 /* Raw HTML kept verbatim from the file. */

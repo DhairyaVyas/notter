@@ -1,7 +1,7 @@
 // Sharing one note: copy it, save it as a file, print it, or (Android) send it
 // to another app through the share sheet.
 
-import { marked } from 'marked'
+import { htmlMarked } from './editor/markdown/imagesize'
 import { api, call, isTauri } from './api'
 import { store, type MenuItem } from './store.svelte'
 import { markdownToPlain } from './text'
@@ -39,7 +39,7 @@ function escapeHtml(s: string): string {
 }
 
 export function noteHtml(title: string, body: string): string {
-  const html = marked.parse(body, { gfm: true, async: false }) as string
+  const html = htmlMarked.parse(body, { gfm: true, async: false }) as string
   return `<!doctype html>
 <html lang="en">
 <head>
