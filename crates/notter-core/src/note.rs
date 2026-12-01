@@ -329,6 +329,12 @@ pub fn strip_line(line: &str) -> String {
 pub fn strip_inline(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let chars: Vec<char> = s.chars().collect();
+    // Where the next `]`, `)`, `>` and `-->` are (each searched for once per
+    // stretch of text, not once per `[` or `<`).
+    let mut next_bracket = Seek::new(&chars, &[']']);
+    let mut next_paren = Seek::new(&chars, &[')']);
+    let mut next_angle = Seek::new(&chars, &['>']);
+    let mut next_comment_end = Seek::new(&chars, &['-', '-', '>']);
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -338,9 +344,9 @@ pub fn strip_inline(s: &str) -> String {
             }
             '[' => {
                 // [text](url) -> text
-                if let Some(close) = find_from(&chars, i + 1, ']')
+                if let Some(close) = next_bracket.at_or_after(i + 1)
                     && chars.get(close + 1) == Some(&'(')
-                    && let Some(end) = find_from(&chars, close + 2, ')')
+                    && let Some(end) = next_paren.at_or_after(close + 2)
                 {
                     let text = &chars[i + 1..close];
                     // An image's size ("![Cat|300](…)") is not text.
@@ -368,9 +374,7 @@ pub fn strip_inline(s: &str) -> String {
             }
             '<' if chars[i + 1..].starts_with(&['!', '-', '-']) => {
                 // An HTML comment (e.g. the "<!-- column -->" between columns) is not text.
-                match (i + 4..chars.len().saturating_sub(2))
-                    .find(|&j| chars[j..].starts_with(&['-', '-', '>']))
-                {
+                match next_comment_end.at_or_after(i + 4) {
                     Some(j) => i = j + 3,
                     None => {
                         out.push(c);
@@ -382,22 +386,11 @@ pub fn strip_inline(s: &str) -> String {
                 // Drop simple tags like <u>, </u>, <br>, <br/>, and the tags of
                 // highlights, coloured text and columns (<mark style="…">,
                 // <span style="…">, <div class="columns">).
-                if let Some(end) = find_from(&chars, i + 1, '>') {
-                    let inner: String = chars[i + 1..end].iter().collect();
-                    let tag = inner.trim_start_matches('/').trim_end_matches('/').trim();
-                    let name: String = tag
-                        .chars()
-                        .take_while(|c| c.is_ascii_alphanumeric())
-                        .collect();
-                    let simple = !tag.is_empty()
-                        && tag.len() <= 10
-                        && tag.chars().all(|c| c.is_ascii_alphanumeric());
-                    let styled = matches!(name.as_str(), "mark" | "span" | "div")
-                        && tag[name.len()..].starts_with(char::is_whitespace);
-                    if simple || styled {
-                        i = end + 1;
-                        continue;
-                    }
+                if let Some(end) = next_angle.at_or_after(i + 1)
+                    && is_dropped_tag(&chars[i + 1..end])
+                {
+                    i = end + 1;
+                    continue;
                 }
                 out.push(c);
                 i += 1;
@@ -512,12 +505,67 @@ fn numeric_reference(chars: &[char]) -> Option<(char, usize)> {
     Some((ch, start + digits + 1))
 }
 
-fn find_from(chars: &[char], start: usize, target: char) -> Option<usize> {
-    chars
-        .iter()
-        .skip(start)
-        .position(|&c| c == target)
-        .map(|p| p + start)
+/// Whether [`strip_inline`] drops the tag `<inner>`: a simple tag (`u`, `/u`,
+/// `br/`, `br /`: up to 10 letters and digits) or the opening tag of a
+/// highlight, coloured text or columns (`mark style="…"`, `span …`, `div …`).
+/// Only the start of `inner` is read (it stops at the first character that
+/// can't belong there, such as another `<`), so a line full of `<` stays fast.
+fn is_dropped_tag(inner: &[char]) -> bool {
+    let skip = |mut k: usize, wanted: fn(char) -> bool| {
+        while inner.get(k).is_some_and(|&c| wanted(c)) {
+            k += 1;
+        }
+        k
+    };
+    // "/" (a closing tag) and spaces, then the name.
+    let start = skip(skip(0, |c| c == '/'), char::is_whitespace);
+    let end = skip(start, |c| c.is_ascii_alphanumeric());
+    let name = &inner[start..end];
+    if name.is_empty() {
+        return false;
+    }
+    let styled = matches!(
+        name,
+        ['m', 'a', 'r', 'k'] | ['s', 'p', 'a', 'n'] | ['d', 'i', 'v']
+    );
+    if styled && inner.get(end).is_some_and(|c| c.is_whitespace()) {
+        return true;
+    }
+    // A simple tag: only spaces, then "/", may follow the name.
+    name.len() <= 10 && skip(skip(end, char::is_whitespace), |c| c == '/') == inner.len()
+}
+
+/// Finds where `pat` next occurs in `chars`, at or after a position. The
+/// positions asked about only move forward, so a match is reused until it is
+/// passed, and "none left" is remembered: a line of thousands of `[` without
+/// a `]` is scanned once, not once per `[`.
+struct Seek<'a> {
+    chars: &'a [char],
+    pat: &'a [char],
+    /// The last search: where it started and what it found.
+    last: Option<(usize, Option<usize>)>,
+}
+
+impl<'a> Seek<'a> {
+    fn new(chars: &'a [char], pat: &'a [char]) -> Self {
+        Seek {
+            chars,
+            pat,
+            last: None,
+        }
+    }
+
+    fn at_or_after(&mut self, start: usize) -> Option<usize> {
+        if let Some((from, found)) = self.last
+            && from <= start
+            && found.is_none_or(|at| at >= start)
+        {
+            return found;
+        }
+        let found = (start..self.chars.len()).find(|&j| self.chars[j..].starts_with(self.pat));
+        self.last = Some((start, found));
+        found
+    }
 }
 
 fn collapse_ws(s: &str) -> String {
@@ -770,6 +818,32 @@ mod tests {
             crate::csvtext::link_destinations(body),
             vec!["_attachments/c.png", "d.png", "s.svg"]
         );
+    }
+
+    #[test]
+    fn tags_links_and_comments_in_plain_text() {
+        // Which tags are dropped (simple ones, and the opening tags of
+        // highlights, coloured text and columns), which links become their text.
+        let cases = [
+            (
+                "<u>Under</u> </ u> <br /> <br/ > < /u> x",
+                "Under <br/ > < /u> x",
+            ),
+            (
+                "<mark style=\"a\">m</mark> <mark>n</mark> <span\tclass=\"c\">s</span> <div>d</div>",
+                "m n s d",
+            ),
+            (
+                "<abcdefghij>ten <abcdefghijk>eleven <a <b> <a href=\"x\">link</a>",
+                "ten <abcdefghijk>eleven <a <a href=\"x\">link",
+            ),
+            ("[a] [b](c) [d [e](f) g] [h](i [j](k)", "[a] b d [e g] h"),
+            ("x <!-- c --> y <!-- open", "x y <!-- open"),
+            ("a < b > c", "a c"),
+        ];
+        for (md, text) in cases {
+            assert_eq!(strip_inline(md), text, "{md:?}");
+        }
     }
 
     #[test]

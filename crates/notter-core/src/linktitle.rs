@@ -28,6 +28,13 @@ const MAX_TITLE: usize = 120;
 /// Most of a page that is read.
 const MAX_BYTES: usize = 512 * 1024;
 const MAX_REDIRECTS: usize = 5;
+/// Longer addresses aren't read for a place name (real ones are far shorter).
+const MAX_URL_BYTES: usize = 8 * 1024;
+/// How many of Google's cookie notices in a row are followed to the address
+/// they pass on.
+const MAX_CONSENT_DEPTH: usize = 3;
+/// The longest name of a character reference decoded (between "&" and ";").
+const MAX_ENTITY: usize = 32;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// A common desktop browser: some sites turn other programs away.
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
@@ -145,6 +152,9 @@ fn build_client() -> reqwest::Result<reqwest::Client> {
     );
     #[allow(unused_mut)]
     let mut builder = reqwest::Client::builder()
+        // Never through a proxy: the proxy would look the name up, past the
+        // check that it's a public address (PublicOnly).
+        .no_proxy()
         .timeout(TIMEOUT)
         .user_agent(USER_AGENT)
         .default_headers(headers)
@@ -435,7 +445,12 @@ fn decode_entities(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let semi = rest[1..].find(';').map(|e| e + 1).filter(|&e| e <= 33);
+        // The ";" ending a reference comes soon: look no further.
+        let semi = rest.as_bytes()[1..]
+            .iter()
+            .take(MAX_ENTITY + 1)
+            .position(|&c| c == b';')
+            .map(|e| e + 1);
         match semi.and_then(|e| entity(&rest[1..e]).map(|c| (c, e))) {
             Some((c, e)) => {
                 out.push(c);
@@ -545,11 +560,23 @@ fn google_domain(host: &str) -> bool {
 /// `/maps/place/<name>/…`, `/maps/search/<query>/…`, `?api=1&query=…` or
 /// `?q=…`. None for other links and for bare coordinates.
 pub fn maps_place_name(url: &Url) -> Option<String> {
+    place_name(url, 0)
+}
+
+/// [`maps_place_name`], `depth` cookie notices in.
+fn place_name(url: &Url, depth: usize) -> Option<String> {
+    if url.as_str().len() > MAX_URL_BYTES {
+        return None;
+    }
     let host = url.host_str()?.to_ascii_lowercase();
-    // Google's cookie notice (in Europe) carries the real address along.
+    // Google's cookie notice (in Europe) carries the real address along
+    // (followed only a few times: a notice for a notice for … isn't real).
     if host.strip_prefix("consent.").is_some_and(google_domain) {
+        if depth >= MAX_CONSENT_DEPTH {
+            return None;
+        }
         let next = url.query_pairs().find(|(k, _)| k == "continue")?.1;
-        return maps_place_name(&Url::parse(&next).ok()?);
+        return place_name(&Url::parse(&next).ok()?, depth + 1);
     }
     if !is_google_maps(url) {
         return None;
