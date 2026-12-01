@@ -158,10 +158,12 @@ fn external_edits_and_deletes_update_reminders() {
     assert_eq!(listed(&l), [row("Trip", "2026-12-20 18:00", "Pack")]);
     assert_eq!(hook.load(Ordering::SeqCst), 1);
 
-    // Another program (or sync) changes the time.
+    // Another program (or sync) changes the time. (One more line, so the file's
+    // size changes too: a rescan skips files whose size and time look the same,
+    // and both writes can land within the same instant.)
     fs::write(
         dir.join("Trip.md"),
-        "---\nid: 01TRIP\ncreated: 2026-01-01T00:00:00Z\nupdated: 2026-01-02T00:00:00Z\npinned: false\n---\n# Trip\n\nPack ⏰ 2026-12-20 19:00\n",
+        "---\nid: 01TRIP\ncreated: 2026-01-01T00:00:00Z\nupdated: 2026-01-02T00:00:00Z\npinned: false\n---\n# Trip\n\nPack ⏰ 2026-12-20 19:00\n\n",
     )
     .unwrap();
     l.rescan().unwrap();
