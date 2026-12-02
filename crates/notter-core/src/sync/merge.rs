@@ -217,6 +217,8 @@ pub fn append_to_title_line(body: &str, suffix: &str) -> String {
 pub fn conflict_copy(text: &str, new_id: &str, device: &str, date: &str) -> String {
     let p = note::parse(text);
     let mut fm = p.fm.clone();
+    // A locked copy keeps the original's encrypted part: record whose it is.
+    crate::lock::mark_copy(&mut fm, &p.body);
     fm.id = Some(new_id.to_string());
     fm.pinned = false;
     let device = if device.trim().is_empty() {

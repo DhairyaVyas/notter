@@ -3,7 +3,7 @@
 //! The folder is the single source of truth. Every change goes to the Markdown
 //! files first; the index is updated afterwards and can always be rebuilt.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -53,6 +53,14 @@ pub struct NoteMeta {
     pub hash: String,
 }
 
+impl NoteMeta {
+    /// A plain conflict copy of a note locked elsewhere, kept out of sync
+    /// until it is locked (see [`lock::hold_copy`]).
+    pub fn held(&self) -> bool {
+        self.flags & lock::HELD_FLAG != 0
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteDoc {
@@ -62,6 +70,10 @@ pub struct NoteDoc {
     pub body: String,
     /// Absolute folder of the note file (to resolve relative image links).
     pub dir: String,
+    /// Locked notes: something to tell the user when it opens (its encrypted
+    /// part was made for another note, see [`lock::Opened::foreign`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 /// What changed during a scan or sync, so the UI can refresh.
@@ -153,6 +165,10 @@ pub struct Library {
     pub(crate) history_scan: Vec<Seen>,
     /// Called when the reminders change (see [`Library::set_reminders_hook`]).
     reminders_hook: Option<RemindersHook>,
+    /// Plain attachments removed because a locked note got an encrypted copy
+    /// (`_attachments/.retired`, loaded when first needed): sync must not
+    /// bring them back. See [`Library::list_attachments`].
+    retired: Option<BTreeSet<String>>,
 }
 
 /// See [`Library::set_reminders_hook`].
@@ -613,6 +629,7 @@ impl Library {
             history: None,
             history_scan: Vec::new(),
             reminders_hook: None,
+            retired: None,
         })
     }
 
@@ -726,6 +743,7 @@ impl Library {
             dir: self.abs(dir_of(&meta.path)).to_string_lossy().into_owned(),
             meta,
             body: parsed.body,
+            warning: None,
         })
     }
 
@@ -911,6 +929,7 @@ impl Library {
             // Changed by another program: keep the version it wrote.
             self.history_seen(&id, &f.path, &k.hash, text);
         }
+        self.unretire_linked(&f.path, &fm, &parsed.body);
         self.index_note(&meta, &fm, &parsed.body)?;
         self.index
             .set_links(&meta, &crate::links::of_note(&fm, &parsed.body))?;
@@ -995,7 +1014,13 @@ impl Library {
             deleted: if in_trash { fm.deleted } else { None },
             math: fm.math,
             locked: fm.locked,
-            flags: if fm.locked { 0 } else { note::flags(body) },
+            flags: if fm.locked {
+                0
+            } else if lock::is_held(fm) {
+                note::flags(body) | lock::HELD_FLAG
+            } else {
+                note::flags(body)
+            },
             mtime,
             size,
             hash: content_hash(text),
@@ -1029,6 +1054,7 @@ impl Library {
         atomic_write(&abs, text.as_bytes())?;
         let md = fs::metadata(&abs)?;
         let meta = self.build_meta(id, path, fm, body, text, mtime_ms(&md), md.len());
+        self.unretire_linked(path, fm, body);
         self.index_note(&meta, fm, body)?;
         self.index
             .set_links(&meta, &crate::links::of_note(fm, body))?;
@@ -1155,11 +1181,13 @@ impl Library {
         let now = now_secs_ms();
         let new_id = ulid::Ulid::generate().to_string();
         let mut fm = parsed.fm.clone();
+        // A locked copy keeps the original's encrypted part: record whose it is.
+        lock::mark_copy(&mut fm, &parsed.body);
         fm.id = Some(new_id.clone());
         fm.created = Some(now);
         fm.updated = Some(now);
         fm.pinned = false;
-        let path = self.choose_path(dir_of(&meta.path), &note::derive_title(&body), None);
+        let path = self.choose_path(dir_of(&meta.path), &lock::title_of(&fm, &body), None);
         self.write_note(&new_id, &path, &fm, &parsed.lead, &body)
     }
 
@@ -1503,22 +1531,19 @@ impl Library {
     // -- attachments ---------------------------------------------------------
 
     /// Saves an image/file into `_attachments` and returns the relative link to
-    /// use inside the note (e.g. `../_attachments/01J….png`).
+    /// use inside the note (e.g. `../_attachments/01J….png`). For a locked note
+    /// the file is stored encrypted (`01j….locked`) and the link carries its
+    /// key (see crate::lock): it only ever goes into the note's encrypted text.
     pub fn save_attachment(&mut self, note_id: &str, bytes: &[u8], ext: &str) -> Result<String> {
         let meta = self.meta(note_id)?;
         let note_depth = depth(dir_of(&meta.path));
-        let ext: String = ext
-            .trim_start_matches('.')
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .take(8)
-            .collect::<String>()
-            .to_ascii_lowercase();
-        let ext = if ext.is_empty() {
-            "bin".to_string()
-        } else {
-            ext
-        };
+        let ext = lock::clean_ext(ext);
+        if meta.locked {
+            let name = lock::new_file_name();
+            let (data, key) = lock::seal_file(&name, &ext, "", bytes)?;
+            atomic_write(&self.abs(&join(ATTACHMENTS_DIR, &name)), &data)?;
+            return Ok(lock::file_link(note_depth, &name, &key));
+        }
         let name = format!(
             "{}.{ext}",
             ulid::Ulid::generate().to_string().to_lowercase()
@@ -1530,22 +1555,22 @@ impl Library {
         ))
     }
 
-    /// File names in `_attachments`.
-    pub fn list_attachments(&self) -> Result<Vec<String>> {
+    /// Attachment names for sync: the files in `_attachments`, plus the plain
+    /// files removed when a locked note got an encrypted copy of them
+    /// ("retired"), so sync never downloads them again.
+    pub fn list_attachments(&mut self) -> Result<Vec<String>> {
+        let mut names: BTreeSet<String> = self.retired_set().clone();
         let dir = self.abs(ATTACHMENTS_DIR);
-        if !dir.is_dir() {
-            return Ok(Vec::new());
-        }
-        let mut names = Vec::new();
-        for e in fs::read_dir(dir)? {
-            let e = e?;
-            let name = e.file_name().to_string_lossy().into_owned();
-            if e.file_type()?.is_file() && !name.starts_with('.') {
-                names.push(name);
+        if dir.is_dir() {
+            for e in fs::read_dir(dir)? {
+                let e = e?;
+                let name = e.file_name().to_string_lossy().into_owned();
+                if e.file_type()?.is_file() && !name.starts_with('.') {
+                    names.insert(name);
+                }
             }
         }
-        names.sort();
-        Ok(names)
+        Ok(names.into_iter().collect())
     }
 
     pub fn read_attachment(&self, name: &str) -> Result<Vec<u8>> {
@@ -1555,12 +1580,110 @@ impl Library {
         )))?)
     }
 
+    /// Writes an attachment (from sync). Refuses retired names: their plain
+    /// copy was removed on purpose.
     pub fn write_attachment(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
-        atomic_write(
-            &self.abs(&join(ATTACHMENTS_DIR, &safe_attachment_name(name)?)),
-            bytes,
-        )?;
+        let name = safe_attachment_name(name)?;
+        if self.retired_set().contains(&name) {
+            return Err(Error::Invalid(format!(
+                "{name} was replaced by an encrypted copy"
+            )));
+        }
+        atomic_write(&self.abs(&join(ATTACHMENTS_DIR, &name)), bytes)?;
         Ok(())
+    }
+
+    /// Decrypts the locked file `name` in `_attachments` with the key from its link.
+    pub fn open_locked_file(&self, name: &str, key: &lock::FileKey) -> Result<lock::OpenedFile> {
+        let name = safe_attachment_name(name)?;
+        let bytes = fs::read(self.abs(&join(ATTACHMENTS_DIR, &name))).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Error::NotFound("That file isn't there any more.".into())
+            } else {
+                e.into()
+            }
+        })?;
+        lock::open_file(&name, key, &bytes)
+    }
+
+    /// Is there a plain attachment called `name` on this device?
+    pub fn has_attachment(&self, name: &str) -> bool {
+        safe_attachment_name(name).is_ok_and(|n| self.abs(&join(ATTACHMENTS_DIR, &n)).is_file())
+    }
+
+    fn retired_path(&self) -> PathBuf {
+        self.abs(&join(ATTACHMENTS_DIR, ".retired"))
+    }
+
+    fn retired_set(&mut self) -> &BTreeSet<String> {
+        if self.retired.is_none() {
+            let set = fs::read_to_string(self.retired_path())
+                .map(|t| {
+                    t.lines()
+                        .map(str::trim)
+                        .filter(|l| safe_attachment_name(l).is_ok())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.retired = Some(set);
+        }
+        self.retired.as_ref().expect("loaded")
+    }
+
+    fn save_retired(&mut self, set: BTreeSet<String>) {
+        let text: String = set.iter().map(|n| format!("{n}\n")).collect();
+        // Best effort: if it can't be saved, sync may bring a plain copy back.
+        let _ = atomic_write(&self.retired_path(), text.as_bytes());
+        self.retired = Some(set);
+    }
+
+    /// Removes plain attachments that locked notes now have encrypted copies
+    /// of, and remembers them so sync doesn't bring them back.
+    fn retire(&mut self, names: &[String]) {
+        if names.is_empty() {
+            return;
+        }
+        let mut set = self.retired_set().clone();
+        for n in names {
+            let Ok(n) = safe_attachment_name(n) else {
+                continue;
+            };
+            match fs::remove_file(self.abs(&join(ATTACHMENTS_DIR, &n))) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => continue,
+            }
+            set.insert(n);
+        }
+        self.save_retired(set);
+    }
+
+    /// Lets sync bring back retired attachments a plain note links again (a
+    /// plain note from another device, a restored version, a pasted link).
+    fn unretire(&mut self, names: &[String]) {
+        let set = self.retired_set();
+        if !names.iter().any(|n| set.contains(n)) {
+            return;
+        }
+        let mut set = set.clone();
+        for n in names {
+            set.remove(n);
+        }
+        self.save_retired(set);
+    }
+
+    /// [`Library::unretire`] for the files a note just written or scanned
+    /// links, if it is a plain note. Cheap when nothing is retired.
+    fn unretire_linked(&mut self, path: &str, fm: &FrontMatter, body: &str) {
+        if fm.locked || !body.contains(ATTACHMENTS_DIR) || self.retired_set().is_empty() {
+            return;
+        }
+        let names: Vec<String> = attachment_links(dir_of(path), body)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        self.unretire(&names);
     }
 
     // -- sync primitives -------------------------------------------------------
@@ -1653,20 +1776,27 @@ impl Library {
         out
     }
 
-    /// Decrypted text, with attachment links for the note's folder and the
-    /// visible title (which may have been renamed outside the app) applied.
-    fn unseal(&self, meta: &NoteMeta, locked: &lock::LockedBody, key: &LockKey) -> Result<String> {
-        let plain = lock::open(key, &locked.sealed)?;
-        let plain = rewrite_attachment_links(&plain, 0, depth(dir_of(&meta.path)));
-        Ok(lock::apply_visible_title(&plain, &locked.visible))
+    /// Decrypts a locked note: its text with attachment links for the note's folder.
+    fn unseal(
+        &self,
+        meta: &NoteMeta,
+        fm: &FrontMatter,
+        locked: &lock::LockedBody,
+        key: &LockKey,
+    ) -> Result<lock::Opened> {
+        let mut o = lock::open_body(key, locked, fm)?;
+        o.text = rewrite_attachment_links(&o.text, 0, depth(dir_of(&meta.path)));
+        Ok(o)
     }
 
-    /// The locked body for `plain` (the editor's text for a note at `path`).
-    fn seal_body(&self, id: &str, path: &str, plain: &str, key: &LockKey) -> Result<String> {
+    /// The locked body for `plain` (the editor's text for a note at `path`),
+    /// bound to note `bind`, with the short readable title (see crate::lock).
+    fn seal_body(&self, bind: &str, path: &str, plain: &str, key: &LockKey) -> Result<String> {
         // Links are stored as seen from the top level (see crate::lock).
         let canonical = rewrite_attachment_links(plain, depth(dir_of(path)), 0);
-        let sealed = lock::seal(key, id, &canonical)?;
-        Ok(lock::build_body(lock::title_line_text(plain), &sealed))
+        let visible = lock::visible_title(plain);
+        let sealed = lock::seal(key, bind, &visible, &canonical)?;
+        Ok(lock::build_body(&visible, &sealed))
     }
 
     /// The path a note should have for `title`, keeping notes in Recently Deleted where they are.
@@ -1678,7 +1808,164 @@ impl Library {
         }
     }
 
-    /// Locks a note with the session's key. Its first line stays readable.
+    /// Which of `names` (plain files in `_attachments`) a note other than
+    /// `except` links. Locked notes are decrypted to look; if one can't be
+    /// (another password, damaged), every name counts as linked.
+    fn attachments_linked_elsewhere(
+        &self,
+        names: &BTreeSet<String>,
+        except: &str,
+        keys: &mut dyn KeySource,
+    ) -> BTreeSet<String> {
+        let mut used = BTreeSet::new();
+        let others: Vec<NoteMeta> = self
+            .notes
+            .values()
+            .filter(|m| m.id != except)
+            .filter(|m| m.locked || m.flags & (note::HAS_IMAGE | note::HAS_ATTACHMENT) != 0)
+            .cloned()
+            .collect();
+        for m in others {
+            if used.len() == names.len() {
+                break;
+            }
+            let Ok(text) = fs::read_to_string(self.abs(&m.path)) else {
+                continue;
+            };
+            let parsed = note::parse(&text);
+            let (body, dir) = if parsed.fm.locked {
+                let plain = lock::parse_body(&parsed.body).ok().and_then(|l| {
+                    let key = keys.key_for(&l.sealed.key).ok()?;
+                    lock::open(&key, &l.sealed).ok()
+                });
+                match plain {
+                    // Links inside are written as seen from the top level.
+                    Some(t) => (t, String::new()),
+                    None => return names.clone(),
+                }
+            } else {
+                (parsed.body, dir_of(&m.path).to_string())
+            };
+            for (name, _) in attachment_links(&dir, &body) {
+                if names.contains(&name) {
+                    used.insert(name);
+                }
+            }
+        }
+        used
+    }
+
+    /// Encrypts the plain `_attachments` files that `text` (of note `id` at
+    /// `path`) links, and returns the text linking the encrypted copies
+    /// instead, plus the plain files no other note links: retire those once
+    /// the note is written (see [`Library::retire`]).
+    fn lock_attachments(
+        &mut self,
+        id: &str,
+        path: &str,
+        text: &str,
+        keys: &mut dyn KeySource,
+    ) -> Result<(String, Vec<String>)> {
+        let dir = dir_of(path).to_string();
+        let mut by_name: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (name, dest) in attachment_links(&dir, text) {
+            by_name.entry(name).or_default().push(dest);
+        }
+        let mut missing = Vec::new();
+        by_name.retain(
+            |name, _| match fs::metadata(self.abs(&join(ATTACHMENTS_DIR, name))) {
+                Ok(md) if md.is_file() => md.len() <= MAX_LOCKED_FILE,
+                _ => {
+                    missing.push(name.clone());
+                    false
+                }
+            },
+        );
+        // A retired file this note links after all comes back through sync
+        // (and is encrypted the next time the note is opened).
+        self.unretire(&missing);
+        if by_name.is_empty() {
+            return Ok((text.to_string(), Vec::new()));
+        }
+        let names: BTreeSet<String> = by_name.keys().cloned().collect();
+        let used = self.attachments_linked_elsewhere(&names, id, keys);
+        let mut out = text.to_string();
+        let mut retire = Vec::new();
+        for (name, dests) in by_name {
+            let bytes = self.read_attachment(&name)?;
+            let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+            let in_use = used.contains(&name);
+            let new = lock::new_file_name();
+            let (data, key) = lock::seal_file(&new, ext, if in_use { "" } else { &name }, &bytes)?;
+            atomic_write(&self.abs(&join(ATTACHMENTS_DIR, &new)), &data)?;
+            let link = lock::file_link(depth(&dir), &new, &key);
+            for dest in dests {
+                out = replace_link_dest(&out, &dest, &link);
+            }
+            if !in_use {
+                retire.push(name);
+            }
+        }
+        Ok((out, retire))
+    }
+
+    /// Turns the locked files `text` (of a note at `path`) links back into
+    /// plain files (new names; the locked ones stay for copies and history)
+    /// and returns the text linking them. Refuses while a file hasn't arrived
+    /// yet, so no key is ever left in plain text with its file still to come.
+    fn unlock_attachments(&mut self, path: &str, text: &str) -> Result<String> {
+        let d = depth(dir_of(path));
+        let mut out = text.to_string();
+        let mut done = HashSet::new();
+        for dest in csvtext::link_destinations(text) {
+            if !done.insert(dest.clone()) {
+                continue;
+            }
+            let Some((name, key)) = lock::parse_file_link(&dest) else {
+                continue;
+            };
+            let link = match self.open_locked_file(&name, &key) {
+                Ok(file) => {
+                    let new = format!(
+                        "{}.{}",
+                        ulid::Ulid::generate().to_string().to_lowercase(),
+                        file.ext
+                    );
+                    atomic_write(&self.abs(&join(ATTACHMENTS_DIR, &new)), &file.data)?;
+                    format!("{}{ATTACHMENTS_DIR}/{new}", "../".repeat(d))
+                }
+                Err(Error::NotFound(_)) => {
+                    return Err(Error::Invalid(
+                        "A picture or file in this note hasn't arrived on this device yet. \
+                         Let sync finish, then try again."
+                            .into(),
+                    ));
+                }
+                // Damaged: it can't be opened either way; the link loses its key.
+                Err(_) => format!("{}{ATTACHMENTS_DIR}/{name}", "../".repeat(d)),
+            };
+            out = replace_link_dest(&out, &dest, &link);
+        }
+        Ok(out)
+    }
+
+    /// The readable notice for a payload made for note `other`.
+    fn foreign_notice(&self, other: &str) -> String {
+        match self.get(other).filter(|m| !m.title.is_empty()) {
+            Some(m) => format!(
+                "This note holds a copy of the locked note \u{201c}{}\u{201d}. If you didn't copy it, \
+                 the file may have been changed outside Notter.",
+                m.title
+            ),
+            None => "This note holds the locked text of another note. If you didn't copy it, \
+                     the file may have been changed outside Notter."
+                .into(),
+        }
+    }
+
+    /// Locks a note with the session's key. Only a short title stays
+    /// readable; the pictures and files it links are encrypted too (plain
+    /// copies no other note links are removed).
     pub fn lock_note(&mut self, id: &str, keys: &mut dyn KeySource) -> Result<NoteMeta> {
         let meta = self.meta(id)?.clone();
         let parsed = note::parse(&fs::read_to_string(self.abs(&meta.path))?);
@@ -1686,44 +1973,95 @@ impl Library {
             return Ok(meta);
         }
         let key = keys.sealing_key()?;
+        let (text, retire) = self.lock_attachments(id, &meta.path, &parsed.body, keys)?;
         let mut fm = parsed.fm;
         fm.id = Some(id.to_string());
         fm.locked = true;
-        let body = self.seal_body(id, &meta.path, &parsed.body, &key)?;
+        lock::set_held(&mut fm, false);
+        lock::clear_copy(&mut fm);
+        let body = self.seal_body(id, &meta.path, &text, &key)?;
         let path = self.path_for_title(&meta, &lock::title_of(&fm, &body));
         self.move_file(&meta.path, &path)?;
         let meta = self.write_note(id, &path, &fm, &parsed.lead, &body)?;
         // No readable copy of a locked note stays behind in history.
         self.history_locked(id);
+        self.retire(&retire);
         Ok(meta)
     }
 
     /// Decrypts a locked note for the editor (`body` is the plain Markdown).
+    /// `warning` is set when its encrypted part was made for another note.
     pub fn read_locked(&self, id: &str, keys: &mut dyn KeySource) -> Result<NoteDoc> {
-        let (meta, _, locked) = self.locked_parts(id)?;
+        let (meta, parsed, locked) = self.locked_parts(id)?;
         let key = keys.key_for(&locked.sealed.key)?;
-        let body = self.unseal(&meta, &locked, &key)?;
+        let opened = self.unseal(&meta, &parsed.fm, &locked, &key)?;
         Ok(NoteDoc {
             dir: self.abs(dir_of(&meta.path)).to_string_lossy().into_owned(),
+            warning: opened.foreign.as_deref().map(|o| self.foreign_notice(o)),
             meta,
-            body,
+            body: opened.text,
         })
+    }
+
+    /// Brings a locked note up to date when it is opened: plain pictures and
+    /// files it still links (notes locked by Notter 0.4–0.5) are encrypted,
+    /// and an old-format note whose readable line shows more than a short
+    /// title is written in the current format. Returns true if it wrote anything.
+    pub fn upgrade_locked(&mut self, id: &str, keys: &mut dyn KeySource) -> Result<bool> {
+        let (meta, parsed, locked) = self.locked_parts(id)?;
+        let key = keys.key_for(&locked.sealed.key)?;
+        let opened = self.unseal(&meta, &parsed.fm, &locked, &key)?;
+        let has_plain = !attachment_links(dir_of(&meta.path), &opened.text).is_empty();
+        if !opened.outdated && !has_plain {
+            return Ok(false);
+        }
+        let (text, retire) = self.lock_attachments(id, &meta.path, &opened.text, keys)?;
+        if text == opened.text && !opened.outdated {
+            return Ok(false);
+        }
+        let mut fm = parsed.fm;
+        fm.id = Some(id.to_string());
+        // A payload made for another note keeps saying so until it's saved.
+        let bind = match &opened.foreign {
+            Some(_) => locked.sealed.note_id.clone(),
+            None => {
+                lock::clear_copy(&mut fm);
+                id.to_string()
+            }
+        };
+        let body = self.seal_body(&bind, &meta.path, &text, &key)?;
+        let path = self.path_for_title(&meta, &lock::title_of(&fm, &body));
+        self.move_file(&meta.path, &path)?;
+        self.write_note(id, &path, &fm, &parsed.lead, &body)?;
+        self.retire(&retire);
+        Ok(true)
     }
 
     /// Saves the editor's text of a locked note: encrypted again (new nonce)
     /// with the key the note already uses, so saving never changes which
     /// password a note needs. Renames the file when the title changed.
+    ///
+    /// If the note isn't locked any more (its lock was removed on another
+    /// device, or someone replaced the file) the text is never saved in plain
+    /// form: it goes into a new locked note instead ([`Library::save_as_locked_copy`]),
+    /// which is returned (its id differs).
     pub fn save_locked(
         &mut self,
         id: &str,
         plain: &str,
         keys: &mut dyn KeySource,
     ) -> Result<NoteMeta> {
+        let meta = self.meta(id)?.clone();
+        let locked_now =
+            fs::read_to_string(self.abs(&meta.path)).is_ok_and(|t| note::parse(&t).fm.locked);
+        if !locked_now {
+            return self.save_as_locked_copy(id, plain, keys);
+        }
         let (meta, parsed, locked) = self.locked_parts(id)?;
         let key = keys.key_for(&locked.sealed.key)?;
         let old = fs::read_to_string(self.abs(&meta.path)).ok();
-        match self.unseal(&meta, &locked, &key) {
-            Ok(current) if current == plain => return Ok(meta),
+        match self.unseal(&meta, &parsed.fm, &locked, &key) {
+            Ok(current) if current.text == plain => return Ok(meta),
             // Damaged on disk: the editor's text is the best copy left.
             Ok(_) | Err(Error::Invalid(_)) => {}
             Err(e) => return Err(e),
@@ -1731,28 +2069,113 @@ impl Library {
         let mut fm = parsed.fm;
         fm.id = Some(id.to_string());
         fm.updated = Some(now_secs_ms().max(fm.updated.unwrap_or(0)));
+        // From now on the payload is bound to this note's own id.
+        lock::clear_copy(&mut fm);
         let body = self.seal_body(id, &meta.path, plain, &key)?;
         let path = self.path_for_title(&meta, &lock::title_of(&fm, &body));
         self.move_file(&meta.path, &path)?;
         self.write_edit(id, &path, &fm, &parsed.lead, &body, old.as_deref())
     }
 
-    /// Turns a locked note back into a normal one.
+    /// Saves `plain`, the editor's text of note `id`, as a new locked note
+    /// next to it ("Title (locked copy)"), with the session's key: used when
+    /// the note's lock state changed underneath the editor (unlocked or
+    /// locked on another device), so the text is never saved in a state the
+    /// editor didn't load it in. Plain files it links get encrypted copies.
+    pub fn save_as_locked_copy(
+        &mut self,
+        id: &str,
+        plain: &str,
+        keys: &mut dyn KeySource,
+    ) -> Result<NoteMeta> {
+        let key = keys.sealing_key()?;
+        let meta = self.meta(id)?.clone();
+        let dir = if meta.deleted.is_some() {
+            clean_folder(&meta.folder)
+        } else {
+            dir_of(&meta.path).to_string()
+        };
+        self.ensure_folder(&dir)?;
+        let new_id = ulid::Ulid::generate().to_string();
+        let here = join(&dir, "x.md");
+        let text = rewrite_attachment_links(
+            &lock::with_title_suffix(plain, "(locked copy)"),
+            depth(dir_of(&meta.path)),
+            depth(&dir),
+        );
+        let (text, retire) = self.lock_attachments(&new_id, &here, &text, keys)?;
+        let now = now_secs_ms();
+        let fm = FrontMatter {
+            id: Some(new_id.clone()),
+            created: Some(now),
+            updated: Some(now),
+            locked: true,
+            ..Default::default()
+        };
+        let body = self.seal_body(&new_id, &here, &text, &key)?;
+        let path = self.choose_path(&dir, &lock::title_of(&fm, &body), None);
+        let m = self.write_note(&new_id, &path, &fm, "", &body)?;
+        self.retire(&retire);
+        Ok(m)
+    }
+
+    /// Turns a locked note back into a normal one; its locked pictures and
+    /// files become plain files again.
     pub fn remove_lock(&mut self, id: &str, keys: &mut dyn KeySource) -> Result<NoteMeta> {
         let (meta, parsed, locked) = self.locked_parts(id)?;
         let key = keys.key_for(&locked.sealed.key)?;
-        let plain = self.unseal(&meta, &locked, &key)?;
+        let opened = self.unseal(&meta, &parsed.fm, &locked, &key)?;
+        let plain = self.unlock_attachments(&meta.path, &opened.text)?;
         let mut fm = parsed.fm;
         fm.id = Some(id.to_string());
         fm.locked = false;
+        lock::clear_copy(&mut fm);
         let path = self.path_for_title(&meta, &note::derive_title(&plain));
         self.move_file(&meta.path, &path)?;
         self.write_note(id, &path, &fm, &parsed.lead, &plain)
     }
 
+    /// Plain conflict copies held back from sync until they can be locked
+    /// (see [`lock::hold_copy`]).
+    pub fn held_notes(&self) -> Vec<String> {
+        self.notes
+            .values()
+            .filter(|m| m.held())
+            .map(|m| m.id.clone())
+            .collect()
+    }
+
+    /// Locks every held conflict copy (the session is unlocked); they sync
+    /// from then on.
+    pub fn lock_held(&mut self, keys: &mut dyn KeySource) -> Result<Vec<NoteMeta>> {
+        let mut out = Vec::new();
+        for id in self.held_notes() {
+            out.push(self.lock_note(&id, keys)?);
+        }
+        Ok(out)
+    }
+
+    /// A plain attachment that a locked file replaced on another device
+    /// ([`lock::OpenedFile::replaces`]): removed here too if no note links it.
+    pub fn retire_if_unused(&mut self, name: &str, keys: &mut dyn KeySource) -> bool {
+        if lock::is_locked_file(name) || !self.has_attachment(name) {
+            return false;
+        }
+        let names = BTreeSet::from([name.to_string()]);
+        if !self
+            .attachments_linked_elsewhere(&names, "", keys)
+            .is_empty()
+        {
+            return false;
+        }
+        self.retire(&[name.to_string()]);
+        true
+    }
+
     /// Password change: encrypts every locked note that `old` can open with
     /// `new` instead (`updated` isn't changed). Notes `old` can't open
     /// (another password, or damaged) are left alone and listed in `skipped`.
+    /// Pictures and files need nothing: their keys are in the note's text.
     pub fn reencrypt_locked(
         &mut self,
         old: &mut dyn KeySource,
@@ -1784,13 +2207,25 @@ impl Library {
                     }
                     Err(e) => return Err(e),
                 };
-                let Ok(plain) = lock::open(&key, &locked.sealed) else {
+                let Ok(opened) = lock::open_body(&key, &locked, &parsed.fm) else {
                     out.skipped.push(id);
                     continue;
                 };
-                let sealed = lock::seal(new, &id, &plain)?;
-                let body = lock::build_body(&locked.visible, &sealed);
-                self.write_note(&id, &meta.path, &parsed.fm, &parsed.lead, &body)?;
+                let mut fm = parsed.fm.clone();
+                let bind = match &opened.foreign {
+                    Some(_) => locked.sealed.note_id.clone(),
+                    None => {
+                        lock::clear_copy(&mut fm);
+                        id.clone()
+                    }
+                };
+                // `opened.text` has its links as stored (from the top level).
+                let visible = lock::visible_title(&opened.text);
+                let sealed = lock::seal(new, &bind, &visible, &opened.text)?;
+                let body = lock::build_body(&visible, &sealed);
+                let path = self.path_for_title(&meta, &lock::title_of(&fm, &body));
+                self.move_file(&meta.path, &path)?;
+                self.write_note(&id, &path, &fm, &parsed.lead, &body)?;
                 out.reencrypted += 1;
             }
             Ok(())
@@ -1798,6 +2233,57 @@ impl Library {
         self.index.commit()?;
         result.map(|()| out)
     }
+}
+
+/// Largest plain file a locked note gets an encrypted copy of (bigger ones
+/// stay as they are: encrypting needs the whole file in memory).
+const MAX_LOCKED_FILE: u64 = 200 * 1024 * 1024;
+
+/// The plain files in `_attachments` that `text` (of a note in folder `dir`)
+/// links: (file name, link destination as written). Links to locked files
+/// are left out.
+fn attachment_links(dir: &str, text: &str) -> Vec<(String, String)> {
+    if !text.contains(ATTACHMENTS_DIR) {
+        return Vec::new();
+    }
+    let prefix = format!("{ATTACHMENTS_DIR}/");
+    csvtext::link_destinations(text)
+        .into_iter()
+        .filter_map(|dest| {
+            let target = csvtext::resolve(dir, &dest)?;
+            let name = target.strip_prefix(&prefix)?;
+            (!name.contains('/')
+                && !lock::is_locked_file(name)
+                && safe_attachment_name(name).is_ok())
+            .then(|| (name.to_string(), dest))
+        })
+        .collect()
+}
+
+/// Replaces the link destination `old` (as written, maybe in `<…>`) with `new`.
+fn replace_link_dest(text: &str, old: &str, new: &str) -> String {
+    let mut out = String::with_capacity(text.len() + new.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("](") {
+        let (before, after) = rest.split_at(at + 2);
+        out.push_str(before);
+        let (open, inner) = match after.strip_prefix('<') {
+            Some(i) => ("<", i),
+            None => ("", after),
+        };
+        let ends_right = inner
+            .strip_prefix(old)
+            .is_some_and(|r| r.is_empty() || r.starts_with([')', ' ', '\t', '>', '"', '\'']));
+        if ends_right {
+            out.push_str(open);
+            out.push_str(new);
+            rest = &inner[old.len()..];
+        } else {
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// One part of a path inside the notes folder, made unable to leave it: ".."
