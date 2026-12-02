@@ -252,6 +252,7 @@ pub fn run() {
             reminders::list_reminders,
             reminders::reminder_permission,
             reminders::open_notification_settings,
+            mobile::move_to_background,
             reminders::take_reminder_tap,
             widgets::widgets_update,
             widgets::widget_sources,

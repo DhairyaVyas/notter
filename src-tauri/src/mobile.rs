@@ -248,3 +248,22 @@ mod tests {
         );
     }
 }
+
+/// Android: Back on the top screen puts Notter in the background (it keeps
+/// running and comes back where it was), like other apps. Nothing elsewhere.
+#[tauri::command]
+pub async fn move_to_background(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        return android::handle(&app)
+            .run_mobile_plugin_async::<serde_json::Value>("moveToBack", ())
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(())
+    }
+}

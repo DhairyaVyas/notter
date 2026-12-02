@@ -102,6 +102,11 @@ pub const COMMANDS: &[&str] = &[
     "widgets_update",
     "widget_sources",
     "take_widget_action",
+    "move_to_background",
+    "system_insets",
+    "set_secure_screen",
+    "set_system_bars_dark",
+    "sync_answer",
 ];
 
 /// The Quick Note window (desktop): exactly what it uses.
@@ -149,6 +154,10 @@ pub const MAIN_ONLY: &[&str] = &[
     "take_widget_action",
     "widgets_update",
     "widget_sources",
+    "move_to_background",
+    "set_secure_screen",
+    "set_system_bars_dark",
+    "sync_answer",
 ];
 
 /// The commands of a permission set: "main-window", "note-window" or "quick-note-window".
@@ -418,6 +427,9 @@ mod tests {
         "NoteList.svelte",
         "BulkPanel.svelte",
         "receiveShare.ts",
+        "backButton.ts",
+        "androidScreen.svelte.ts",
+        "SyncQuestion.svelte",
         "reminderTaps.ts",
         "widgets.svelte.ts",
     ];

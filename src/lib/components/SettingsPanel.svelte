@@ -210,7 +210,7 @@
           <h3>Backup</h3>
           <p class="muted">
             One .zip file with every note, folder and attachment, to keep somewhere safe{store.info?.platform === 'android' ? ' (it opens the share sheet)' : ''}.
-            A single folder: right-click it → Export Folder as Zip.
+            A single folder: {store.info?.platform === 'android' ? 'press and hold it' : 'right-click it'} → Export Folder as Zip.
           </p>
           <div class="row">
             <button class="secondary small" onclick={() => backUpAllNotes()}><Icon name="download" size={15} /> Back Up All Notes…</button>

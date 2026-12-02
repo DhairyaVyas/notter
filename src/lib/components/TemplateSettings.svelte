@@ -19,6 +19,7 @@
 
   const s = $derived(store.settings as Settings)
   const isMac = $derived(store.info?.platform === 'macos')
+  const isPhone = $derived(store.info?.platform === 'android')
   const format = $derived(s.dailyTitleFormat?.trim() || DEFAULT_DAILY_TITLE)
   const templates = $derived(templateList(store.notes.values(), s))
   /** Every folder, plus the chosen one even before it exists (it's made on first use). */
@@ -54,8 +55,8 @@
 <section>
   <h3>Today's Note &amp; Templates</h3>
   <p class="muted">
-    {isMac ? '⌘D' : 'Ctrl+D'} (or the calendar button in the sidebar) opens today's note, and makes it the first time each
-    day.
+    {#if isPhone}The calendar button at the top of the folders{:else}{isMac ? '⌘D' : 'Ctrl+D'} (or the calendar button in the
+      sidebar){/if} opens today's note, and makes it the first time each day.
   </p>
   <div class="field">
     <span>Folder for daily notes</span>
@@ -102,7 +103,9 @@
   </div>
   <p class="muted">
     Every note in “{templatesFolder(s)}” is a template ({templates.length === 1 ? '1 template' : `${templates.length} templates`}).
-    Use one with the arrow next to the new-note button, or right-click a folder → Template for New Notes. In a template,
+    {#if isPhone}Use one by pressing and holding the new-note button, or press and hold a folder → Template for New
+      Notes.{:else}Use one with the arrow next to the new-note button, or right-click a folder → Template for New Notes.{/if}
+    In a template,
     <code>{'{date}'}</code>, <code>{'{time}'}</code>, <code>{'{datetime}'}</code> and <code>{'{title}'}</code> are filled in, and
     <code>{'{cursor}'}</code> is where typing starts.
   </p>

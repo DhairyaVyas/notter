@@ -11,6 +11,7 @@
   import { watchWidgets } from './lib/widgets.svelte'
   import { watchSystemBars } from './lib/systemBars'
   import { watchBarTheme, watchSecureScreen } from './lib/androidScreen.svelte'
+  import { watchBackButton } from './lib/backButton'
   import CommandPalette from './lib/components/CommandPalette.svelte'
   import HistoryPanel from './lib/components/HistoryPanel.svelte'
   import CsvViewer from './lib/components/CsvViewer.svelte'
@@ -48,6 +49,8 @@
     let unwatchTaps: (() => void) | undefined
     // Android: home-screen widgets.
     let unwatchWidgets: (() => void) | undefined
+    // Android: the Back button / back gesture.
+    let unwatchBack: (() => void) | undefined
     store
       .init()
       .then(() => {
@@ -58,6 +61,7 @@
         unwatchWidgets = watchWidgets()
         unwatchSecure = watchSecureScreen()
         unwatchBarTheme = watchBarTheme()
+        if (store.info?.platform === 'android') unwatchBack = watchBackButton()
       })
       .catch((e) => (failed = String(e)))
       .finally(async () => {
@@ -109,6 +113,7 @@
       unwatchSecure?.()
       unwatchBarTheme?.()
       unwatchBars()
+      unwatchBack?.()
     }
   })
 
@@ -209,9 +214,7 @@
       // Back closes the CSV viewer (full screen on phones) and stays on the note.
       store.csv = null
     } else if (store.pane === 'editor') {
-      void store.flushEditor?.()
-      store.findOpen = false
-      store.pane = 'list'
+      void store.backToList()
     } else if (store.pane === 'list') {
       store.pane = 'folders'
     }
@@ -527,6 +530,9 @@
     position: relative;
     height: 100%;
     overflow: hidden;
+    /* Not even focusing or scrolling to something on a page that's off to the
+       side may scroll the stack sideways (the screen went blank). */
+    overflow: clip;
     background: var(--bg);
   }
 

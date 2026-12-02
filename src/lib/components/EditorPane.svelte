@@ -776,11 +776,7 @@
     {:else if store.narrow}
       <button
         class="icon-btn back"
-        onclick={() => {
-          void flush()
-          store.findOpen = false
-          store.pane = 'list'
-        }}
+        onclick={() => void store.backToList()}
         aria-label="Back to notes"
       >
         <Icon name="chevron-left" size={22} /><span>Notes</span>

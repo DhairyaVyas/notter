@@ -18,8 +18,11 @@ const SETTLE_MS = 1500
 let sent = ''
 
 async function push(): Promise<void> {
+  // Pinned and recent notes are kept ready even before there's a list widget:
+  // Android pauses Notter in the background, so it couldn't fill a widget added
+  // then until it was opened again ("Open Notter once…").
   const need = await api.widgetSources().catch(() => null)
-  if (!need?.lists) return
+  if (!need) return
   const json = JSON.stringify(widgetData(store.notes.values(), store.folders, need.folders))
   if (json === sent) return
   sent = json
@@ -50,9 +53,23 @@ async function act(a: WidgetAction): Promise<void> {
     case 'search':
       if (store.view.kind !== 'all') await store.selectView({ kind: 'all' })
       store.pane = 'list'
-      requestAnimationFrame(() => store.focusSearch?.())
+      focusSearchSoon()
       break
   }
+}
+
+/**
+ * Puts the cursor in the search box. Right after Android brings Notter back,
+ * a focus can get lost while the page wakes up, so it's tried for a moment.
+ */
+function focusSearchSoon(): void {
+  let tries = 0
+  const attempt = () => {
+    store.focusSearch?.()
+    if (document.activeElement instanceof HTMLInputElement || ++tries >= 20) return
+    setTimeout(attempt, 100)
+  }
+  requestAnimationFrame(attempt)
 }
 
 let taking: Promise<void> | null = null
