@@ -932,3 +932,25 @@ fn three_hundred_line_note_is_fast() {
         "300-line note took {best:?} (limit {limit:?})"
     );
 }
+
+#[test]
+fn rewritten_nesting_is_bounded_too() {
+    use super::preprocess;
+    let vars = preprocess::Variables::default();
+    let prepared_depth = |line: &str| {
+        let p = preprocess::parse_line(line).expect("a math line");
+        preprocess::paren_depth(&preprocess::prepare(p.expr, &vars, None).text)
+    };
+    // Every "+ N%" adds a level of parentheses once rewritten for fend.
+    assert_eq!(prepared_depth("1+1%+1%+1% ="), 3);
+    // Flat as typed, about 80 levels deep as rewritten: not evaluated.
+    let long = format!("1{} =", "+1%".repeat(80));
+    assert!(preprocess::paren_depth(&long) == 0);
+    assert!(prepared_depth(&long) > MAX_PREPARED_DEPTH);
+    assert_eq!(eval1(&long), None);
+    // Everyday percentages still work, also next to the deepest typed nesting.
+    assert_eq!(eval1("100 + 10% + 10% =").as_deref(), Some("121"));
+    let twelve = format!("((((100)))){} =", " + 10%".repeat(12));
+    assert_eq!(prepared_depth(&twelve), MAX_PREPARED_DEPTH);
+    assert_eq!(eval1(&twelve).as_deref(), Some("313.842838"));
+}

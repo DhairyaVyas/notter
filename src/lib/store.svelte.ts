@@ -404,6 +404,8 @@ class Store {
     await listen<ScanProgress>('scan-progress', (p) => (this.scan = p.finished ? null : p))
     await listen<LockStatus>('lock-status', (st) => (this.lockStatus = st))
     await listen<SmartStatus>('smart-status', (st) => (this.smart = st))
+    // Settings asked for in a note's own window open here.
+    if (!this.solo) await listen<SettingsTab | null>('open-settings', (tab) => this.openSettings(tab ?? undefined))
     this.refreshTags(0) // and the reminders
     setInterval(() => (this.clock = Date.now()), 60_000)
     void api.smartStatus().then((st) => (this.smart = st)).catch(() => {})
@@ -470,14 +472,27 @@ class Store {
     return this.refreshing
   }
 
-  async chooseFolder(path: string): Promise<void> {
-    const snap = await api.setNotesFolder(path)
+  /** Opens the notes folder just chosen in the folder picker (pickNotesFolder; first start: the suggested one).
+   *  Returns whether its pictures show only after a restart (it was open earlier in this session). */
+  async chooseFolder(): Promise<boolean> {
+    const snap = await api.setNotesFolder()
     // History belongs to the old folder.
     this.nav = []
     this.navIndex = -1
     this.applyLocal(snap)
     this.hasLibrary = true
-    if (this.settings) this.settings = { ...this.settings, notesFolder: path }
+    if (this.settings) this.settings = { ...this.settings, notesFolder: snap.notesFolder }
+    return snap.picturesAfterRestart
+  }
+
+  /** Settings, at `tab`. A note in its own window opens them in the main window. */
+  openSettings(tab?: SettingsTab): void {
+    if (this.solo) {
+      void api.openSettings(tab).catch((e) => this.showError(e))
+      return
+    }
+    if (tab) this.settingsTab = tab
+    this.settingsOpen = true
   }
 
   // -- helpers -------------------------------------------------------------------

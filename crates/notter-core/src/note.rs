@@ -101,8 +101,30 @@ fn parse_bool(v: &str) -> Option<bool> {
     }
 }
 
-/// Quotes a folder name if YAML would otherwise misread it.
+/// Quotes a folder name if YAML would otherwise misread it. Line breaks and
+/// other control characters become spaces: a folder named "a\nid: X" (possible
+/// on Linux) would otherwise add lines of its own to the front matter. Such a
+/// folder can't be restored to anyway (folder names are made safe first).
 fn yaml_string(s: &str) -> String {
+    let cleaned;
+    let s = if s
+        .chars()
+        .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}')
+    {
+        cleaned = s
+            .chars()
+            .map(|c| {
+                if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect::<String>();
+        cleaned.as_str()
+    } else {
+        s
+    };
     let needs_quotes = s.is_empty()
         || s.starts_with(|c: char| " -?:,[]{}#&*!|>'\"%@`".contains(c))
         || s.ends_with(' ')
@@ -652,6 +674,38 @@ pub fn plain_text(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_names_cant_add_front_matter_lines() {
+        let fm = FrontMatter {
+            id: Some("01REAL".into()),
+            deleted: Some(1_800_000_000_000),
+            folder: Some("a\nid: 01FAKE\n---\nlocked: true\r\nz\u{2028}w\u{85}".into()),
+            ..Default::default()
+        };
+        let text = serialize(&fm, "", "Body\n");
+        let p = parse(&text);
+        assert_eq!(p.fm.id.as_deref(), Some("01REAL"));
+        assert!(!p.fm.locked);
+        assert!(p.fm.extra.is_empty(), "{:?}", p.fm.extra);
+        assert_eq!(p.body, "Body\n");
+        assert_eq!(
+            p.fm.folder.as_deref(),
+            Some("a id: 01FAKE --- locked: true  z w ")
+        );
+        // Every front matter line is one of ours.
+        let fm_text = text.split("---\n").nth(1).unwrap();
+        assert_eq!(fm_text.lines().count(), 4, "{fm_text}");
+        // Ordinary names are unchanged.
+        let fm = FrontMatter {
+            folder: Some("Work/Projects".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            parse(&serialize(&fm, "", "")).fm.folder.as_deref(),
+            Some("Work/Projects")
+        );
+    }
 
     #[test]
     fn parses_and_reserializes_exactly() {

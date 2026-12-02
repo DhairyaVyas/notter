@@ -631,10 +631,18 @@ pub fn store_error(e: object_store::Error, what: &str) -> Error {
     Error::Remote(format!("Sync storage error while {what}: {text}"))
 }
 
-/// Downloads a small text resource over HTTPS (e.g. daily exchange rates),
-/// using the same TLS setup as sync (works on desktop and Android).
-/// Downloads a file over HTTPS (follows redirects, e.g. GitHub release downloads).
-pub async fn http_get_bytes(base_url: &str, path: &str) -> Result<Vec<u8>> {
+/// The error for a download bigger than it may be.
+fn too_big_download(max_bytes: u64) -> Error {
+    Error::Other(format!(
+        "the download is bigger than expected (more than {max_bytes} bytes), so it was stopped"
+    ))
+}
+
+/// Downloads a file over HTTPS (follows redirects, e.g. GitHub release
+/// downloads), using the same TLS setup as sync (works on desktop and
+/// Android). Stops with an error once more than `max_bytes` arrive, so a
+/// hostile server can't use up the memory.
+pub async fn http_get_bytes(base_url: &str, path: &str, max_bytes: u64) -> Result<Vec<u8>> {
     use object_store::ObjectStoreExt;
     install_tls_provider();
     let store = object_store::http::HttpBuilder::new()
@@ -643,21 +651,31 @@ pub async fn http_get_bytes(base_url: &str, path: &str) -> Result<Vec<u8>> {
         .with_retry(retry_config())
         .build()
         .map_err(|e| store_error(e, "download"))?;
-    let bytes = store
+    let got = store
         .get(&Path::from(path))
         .await
-        .map_err(|e| store_error(e, "download"))?
-        .bytes()
-        .await
         .map_err(|e| store_error(e, "download"))?;
-    Ok(bytes.to_vec())
+    if got.meta.size > max_bytes {
+        return Err(too_big_download(max_bytes));
+    }
+    let mut out = Vec::with_capacity(got.meta.size as usize);
+    let mut stream = got.into_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| store_error(e, "download"))?;
+        if (out.len() + chunk.len()) as u64 > max_bytes {
+            return Err(too_big_download(max_bytes));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 /// Downloads a whole file from an `https://` URL with a plain GET (follows
 /// redirects, retries briefly). Unlike [`http_get_bytes`] it doesn't need a
 /// `Content-Length` header, which CDNs such as jsDelivr sometimes leave out
-/// when they stream a large file. Same TLS setup as sync.
-pub async fn http_download(url: &str) -> Result<Vec<u8>> {
+/// when they stream a large file. Same TLS setup as sync. Stops with an error
+/// once more than `max_bytes` arrive.
+pub async fn http_download(url: &str, max_bytes: u64) -> Result<Vec<u8>> {
     install_tls_provider();
     if !url.starts_with("https://") {
         return Err(Error::Invalid(format!("not an https:// URL: {url}")));
@@ -700,31 +718,36 @@ pub async fn http_download(url: &str) -> Result<Vec<u8>> {
         if !status.is_success() {
             return Err(Error::Other(format!("the server answered {status}")));
         }
-        match response.bytes().await {
-            Ok(b) => return Ok(b.to_vec()),
+        if response.content_length().is_some_and(|n| n > max_bytes) {
+            return Err(too_big_download(max_bytes));
+        }
+        let mut response = response;
+        let mut out = Vec::new();
+        let read = loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    if (out.len() + chunk.len()) as u64 > max_bytes {
+                        return Err(too_big_download(max_bytes));
+                    }
+                    out.extend_from_slice(&chunk);
+                }
+                Ok(None) => break Ok(()),
+                Err(e) => break Err(e),
+            }
+        };
+        match read {
+            Ok(()) => return Ok(out),
             Err(e) => last = e.to_string(),
         }
     }
     Err(Error::Other(last))
 }
 
+/// Downloads a small text resource over HTTPS (e.g. daily exchange rates),
+/// at most 4 MB.
 pub async fn http_get_text(base_url: &str, path: &str) -> Result<String> {
-    use object_store::ObjectStoreExt;
-    install_tls_provider();
-    let store = object_store::http::HttpBuilder::new()
-        .with_url(base_url)
-        .with_client_options(client_options(base_url)?)
-        .with_retry(retry_config())
-        .build()
-        .map_err(|e| store_error(e, "download"))?;
-    let bytes = store
-        .get(&Path::from(path))
-        .await
-        .map_err(|e| store_error(e, "download"))?
-        .bytes()
-        .await
-        .map_err(|e| store_error(e, "download"))?;
-    String::from_utf8(bytes.to_vec()).map_err(|e| Error::Other(e.to_string()))
+    let bytes = http_get_bytes(base_url, path, 4 * 1024 * 1024).await?;
+    String::from_utf8(bytes).map_err(|e| Error::Other(e.to_string()))
 }
 
 #[cfg(test)]

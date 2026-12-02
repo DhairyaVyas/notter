@@ -340,7 +340,7 @@ fn set(app: &AppHandle, id: &'static str, f: impl FnOnce(&mut Progress)) {
 // ---- install / remove --------------------------------------------------------
 
 async fn download(f: &'static PinnedFile) -> Result<Vec<u8>, String> {
-    notter_core::sync::http_download(f.url)
+    notter_core::sync::http_download(f.url, f.size)
         .await
         .map_err(|e| e.to_string())
 }

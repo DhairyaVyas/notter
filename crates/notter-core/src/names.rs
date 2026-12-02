@@ -2,11 +2,34 @@
 
 /// Longest file stem we create (in characters), keeping paths well under OS limits.
 const MAX_STEM_CHARS: usize = 80;
+/// Longest file stem in bytes (UTF-8). A file name may have at most 255 bytes
+/// on Linux and Android: this leaves room for a " 99" de-duplication suffix
+/// and the extension (80 emoji alone would be 320 bytes).
+const MAX_STEM_BYTES: usize = 240;
 
-const WINDOWS_RESERVED: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
+/// Is `name` (a file or folder name, any case, with or without an extension)
+/// a Windows device name? Such a file can't be made on Windows: "nul.md" is
+/// the null device, "COM1.txt" a serial port. The full list, with the
+/// superscript-digit ports and the console names.
+pub fn is_windows_device_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches([' ', '.'])
+        .to_ascii_uppercase();
+    match stem.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" => true,
+        _ => {
+            let mut chars = stem.chars();
+            let port: String = chars.by_ref().take(3).collect();
+            let digit = chars.next();
+            (port == "COM" || port == "LPT")
+                && chars.next().is_none()
+                && digit.is_some_and(|c| c.is_ascii_digit() || "¹²³".contains(c))
+        }
+    }
+}
 
 /// Turns any title into a name that is valid on Windows, macOS, Linux and Android.
 /// Returns "Untitled" if nothing usable is left.
@@ -28,17 +51,19 @@ pub fn safe_name(title: &str) -> String {
     if let Some((idx, _)) = s.char_indices().nth(MAX_STEM_CHARS) {
         s.truncate(idx);
     }
+    if s.len() > MAX_STEM_BYTES {
+        // At a character boundary.
+        let idx = (0..=MAX_STEM_BYTES)
+            .rev()
+            .find(|&i| s.is_char_boundary(i))
+            .unwrap_or(0);
+        s.truncate(idx);
+    }
     let s = s.trim_end_matches(['.', ' ']).to_string();
     if s.is_empty() {
         return "Untitled".to_string();
     }
-    let base = s
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_uppercase();
-    if WINDOWS_RESERVED.contains(&base.as_str()) {
+    if is_windows_device_name(&s) {
         return format!("{s}_");
     }
     s
@@ -104,6 +129,55 @@ mod tests {
         assert_eq!(safe_name("tab\there"), "tab here");
         let long = "x".repeat(300);
         assert_eq!(safe_name(&long).chars().count(), MAX_STEM_CHARS);
+    }
+
+    #[test]
+    fn long_names_fit_in_255_bytes() {
+        // 80 four-byte emoji are 320 bytes: cut to whole characters within 240.
+        let s = safe_name(&"😀".repeat(80));
+        assert_eq!(s, "😀".repeat(60));
+        // 80 three-byte characters are 240 bytes, which still fits.
+        assert_eq!(safe_name(&"日".repeat(100)), "日".repeat(80));
+        // Mixed widths: never splits a character.
+        let s = safe_name(&format!("ab{}", "😀".repeat(78)));
+        assert!(s.len() <= MAX_STEM_BYTES);
+        assert!(s.starts_with("ab") && s.ends_with('😀'));
+        // With a long suffix and the extension it's still a valid file name.
+        assert!(format!("{s} 99.md").len() <= 255);
+    }
+
+    #[test]
+    fn windows_device_names() {
+        for name in [
+            "CON",
+            "con",
+            "nul.md",
+            "Aux.txt",
+            "COM1",
+            "com9.md",
+            "LPT3",
+            "COM¹",
+            "lpt²",
+            "LPT³.md",
+            "CONIN$",
+            "conout$.md",
+            "COM0",
+            "nul .md",
+        ] {
+            assert!(is_windows_device_name(name), "{name}");
+            assert!(
+                safe_name(name).ends_with('_'),
+                "{name} -> {}",
+                safe_name(name)
+            );
+        }
+        for name in [
+            "CONSOLE", "COM10", "COMA", "LPT", "NULL", "my con", "Com1x", "COM⁴", "",
+        ] {
+            assert!(!is_windows_device_name(name), "{name}");
+        }
+        assert_eq!(safe_name("COM¹"), "COM¹_");
+        assert_eq!(safe_name("conin$"), "conin$_");
     }
 
     #[test]

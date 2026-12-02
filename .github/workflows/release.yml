@@ -161,12 +161,23 @@ jobs:
           fi
           ls -l "${{ matrix.asset }}"
 
+      # The signature names the file it was made for, with the version
+      # ("file:notter-mcp-0.6.0-linux-x64" in its signed comment): a copy named
+      # that way is signed, and the app (0.6 and later) only installs an add-on
+      # signed for its own version and computer. The download keeps its name.
       - name: Sign
         shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri signer sign "${{ matrix.asset }}"
+          ASSET: ${{ matrix.asset }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          SIGNED="notter-mcp-$VERSION-${ASSET#notter-mcp-}"
+          cp "$ASSET" "$SIGNED"
+          npx tauri signer sign "$SIGNED"
+          mv "$SIGNED.sig" "$ASSET.sig"
+          rm "$SIGNED"
 
       - name: Attach to the release
         if: env.IS_TAG == 'true'

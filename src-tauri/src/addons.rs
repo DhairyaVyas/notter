@@ -110,16 +110,37 @@ fn wsl_path(p: &str) -> Option<String> {
     Some(format!("/mnt/{drive}{}", chars.as_str().replace('\\', "/")))
 }
 
+/// The add-on program is a few MB; anything much bigger isn't it.
+const MAX_ADDON_BYTES: u64 = 64 * 1024 * 1024;
+/// A minisign signature file is a few hundred bytes.
+const MAX_SIG_BYTES: u64 = 16 * 1024;
+
+/// The file names a signature may name for this computer's add-on of
+/// `version` (its signed "trusted comment" says `file:<name>`). Releases from
+/// 0.6 on sign a copy named with the version ("notter-mcp-0.6.0-windows-x64.exe",
+/// see .github/workflows/release.yml), so an add-on signed for another version
+/// or another file (an older add-on, an installer) is refused. The development
+/// version also takes the older signatures without a version (0.5 and
+/// before), to test with an add-on that is already published.
+fn signed_names(asset: &str, version: &str, dev: bool) -> Vec<String> {
+    let rest = asset.strip_prefix("notter-mcp-").unwrap_or(asset);
+    let mut names = vec![format!("notter-mcp-{version}-{rest}")];
+    if dev {
+        names.push(asset.to_string());
+    }
+    names
+}
+
 /// Downloads the add-on for this app version, checks its signature, installs it.
 pub async fn install(app: &AppHandle) -> Result<(), String> {
     let asset = asset_name().ok_or("The AI add-on isn't available for this computer yet.")?;
     let version = app.package_info().version.to_string();
     let base = format!("{RELEASES}/v{version}");
-    let fetch = |name: String| {
+    let fetch = |name: String, max: u64| {
         let base = base.clone();
-        async move { notter_core::sync::http_get_bytes(&base, &name).await }
+        async move { notter_core::sync::http_get_bytes(&base, &name, max).await }
     };
-    let bytes = fetch(asset.to_string()).await.map_err(|e| {
+    let bytes = fetch(asset.to_string(), MAX_ADDON_BYTES).await.map_err(|e| {
         let e = e.to_string();
         if e.contains("404") || e.to_lowercase().contains("not found") {
             format!("The AI add-on for version {version} isn't published yet. Try again after the next update.")
@@ -127,10 +148,11 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
             format!("Couldn't download the AI add-on: {e}")
         }
     })?;
-    let sig = fetch(format!("{asset}.sig"))
+    let sig = fetch(format!("{asset}.sig"), MAX_SIG_BYTES)
         .await
         .map_err(|e| format!("Couldn't download the add-on's signature: {e}"))?;
-    verify(app, &bytes, &sig)?;
+    let dev = app.config().identifier.ends_with(".dev");
+    verify(app, &bytes, &sig, &signed_names(asset, &version, dev))?;
 
     let data_dir = app.state::<AppState>().data_dir.clone();
     let dest = mcp_path(&data_dir);
@@ -153,8 +175,9 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks a download against the updater's public key (minisign, like app updates).
-fn verify(app: &AppHandle, data: &[u8], sig_file: &[u8]) -> Result<(), String> {
+/// Checks a download against the updater's public key (minisign, like app
+/// updates), and that it was signed as one of `names`.
+fn verify(app: &AppHandle, data: &[u8], sig_file: &[u8], names: &[String]) -> Result<(), String> {
     let pubkey_b64 = app
         .config()
         .plugins
@@ -163,10 +186,23 @@ fn verify(app: &AppHandle, data: &[u8], sig_file: &[u8]) -> Result<(), String> {
         .and_then(|u| u.get("pubkey"))
         .and_then(|k| k.as_str())
         .ok_or("No signing key configured")?;
-    verify_with_key(pubkey_b64, data, sig_file)
+    verify_with_key(pubkey_b64, data, sig_file, names)
 }
 
-fn verify_with_key(pubkey_b64: &str, data: &[u8], sig_file: &[u8]) -> Result<(), String> {
+/// The file name a signature was made for: `tauri signer sign` signs the
+/// comment "timestamp:<seconds>\tfile:<name>" along with the file.
+fn signed_file_name(sig: &minisign_verify::Signature) -> Option<&str> {
+    sig.trusted_comment()
+        .split('\t')
+        .find_map(|part| part.trim().strip_prefix("file:"))
+}
+
+fn verify_with_key(
+    pubkey_b64: &str,
+    data: &[u8],
+    sig_file: &[u8],
+    names: &[String],
+) -> Result<(), String> {
     let b64 = base64::engine::general_purpose::STANDARD;
     let pubkey_text = String::from_utf8(b64.decode(pubkey_b64.trim()).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
@@ -179,9 +215,14 @@ fn verify_with_key(pubkey_b64: &str, data: &[u8], sig_file: &[u8]) -> Result<(),
     };
     let sig = minisign_verify::Signature::decode(&sig_text)
         .map_err(|e| format!("bad signature file: {e}"))?;
-    key.verify(data, &sig, true).map_err(|_| {
-        "The download didn't pass the security check, so it wasn't installed.".to_string()
-    })
+    let refused =
+        || "The download didn't pass the security check, so it wasn't installed.".to_string();
+    // The signature also covers its trusted comment, so the name can be relied on.
+    key.verify(data, &sig, true).map_err(|_| refused())?;
+    match signed_file_name(&sig) {
+        Some(name) if names.iter().any(|n| n == name) => Ok(()),
+        _ => Err(refused()),
+    }
 }
 
 pub fn remove(app: &AppHandle) -> Result<(), String> {
@@ -341,7 +382,23 @@ fn set_server(path: &Path, command: Option<&str>) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let out = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
-    notter_core::library::atomic_write(path, out.as_bytes()).map_err(|e| e.to_string())
+    // The file may hold other apps' keys: it keeps its permissions (a file
+    // only you could read stays that way), and a new one is private.
+    crate::secrets::write_with_mode(path, out.as_bytes(), Some(file_mode(path)))
+        .map_err(|e| e.to_string())
+}
+
+/// The permission bits of `path` (Linux, macOS), or 0600 if it doesn't exist.
+fn file_mode(path: &Path) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(md) = std::fs::metadata(path) {
+            return md.permissions().mode() & 0o777;
+        }
+    }
+    let _ = path;
+    0o600
 }
 
 /// Adds Notter to the Claude desktop app's settings. Returns how many settings files were updated.
@@ -395,7 +452,7 @@ mod tests {
 
     #[test]
     fn config_edit_keeps_other_settings() {
-        let dir = tempfile_dir();
+        let dir = tempfile_dir("edit");
         let p = dir.join("claude_desktop_config.json");
         std::fs::write(
             &p,
@@ -435,14 +492,94 @@ mod tests {
         let key = conf["plugins"]["updater"]["pubkey"].as_str().unwrap();
         let data = std::fs::read(&file).unwrap();
         let sig = std::fs::read(format!("{file}.sig")).unwrap();
-        verify_with_key(key, &data, &sig).unwrap();
+        let name = std::path::Path::new(&file)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let version = std::env::var("NOTTER_ADDON_VERSION").unwrap_or_default();
+        let names = signed_names(&name, &version, version.is_empty());
+        verify_with_key(key, &data, &sig, &names).unwrap();
         let mut tampered = data.clone();
         tampered[100] ^= 1;
-        assert!(verify_with_key(key, &tampered, &sig).is_err());
+        assert!(verify_with_key(key, &tampered, &sig, &names).is_err());
     }
 
-    fn tempfile_dir() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("notter-addon-test-{}", std::process::id()));
+    // A throwaway key made for these tests with `tauri signer generate`, and
+    // signatures made with `tauri signer sign` the way the release workflow
+    // signs the add-on: of a copy named with the version (VERSIONED_SIG), and
+    // of the file itself, as 0.5 and earlier did (LEGACY_SIG).
+    const TEST_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQzOTU2RDI3M0IwQ0UwMTUKUldRVjRBdzdKMjJWUTc2aEhnM3FZMFJZZTJvS3E4VFlQWS9WY3JxcFB5L1IrL2R3b3lzTEVoREQK";
+    const TEST_DATA: &[u8] = b"notter-mcp test build\n";
+    /// trusted comment: timestamp:1796195799\tfile:notter-mcp-0.6.0-linux-x64
+    const VERSIONED_SIG: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVjRBdzdKMjJWUTAvd3MvSzVsb1FzMURrZWNVQ1N1Y0lMQWxWUk1kTzM4YkxBNnZHd0JsaHVsVUlFa2QzTERUaTl6Q3RrWndZa3lFOXdGZUkvMjdyT3Q1ZnVZaDk0T3dvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTk1Nzk5CWZpbGU6bm90dGVyLW1jcC0wLjYuMC1saW51eC14NjQKeGZrOTNONUZYdXhJR0s4L2VTc2JRWDBPaXByMEcwYnlWZlZUaVhXY0FTTlBQL09KcFNpQlhVdmExcTRnUzFibnBqWjZtcnNEbENTbDNjU3BHNEQwQUE9PQo=";
+    /// trusted comment: timestamp:1796195799\tfile:notter-mcp-linux-x64
+    const LEGACY_SIG: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVjRBdzdKMjJWUTQ2MnVRY2RJUUZKNmszTGNENGpVQWt1eEp6NFMvb1FLV3N4MTByMHQrWnpWR20yeWJaOEVZcDZrQldoZjNrZ0ZCZFBiVXdGSjB2N2FFb0pRUTVwdXdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTk1Nzk5CWZpbGU6bm90dGVyLW1jcC1saW51eC14NjQKQ3JTSW9tTGJXa2FCVmszeXRoRHVxMzFOWENRWG9KK3BCeFd4QUxacFh5NWNBYVp2WDBjbG80eDVTTkhtNUhicTZUYlBCR08wcVJPMHY2QVg0dW9SQVE9PQo=";
+
+    #[test]
+    fn the_signature_must_name_this_file_and_version() {
+        let check = |sig: &str, version: &str, dev: bool| {
+            let names = signed_names("notter-mcp-linux-x64", version, dev);
+            verify_with_key(TEST_KEY, TEST_DATA, sig.as_bytes(), &names)
+        };
+        assert_eq!(
+            signed_names("notter-mcp-windows-x64.exe", "0.6.0", false),
+            vec!["notter-mcp-0.6.0-windows-x64.exe".to_string()]
+        );
+        // Made for this file and version.
+        check(VERSIONED_SIG, "0.6.0", false).unwrap();
+        check(VERSIONED_SIG, "0.6.0", true).unwrap();
+        // A real signature, but for another version of the add-on.
+        assert!(check(VERSIONED_SIG, "0.6.1", false).is_err());
+        assert!(check(VERSIONED_SIG, "0.5.0", true).is_err());
+        // Signed without a version (0.5 and earlier): only the development version takes it.
+        assert!(check(LEGACY_SIG, "0.6.0", false).is_err());
+        check(LEGACY_SIG, "0.6.0", true).unwrap();
+        // Another file's name (the Windows add-on, an installer) is refused.
+        let names = signed_names("notter-mcp-windows-x64.exe", "0.6.0", true);
+        assert!(verify_with_key(TEST_KEY, TEST_DATA, VERSIONED_SIG.as_bytes(), &names).is_err());
+        assert!(verify_with_key(TEST_KEY, TEST_DATA, LEGACY_SIG.as_bytes(), &names).is_err());
+        // Changed bytes fail as before.
+        let names = signed_names("notter-mcp-linux-x64", "0.6.0", false);
+        assert!(
+            verify_with_key(
+                TEST_KEY,
+                b"notter-mcp test build!",
+                VERSIONED_SIG.as_bytes(),
+                &names
+            )
+            .is_err()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_edit_keeps_the_file_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile_dir("mode");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let p = dir.join("claude_desktop_config.json");
+        std::fs::write(&p, r#"{"mcpServers":{"other":{"env":{"API_KEY":"k"}}}}"#).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+        set_server(&p, Some("/x/notter-mcp")).unwrap();
+        assert_eq!(mode(&p), 0o600);
+        set_server(&p, None).unwrap();
+        assert_eq!(mode(&p), 0o600);
+        // A readable file stays readable (Claude must still be able to read it).
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        set_server(&p, Some("/x/notter-mcp")).unwrap();
+        assert_eq!(mode(&p), 0o644);
+        // A new one is private.
+        let q = dir.join("new/claude_desktop_config.json");
+        set_server(&q, Some("/x/notter-mcp")).unwrap();
+        assert_eq!(mode(&q), 0o600);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn tempfile_dir(name: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("notter-addon-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

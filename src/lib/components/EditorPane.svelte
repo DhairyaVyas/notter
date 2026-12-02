@@ -505,10 +505,7 @@
   // Formulas and diagrams are drawn by the optional add-ons (Settings → Add-ons).
   const visuals = createVisualHost({
     status: () => store.addons,
-    openAddons: () => {
-      store.settingsTab = 'addons'
-      store.settingsOpen = true
-    },
+    openAddons: () => store.openSettings('addons'),
   })
   const stopVisuals = onRenderersChanged(() => editor?.refreshVisuals())
   onDestroy(stopVisuals)

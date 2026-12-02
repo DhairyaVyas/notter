@@ -29,6 +29,17 @@ pub struct AppState {
     library: RwLock<Option<SharedLibrary>>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
     progress: Mutex<ScanProgress>,
+    /// The notes folder the user just chose in the folder picker (desktop),
+    /// for `set_notes_folder`: the page never sends a path itself.
+    pub picked_folder: Mutex<Option<PathBuf>>,
+    /// Folders pictures were shown from this session (see `allow_pictures`).
+    asset_dirs: Mutex<AssetDirs>,
+}
+
+#[derive(Default)]
+struct AssetDirs {
+    allowed: Vec<PathBuf>,
+    forbidden: Vec<PathBuf>,
 }
 
 /// Event sent to the UI when notes changed outside the UI's own actions
@@ -37,6 +48,9 @@ pub const LIBRARY_CHANGED: &str = "library-changed";
 
 impl AppState {
     pub fn new(data_dir: PathBuf) -> Self {
+        // Settings, the sync password file (without a keychain), indexes and
+        // history: only for this user (Linux, macOS).
+        crate::secrets::make_private_dir(&data_dir);
         let settings = Settings::load(&data_dir);
         let mut math = notter_core::math::MathEngine::new();
         math.set_exchange_rates(load_cached_rates(&data_dir));
@@ -54,7 +68,40 @@ impl AppState {
                 finished: true,
                 ..Default::default()
             }),
+            picked_folder: Mutex::new(None),
+            asset_dirs: Mutex::new(AssetDirs::default()),
         }
+    }
+
+    /// Pictures in notes are shown through Tauri's asset protocol: lets it
+    /// read `folder` (the notes folder being opened) and no longer the notes
+    /// folders opened before in this session. Tauri can't take a folder off
+    /// its list again, so those are forbidden instead, unless one holds the
+    /// other. Returns false when part of `folder` was forbidden that way
+    /// earlier (the user went back to a folder): its pictures show again
+    /// after Notter restarts.
+    fn allow_pictures(&self, app: &AppHandle, folder: &Path) -> bool {
+        let folder = folder
+            .canonicalize()
+            .unwrap_or_else(|_| folder.to_path_buf());
+        let scope = app.asset_protocol_scope();
+        let mut dirs = self.asset_dirs.lock().expect("asset dirs lock");
+        let (keep, drop): (Vec<PathBuf>, Vec<PathBuf>) = std::mem::take(&mut dirs.allowed)
+            .into_iter()
+            .partition(|old| folder.starts_with(old) || old.starts_with(&folder));
+        for old in drop {
+            let _ = scope.forbid_directory(&old, true);
+            dirs.forbidden.push(old);
+        }
+        dirs.allowed = keep;
+        if !dirs.allowed.contains(&folder) {
+            let _ = scope.allow_directory(&folder, true);
+            dirs.allowed.push(folder.clone());
+        }
+        !dirs
+            .forbidden
+            .iter()
+            .any(|f| folder.starts_with(f) || f.starts_with(&folder))
     }
 
     pub fn settings(&self) -> Settings {
@@ -92,7 +139,8 @@ impl AppState {
 
     /// Opens the notes folder: loads the cached index immediately (fast start),
     /// then rescans the folder and starts watching it in the background.
-    pub fn open_library(&self, app: &AppHandle, folder: &Path) -> Result<(), String> {
+    /// Returns false if its pictures show only after a restart (see `allow_pictures`).
+    pub fn open_library(&self, app: &AppHandle, folder: &Path) -> Result<bool, String> {
         std::fs::create_dir_all(folder)
             .map_err(|e| format!("Can't create the notes folder: {e}"))?;
         let index_path = index_path_for(&self.data_dir, folder);
@@ -108,8 +156,8 @@ impl AppState {
         lib.set_reminders_hook(Some(Arc::new(move || reminders.kick())));
         let shared: SharedLibrary = Arc::new(Mutex::new(lib));
 
-        // Images in notes are shown through the asset protocol; allow this folder only.
-        let _ = app.asset_protocol_scope().allow_directory(folder, true);
+        // Images in notes are shown through the asset protocol; this folder only.
+        let pictures = self.allow_pictures(app, folder);
 
         *self.watcher.lock().expect("watcher lock") = None; // stop watching the old folder
         *self.library.write().expect("library lock") = Some(shared.clone());
@@ -138,7 +186,7 @@ impl AppState {
                 start_watcher(&app, shared, root);
             })
             .map_err(|e| e.to_string())?;
-        Ok(())
+        Ok(pictures)
     }
 }
 

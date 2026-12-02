@@ -339,7 +339,7 @@
       } else store.focusSearch?.()
     } else if (key === ',') {
       e.preventDefault()
-      store.settingsOpen = true
+      store.openSettings()
     } else if (key === 'c' && e.shiftKey && !e.altKey && store.selectedId) {
       e.preventDefault()
       void copyAsMarkdown(store.selectedId)
@@ -446,7 +446,8 @@
 {/if}
 
 <Overlays />
-{#if store.settingsOpen}<SettingsPanel />{/if}
+<!-- A note in its own window opens Settings in the main window (store.openSettings). -->
+{#if store.settingsOpen && !store.solo}<SettingsPanel />{/if}
 {#if store.paletteOpen}<CommandPalette />{/if}
 <HistoryPanel />
 <CsvViewer />

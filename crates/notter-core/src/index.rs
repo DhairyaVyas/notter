@@ -61,10 +61,22 @@ impl Index {
         Self::init(Connection::open_in_memory()?, root_key)
     }
 
+    /// Empties the journal (WAL) into the database, e.g. after a note was
+    /// locked, so its old text isn't left in the journal (in the database
+    /// it was zeroed: secure_delete). Best effort.
+    pub fn checkpoint(&self) {
+        let _ = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    }
+
     fn init(conn: Connection, root_key: &str) -> Result<Self> {
+        // secure_delete: text removed from the index (a note that got locked)
+        // is overwritten with zeros, not left readable in free space.
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
+             PRAGMA secure_delete=ON;
              PRAGMA temp_store=MEMORY;
              PRAGMA cache_size=-32768;
              PRAGMA mmap_size=268435456;

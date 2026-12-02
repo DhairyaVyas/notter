@@ -191,6 +191,13 @@ impl Model {
             return Err(Error::Invalid("the embeddings are empty".into()));
         }
         let embeddings = st.read_f32(name)?;
+        // One vector of `dim` numbers per row, exactly (rows are looked up by
+        // slicing, so a shorter matrix would be read past its end).
+        if rows.checked_mul(dim) != Some(embeddings.len()) {
+            return Err(Error::Invalid(
+                "the embeddings don't match their size".into(),
+            ));
+        }
         let weights = match st.info("weights") {
             Some(_) => Some(st.read_f32("weights")?),
             None => None,

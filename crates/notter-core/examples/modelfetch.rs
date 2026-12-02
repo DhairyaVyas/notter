@@ -8,7 +8,7 @@ async fn main() {
     let t = std::time::Instant::now();
     for f in MODEL_FILES.iter() {
         let (base, name) = f.url.rsplit_once('/').unwrap();
-        let bytes = notter_core::sync::http_get_bytes(base, name)
+        let bytes = notter_core::sync::http_get_bytes(base, name, f.size)
             .await
             .expect("download");
         f.verify(&bytes).expect("verify");

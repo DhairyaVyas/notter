@@ -15,6 +15,9 @@ mod state;
 mod sync;
 mod webaddons;
 mod widgets;
+// Which windows may call which commands (used by build.rs; checked by its tests).
+#[cfg(test)]
+mod window_commands;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -162,7 +165,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap,
             commands::frontend_ready,
+            commands::pick_notes_folder,
             commands::set_notes_folder,
+            commands::open_settings,
             commands::update_settings,
             commands::list_notes,
             commands::read_note,

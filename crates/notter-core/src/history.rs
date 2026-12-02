@@ -83,6 +83,11 @@ pub const KEEP_DAILY: Millis = 90 * DAY;
 pub const KEEP_MIN: usize = 5;
 /// At most this many versions per note.
 pub const MAX_VERSIONS: usize = 200;
+/// At most this much text (bytes) in one note's versions; the oldest go first.
+/// Five versions of the biggest possible note (10 MB) fit, while notes of an
+/// ordinary size (a few KB) reach [`MAX_VERSIONS`] long before this. Without
+/// it, a big note edited often could fill the disk (200 × 10 MB = 2 GB).
+pub const MAX_NOTE_HISTORY_BYTES: u64 = 50 * 1024 * 1024;
 /// Versions of a deleted note are kept this long after it was deleted.
 pub const KEEP_DELETED: Millis = 90 * DAY;
 
@@ -239,12 +244,19 @@ struct Newest {
 
 type Clock = Arc<dyn Fn() -> Millis + Send + Sync>;
 
+/// A version as retention sees it: (rowid, ts, size in bytes).
+type VersionRow = (i64, Millis, i64);
+
 /// The version history of one notes folder. Attach it to the library with
 /// [`Library::set_history`]; the library then saves versions by itself.
 pub struct HistoryStore {
     conn: Connection,
     actor: Actor,
     clock: Clock,
+    /// Plain versions of a note that got locked were just deleted: once that
+    /// is committed, the database's journal (WAL) is emptied too, so no copy
+    /// of the plain text stays there.
+    scrub: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for HistoryStore {
@@ -315,6 +327,26 @@ pub fn keep_flags(ts: &[Millis], now: Millis, deleted: Option<Millis>) -> Vec<bo
     keep
 }
 
+/// Applies [`MAX_NOTE_HISTORY_BYTES`] to `keep` (from [`keep_flags`]): going
+/// from the newest version (`sizes` in the same order, newest first), the
+/// versions that no longer fit are dropped. The newest kept one always stays.
+pub fn keep_within_size(sizes: &[u64], keep: &mut [bool]) {
+    let mut total = 0u64;
+    let mut full = false;
+    for (k, &size) in keep.iter_mut().zip(sizes) {
+        if !*k {
+            continue;
+        }
+        let first = total == 0;
+        total = total.saturating_add(size.max(1));
+        if full || (!first && total > MAX_NOTE_HISTORY_BYTES) {
+            // This one and every older one.
+            full = true;
+            *k = false;
+        }
+    }
+}
+
 impl HistoryStore {
     /// The database file for a notes folder inside `history_dir` (normally
     /// `<app data>/history`).
@@ -360,9 +392,13 @@ impl HistoryStore {
                 "The version history was written by a newer version of Notter.".into(),
             ));
         }
+        // secure_delete: deleted versions are overwritten with zeros instead of
+        // staying readable in free space (locking a note deletes its plain
+        // versions, which must not be recoverable from the file afterwards).
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
+             PRAGMA secure_delete=ON;
              CREATE TABLE IF NOT EXISTS versions(
                 rowid INTEGER PRIMARY KEY,
                 note TEXT NOT NULL,
@@ -385,7 +421,22 @@ impl HistoryStore {
             conn,
             actor: Actor::App,
             clock: Arc::new(note::now_ms),
+            scrub: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// After plain versions were deleted (and committed): moves everything
+    /// from the journal into the database and empties the journal, so the
+    /// deleted text (zeroed in the database by secure_delete) doesn't stay in
+    /// it either. Best effort: another program reading the history at that
+    /// moment can keep part of the journal until the next time.
+    fn scrub_if_needed(&self) {
+        use std::sync::atomic::Ordering;
+        if self.scrub.swap(false, Ordering::SeqCst) {
+            let _ = self
+                .conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        }
     }
 
     pub fn actor(&self) -> Actor {
@@ -421,10 +472,12 @@ impl HistoryStore {
         match f() {
             Ok(v) => {
                 self.conn.execute_batch("COMMIT")?;
+                self.scrub_if_needed();
                 Ok(v)
             }
             Err(e) => {
                 let _ = self.conn.execute_batch("ROLLBACK");
+                self.scrub.store(false, std::sync::atomic::Ordering::SeqCst);
                 Err(e)
             }
         }
@@ -493,10 +546,10 @@ impl HistoryStore {
     }
 
     fn thin(&self, id: &str, now: Millis) -> Result<usize> {
-        let rows: Vec<(i64, Millis)> = self
+        let rows: Vec<VersionRow> = self
             .conn
-            .prepare_cached("SELECT rowid, ts FROM versions WHERE note=?1 ORDER BY ts DESC")?
-            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .prepare_cached("SELECT rowid, ts, size FROM versions WHERE note=?1 ORDER BY ts DESC")?
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
         let deleted: Option<Millis> = self
             .conn
@@ -506,14 +559,18 @@ impl HistoryStore {
         self.drop_unkept(&rows, now, deleted)
     }
 
+    /// Deletes the versions (of one note, newest first) that the retention
+    /// rules and the size limit don't keep.
     fn drop_unkept(
         &self,
-        rows: &[(i64, Millis)],
+        rows: &[VersionRow],
         now: Millis,
         deleted: Option<Millis>,
     ) -> Result<usize> {
         let ts: Vec<Millis> = rows.iter().map(|r| r.1).collect();
-        let keep = keep_flags(&ts, now, deleted);
+        let sizes: Vec<u64> = rows.iter().map(|r| r.2.max(0) as u64).collect();
+        let mut keep = keep_flags(&ts, now, deleted);
+        keep_within_size(&sizes, &mut keep);
         let mut stmt = self
             .conn
             .prepare_cached("DELETE FROM versions WHERE rowid=?1")?;
@@ -528,10 +585,14 @@ impl HistoryStore {
     }
 
     fn forget_unlocked_in(&self, id: &str) -> Result<usize> {
-        Ok(self
+        let n = self
             .conn
             .prepare_cached("DELETE FROM versions WHERE note=?1 AND locked=0")?
-            .execute([id])?)
+            .execute([id])?;
+        if n > 0 {
+            self.scrub.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(n)
     }
 
     fn snapshot_in(&self, id: &str, path: &str, text: &str, reason: Reason) -> Result<bool> {
@@ -721,9 +782,12 @@ impl HistoryStore {
             .ok_or_else(|| Error::NotFound("version".into()))
     }
 
-    /// Deletes a note's plain-text versions (it was just locked).
+    /// Deletes a note's plain-text versions (it was just locked), leaving no
+    /// copy of them in the database file or its journal.
     pub fn forget_unlocked(&self, id: &str) -> Result<usize> {
-        self.forget_unlocked_in(id)
+        let n = self.forget_unlocked_in(id);
+        self.scrub_if_needed();
+        n
     }
 
     fn mark_gone_in(&self, id: &str) -> Result<()> {
@@ -790,17 +854,17 @@ impl HistoryStore {
                 .prepare("SELECT note, at FROM gone")?
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
-            let mut by_note: HashMap<String, Vec<(i64, Millis)>> = HashMap::new();
+            let mut by_note: HashMap<String, Vec<VersionRow>> = HashMap::new();
             {
                 let mut stmt = self
                     .conn
-                    .prepare("SELECT note, rowid, ts FROM versions ORDER BY note, ts DESC")?;
+                    .prepare("SELECT note, rowid, ts, size FROM versions ORDER BY note, ts DESC")?;
                 let mut rows = stmt.query([])?;
                 while let Some(r) = rows.next()? {
                     by_note
                         .entry(r.get(0)?)
                         .or_default()
-                        .push((r.get(1)?, r.get(2)?));
+                        .push((r.get(1)?, r.get(2)?, r.get(3)?));
                 }
             }
             let mut n = 0;
@@ -887,12 +951,15 @@ impl Library {
         if let Some(h) = &self.history {
             let _ = h.forget_unlocked(id);
         }
+        // The search index just swapped the note's text for its title: empty
+        // its journal too (its deleted text is zeroed by secure_delete).
+        self.index.checkpoint();
     }
 
     /// The note at `meta` is about to be deleted permanently.
     pub(crate) fn history_purge(&self, meta: &NoteMeta) {
         let Some(h) = &self.history else { return };
-        let text = std::fs::read_to_string(self.abs(&meta.path)).ok();
+        let text = crate::library::read_note_text(&self.abs(&meta.path)).ok();
         let _ = h.tx(|| {
             if let Some(text) = &text {
                 h.snapshot_in(&meta.id, &meta.path, text, Reason::Delete)?;
@@ -918,7 +985,7 @@ impl Library {
     pub fn versions(&self, id: &str) -> Result<Vec<Version>> {
         let mut list = self.history_store()?.list(id)?;
         if let Some(m) = self.get(id)
-            && let Ok(text) = std::fs::read_to_string(self.abs(&m.path))
+            && let Ok(text) = crate::library::read_note_text(&self.abs(&m.path))
         {
             let body = content_hash(&note::parse(&text).body);
             for v in &mut list {
