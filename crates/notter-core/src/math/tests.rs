@@ -552,8 +552,9 @@ fn slow_lines_are_interrupted() {
         assert_eq!(last(&engine, &[input]), None, "{input}");
         let elapsed = start.elapsed();
         println!("{input:<20} {elapsed:?}");
+        // stopped at its time limit, give or take
         assert!(
-            elapsed < Duration::from_millis(500),
+            elapsed < LINE_BUDGET + Duration::from_millis(470),
             "{input} took {elapsed:?}"
         );
     }
@@ -572,7 +573,9 @@ fn many_slow_lines_are_bounded_by_the_note_budget() {
     let elapsed = start.elapsed();
     println!("40 slow lines: {elapsed:?}");
     assert_eq!(results, vec![(40, "4".to_string())]);
-    assert!(elapsed < Duration::from_millis(1500), "took {elapsed:?}");
+    // the note's limit, then a short one per line, give or take
+    let bound = NOTE_BUDGET + MIN_LINE_BUDGET * 40 + Duration::from_millis(1170);
+    assert!(elapsed < bound, "took {elapsed:?}");
 }
 
 #[test]

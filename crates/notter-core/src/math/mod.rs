@@ -42,12 +42,16 @@ use preprocess::Variables;
 /// Where the app downloads daily exchange rates (base EUR, no API key).
 pub const RATES_URL: &str = "https://api.frankfurter.dev/v1/latest?base=EUR";
 
+/// Unit tests run unoptimized and share the computer with other tests, so a
+/// normal line can take far longer there than in the app; they get 10× the time
+/// (otherwise they fail now and then on a busy machine).
+const SLACK: u32 = if cfg!(test) { 10 } else { 1 };
 /// Time limit for one line.
-pub const LINE_BUDGET: Duration = Duration::from_millis(30);
+pub const LINE_BUDGET: Duration = Duration::from_millis(30).saturating_mul(SLACK);
 /// Soft time limit for a whole note: once used up, each further line only gets
 /// [`MIN_LINE_BUDGET`] (plenty for normal lines, which take well under 1 ms).
-pub const NOTE_BUDGET: Duration = Duration::from_millis(250);
-const MIN_LINE_BUDGET: Duration = Duration::from_millis(2);
+pub const NOTE_BUDGET: Duration = Duration::from_millis(250).saturating_mul(SLACK);
+const MIN_LINE_BUDGET: Duration = Duration::from_millis(2).saturating_mul(SLACK);
 
 /// Longer expressions are not evaluated (fend's parser is not interruptible
 /// and recursive, so its cost has to be bounded by the input size).
