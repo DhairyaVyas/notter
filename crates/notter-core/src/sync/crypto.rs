@@ -55,6 +55,17 @@ fn random_bytes<const N: usize>() -> Result<[u8; N]> {
     Ok(b)
 }
 
+/// Largest Argon2 settings accepted from `crypto.json`: 64 MiB, 8 passes, 4
+/// lanes. Notter has always written the defaults (19 MiB, 2 passes, 1 lane),
+/// so this leaves room without letting a tampered file ask for a gigabyte.
+const MAX_M_COST: u32 = 64 * 1024;
+const MAX_T_COST: u32 = 8;
+const MAX_P_COST: u32 = 4;
+
+fn params_ok(m: u32, t: u32, p: u32) -> bool {
+    m <= MAX_M_COST && (1..=MAX_T_COST).contains(&t) && (1..=MAX_P_COST).contains(&p)
+}
+
 fn derive_key(passphrase: &str, salt: &[u8], m: u32, t: u32, p: u32) -> Result<[u8; 32]> {
     let params = Params::new(m, t, p, Some(32))
         .map_err(|e| Error::Invalid(format!("bad encryption settings: {e}")))?;
@@ -102,8 +113,9 @@ impl Cipher {
                 "the sync storage uses an encryption format this version of Notter doesn't know; update the app".into(),
             ));
         }
-        // Refuse absurd parameters from a tampered header (memory > 1 GiB).
-        if header.m_cost > 1024 * 1024 || header.t_cost > 64 || header.p_cost > 64 {
+        // Refuse parameters far from what Notter writes (a tampered header could
+        // otherwise make every sync burn a lot of memory and CPU).
+        if !params_ok(header.m_cost, header.t_cost, header.p_cost) {
             return Err(Error::Invalid(
                 "the sync storage has invalid encryption settings".into(),
             ));
@@ -183,5 +195,39 @@ mod tests {
             Cipher::open("wrong", &header),
             Err(Error::Auth(_))
         ));
+    }
+
+    #[test]
+    fn settings_far_from_the_defaults_are_refused_before_any_work() {
+        let (header, _) = Cipher::create("correct horse").unwrap();
+        assert_eq!(
+            (header.m_cost, header.t_cost, header.p_cost),
+            (19 * 1024, 2, 1),
+            "what Notter writes is accepted"
+        );
+        for (m, t, p) in [
+            (1024 * 1024, 2, 1), // 1 GiB of memory
+            (64 * 1024 + 1, 2, 1),
+            (19 * 1024, 64, 1), // 64 passes
+            (19 * 1024, 9, 1),
+            (19 * 1024, 2, 16),
+            (19 * 1024, 0, 1),
+        ] {
+            let bad = CryptoHeader {
+                m_cost: m,
+                t_cost: t,
+                p_cost: p,
+                ..header.clone()
+            };
+            let started = std::time::Instant::now();
+            assert!(
+                matches!(Cipher::open("correct horse", &bad), Err(Error::Invalid(_))),
+                "{m} {t} {p}"
+            );
+            assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        }
+        // The largest accepted settings (not derived here: slow in test builds).
+        assert!(params_ok(64 * 1024, 8, 4));
+        assert!(params_ok(19 * 1024, 2, 1));
     }
 }

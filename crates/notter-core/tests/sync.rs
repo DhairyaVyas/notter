@@ -181,6 +181,17 @@ struct TestStore {
     /// Fail every put once this many puts have happened.
     fail_after: AtomicUsize,
     fail_manifest: AtomicBool,
+    /// Like a hostile server: reports this size for objects whose path ends
+    /// with the given text (the bytes sent stay what they are).
+    claim_size: Mutex<Option<(String, u64)>>,
+    /// Crash (panic) on every download.
+    panic_on_get: AtomicBool,
+    /// Say every object was last changed two days ago.
+    backdate: AtomicBool,
+    /// Answer this many note uploads (encrypted layout) with "423 Locked" from
+    /// the folder creation (a WebDAV server busy with parallel uploads into a
+    /// new folder).
+    locked_puts: AtomicUsize,
 }
 
 impl TestStore {
@@ -190,6 +201,10 @@ impl TestStore {
             puts: AtomicUsize::new(0),
             fail_after: AtomicUsize::new(usize::MAX),
             fail_manifest: AtomicBool::new(false),
+            claim_size: Mutex::new(None),
+            panic_on_get: AtomicBool::new(false),
+            backdate: AtomicBool::new(false),
+            locked_puts: AtomicUsize::new(0),
         })
     }
     fn puts(&self) -> usize {
@@ -201,6 +216,18 @@ impl fmt::Display for TestStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "TestStore")
     }
+}
+
+/// Takes one from a counter that is above zero.
+fn take_one(n: &AtomicUsize) -> bool {
+    let mut cur = n.load(Ordering::SeqCst);
+    while cur > 0 {
+        match n.compare_exchange(cur, cur - 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(now) => cur = now,
+        }
+    }
+    false
 }
 
 fn injected(path: &Path) -> object_store::Error {
@@ -227,6 +254,12 @@ impl ObjectStore for TestStore {
         if n >= self.fail_after.load(Ordering::SeqCst) {
             return Err(injected(location));
         }
+        if location.as_ref().starts_with(".notter/e/") && take_one(&self.locked_puts) {
+            return Err(object_store::Error::Generic {
+                store: "HTTP",
+                source: format!("Error performing MKCOL http://10.0.2.2:8091/notes/{location} - Server returned non-2xx status code: 423 Locked: Locked").into(),
+            });
+        }
         self.inner.put_opts(location, payload, opts).await
     }
     async fn put_multipart_opts(
@@ -241,7 +274,20 @@ impl ObjectStore for TestStore {
         location: &Path,
         options: GetOptions,
     ) -> object_store::Result<GetResult> {
-        self.inner.get_opts(location, options).await
+        if self.panic_on_get.load(Ordering::SeqCst) {
+            panic!("injected crash reading {location}");
+        }
+        let mut r = self.inner.get_opts(location, options).await?;
+        let claim = self.claim_size.lock().unwrap().clone();
+        if let Some((suffix, size)) = claim
+            && location.as_ref().ends_with(&suffix)
+        {
+            r.meta.size = size;
+        }
+        if self.backdate.load(Ordering::SeqCst) {
+            r.meta.last_modified -= chrono::Duration::days(2);
+        }
+        Ok(r)
     }
     fn delete_stream(
         &self,
@@ -1168,12 +1214,17 @@ async fn wrong_or_missing_passphrase_is_a_clear_error() {
     let a = dev_with(
         BackendConfig::Memory(store.clone()),
         "Laptop",
-        Some("right"),
+        Some("the right passphrase"),
     );
     a.create("", "# Hi\n");
     a.sync().await;
 
     let wrong = dev_with(BackendConfig::Memory(store.clone()), "Phone", Some("wrong"));
+    match wrong.engine.sync(&wrong.lib).await {
+        Err(Error::Auth(msg)) => assert!(msg.contains("passphrase"), "{msg}"),
+        other => panic!("expected Auth error, got {other:?}"),
+    }
+    // The same answer again (without running the slow key derivation again).
     match wrong.engine.sync(&wrong.lib).await {
         Err(Error::Auth(msg)) => assert!(msg.contains("passphrase"), "{msg}"),
         other => panic!("expected Auth error, got {other:?}"),
@@ -1194,15 +1245,60 @@ async fn wrong_or_missing_passphrase_is_a_clear_error() {
     let p = dev(&plain, "Laptop");
     p.create("", "# Plain\n");
     p.sync().await;
-    let e = dev_with(BackendConfig::Memory(plain.clone()), "Phone", Some("pw"));
-    assert!(matches!(
-        e.engine.sync(&e.lib).await,
-        Err(Error::Invalid(_))
-    ));
+    let e = dev_with(
+        BackendConfig::Memory(plain.clone()),
+        "Phone",
+        Some("a long enough passphrase"),
+    );
+    match e.engine.sync(&e.lib).await {
+        Err(Error::Invalid(msg)) => assert!(msg.contains("unencrypted"), "{msg}"),
+        other => panic!("expected Invalid error, got {other:?}"),
+    }
     assert!(matches!(
         e.engine.test_connection().await,
         Err(Error::Invalid(_))
     ));
+}
+
+#[tokio::test]
+async fn new_encrypted_storage_needs_a_12_character_passphrase() {
+    let store = Arc::new(InMemory::new());
+    let short = dev_with(
+        BackendConfig::Memory(store.clone()),
+        "Laptop",
+        Some("elevenchars"),
+    );
+    short.create("", "# Hi\n");
+    for r in [
+        short.engine.test_connection().await,
+        short.engine.check_new_passphrase().await,
+        short.engine.sync(&short.lib).await.map(|_| ()),
+    ] {
+        match r {
+            Err(Error::Invalid(msg)) => assert!(msg.contains("12 characters"), "{msg}"),
+            other => panic!("expected the 12-character rule, got {other:?}"),
+        }
+    }
+    assert!(
+        remote_objects(&store).await.is_empty(),
+        "nothing was set up with it"
+    );
+
+    // Twelve characters (letters, spaces, anything) are enough.
+    let ok = dev_with(
+        BackendConfig::Memory(store.clone()),
+        "Phone",
+        Some("twelve chars"),
+    );
+    ok.engine.check_new_passphrase().await.unwrap();
+    ok.engine.test_connection().await.unwrap();
+    ok.create("", "# Hello\n");
+    ok.sync().await;
+    assert!(
+        remote_objects(&store)
+            .await
+            .contains_key(".notter/crypto.json")
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1552,4 +1648,425 @@ async fn sync_keeps_the_text_it_replaces_in_history() {
     assert_eq!(d.len(), 1);
     assert_eq!(d[0].id, gone);
     assert_eq!(d[0].title, "Old list");
+}
+
+// ---------------------------------------------------------------------------
+// Safety (0.6): old copies, mass deletions, oversized answers, damaged state
+// ---------------------------------------------------------------------------
+
+const PASS: Option<&str> = Some("correct horse battery");
+
+async fn get_bytes(store: &InMemory, key: &str) -> Vec<u8> {
+    store
+        .get_opts(&Path::from(key), GetOptions::default())
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap()
+        .to_vec()
+}
+
+async fn put_bytes(store: &InMemory, key: &str, bytes: Vec<u8>) {
+    store
+        .put_opts(
+            &Path::from(key),
+            PutPayload::from(bytes),
+            PutMode::Overwrite.into(),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn encrypted_storage_refuses_an_old_copy_of_a_note() {
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let a = dev_with(custom(&ts, true), "Laptop", PASS);
+    let b = dev_with(custom(&ts, true), "Phone", PASS);
+    let id = a.create("", "# Bank\n\nhint: old\n");
+    converge(&[&a, &b]).await;
+    let key = format!(".notter/e/{id}");
+    let old = get_bytes(&mem, &key).await;
+
+    a.edit(&id, "# Bank\n\nhint: new\n");
+    a.sync().await;
+    // The storage keeps the old copy and serves it again, dated long ago.
+    put_bytes(&mem, &key, old).await;
+    ts.backdate.store(true, Ordering::SeqCst);
+
+    // A device that is behind and a new one both refuse it.
+    let c = dev_with(custom(&ts, true), "Tablet", PASS);
+    for d in [&b, &c] {
+        let r = d.sync().await;
+        assert!(r.skipped >= 1, "{r:?}");
+    }
+    assert_eq!(b.body(&id), "# Bank\n\nhint: old\n", "nothing changed");
+    assert!(c.l().get(&id).is_none(), "the old text never arrives");
+    // The laptop keeps its version: not rolled back, no conflict copy.
+    for _ in 0..2 {
+        a.sync().await;
+        b.sync().await;
+    }
+    assert_eq!(a.body(&id), "# Bank\n\nhint: new\n");
+    assert_eq!(a.l().len(), 1);
+
+    // Once the storage has the real object again, everyone gets it.
+    a.edit(&id, "# Bank\n\nhint: newest\n");
+    converge(&[&a, &b, &c]).await;
+    for d in [&a, &b, &c] {
+        assert_eq!(d.body(&id), "# Bank\n\nhint: newest\n");
+        assert_eq!(d.l().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn encrypted_upload_whose_index_update_was_lost_still_arrives() {
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let a = dev_with(custom(&ts, true), "Laptop", PASS);
+    let b = dev_with(custom(&ts, true), "Phone", PASS);
+    let id = a.create("", "# Trip\n\nday one\n");
+    converge(&[&a, &b]).await;
+
+    // The laptop uploads its edit, but the index update never happens.
+    a.edit(&id, "# Trip\n\nday one\n\nday two\n");
+    ts.fail_manifest.store(true, Ordering::SeqCst);
+    assert!(a.engine.sync(&a.lib).await.is_err());
+    ts.fail_manifest.store(false, Ordering::SeqCst);
+
+    // A new device needs the note: right away it waits (the laptop may just
+    // be finishing its sync) ...
+    let c = dev_with(custom(&ts, true), "Tablet", PASS);
+    let r = c.sync().await;
+    assert!(r.skipped >= 1);
+    assert!(c.l().get(&id).is_none());
+    // ... later it takes the newer version, because the object itself says
+    // it's newer than the index.
+    ts.backdate.store(true, Ordering::SeqCst);
+    c.sync().await;
+    assert_eq!(c.body(&id), "# Trip\n\nday one\n\nday two\n");
+    // That fixes the index, so the phone gets it too.
+    b.sync().await;
+    assert_eq!(b.body(&id), "# Trip\n\nday one\n\nday two\n");
+
+    // When the laptop comes back, nothing is duplicated.
+    converge(&[&a, &b, &c]).await;
+    for d in [&a, &b, &c] {
+        assert_eq!(d.l().len(), 1);
+        assert_eq!(d.body(&id), "# Trip\n\nday one\n\nday two\n");
+    }
+}
+
+#[tokio::test]
+async fn forged_index_deleting_everything_asks_and_keep_my_notes_keeps_them() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let ids: Vec<String> = (0..20)
+        .map(|i| a.create("", &format!("# Note {i}\n\ntext {i}\n")))
+        .collect();
+    converge(&[&a, &b]).await;
+
+    // Someone with access to the storage marks every note "deleted for good".
+    let mut m = manifest_json(&store).await;
+    for e in m["notes"].as_object_mut().unwrap().values_mut() {
+        e["purged"] = true.into();
+        e["deleted"] = true.into();
+        e["vv"]["intruder"] = 7.into();
+    }
+    put_bytes(
+        &store,
+        ".notter/manifest.json",
+        serde_json::to_vec(&m).unwrap(),
+    )
+    .await;
+
+    // The phone deletes nothing and asks; its other changes still sync.
+    let fresh = b.create("", "# Written meanwhile\n");
+    let r = b.sync().await;
+    let q = r.question.clone().expect("asks first");
+    assert_eq!((q.count, q.from_here), (20, 0));
+    assert_eq!(q.devices, vec!["Laptop".to_string()]);
+    assert_eq!(q.titles.len(), 5);
+    assert_eq!(b.l().len(), 21);
+    for id in &ids {
+        assert!(b.meta(id).deleted.is_none());
+    }
+    assert!(manifest_json(&store).await["notes"][&fresh].is_object());
+    // Syncing again (every minute) asks the same question and deletes nothing.
+    let again = b.sync().await;
+    assert_eq!(again.question.map(|q| q.token), Some(q.token.clone()));
+    assert_eq!(b.l().len(), 21);
+    // The laptop is asked too (and gets the phone's new note).
+    assert!(a.sync().await.question.is_some());
+    assert_eq!(a.l().len(), 21);
+    assert!(ids.iter().all(|id| a.meta(id).deleted.is_none()));
+
+    // A stale answer does nothing.
+    assert!(!b.engine.answer_deletions("not the question", false));
+    // "Keep my notes".
+    assert!(b.engine.answer_deletions(&q.token, false));
+    let r = b.sync().await;
+    assert!(r.question.is_none(), "{r:?}");
+    let m = manifest_json(&store).await;
+    for id in &ids {
+        assert_eq!(m["notes"][id]["purged"], false, "back in the storage");
+        assert_eq!(m["notes"][id]["deleted"], false);
+    }
+    // The laptop's question goes away, and a new device gets every note.
+    let r = a.sync().await;
+    assert!(r.question.is_none(), "{r:?}");
+    converge(&[&a, &b]).await;
+    assert_eq!(a.l().len(), 21);
+    let c = dev(&store, "Tablet");
+    c.sync().await;
+    assert_eq!(c.texts(), a.texts());
+}
+
+#[tokio::test]
+async fn delete_them_moves_the_notes_to_recently_deleted() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let ids: Vec<String> = (0..20)
+        .map(|i| a.create("Work", &format!("# Note {i}\n")))
+        .collect();
+    converge(&[&a, &b]).await;
+    // A big clean-up on the laptop (it doesn't ask there: it was done there).
+    for id in &ids[..15] {
+        a.l().trash(id).unwrap();
+    }
+    assert!(a.sync().await.question.is_none());
+
+    let q = b.sync().await.question.expect("asks");
+    assert_eq!(q.count, 15);
+    assert_eq!(
+        q.titles,
+        vec!["Note 0", "Note 1", "Note 10", "Note 11", "Note 12"]
+    );
+    assert!(b.meta(&ids[0]).deleted.is_none());
+    assert!(b.engine.answer_deletions(&q.token, true));
+    let r = b.sync().await;
+    assert!(r.question.is_none());
+    for id in &ids[..15] {
+        assert!(b.meta(id).deleted.is_some(), "in Recently Deleted");
+    }
+    converge(&[&a, &b]).await;
+    assert!(a.sync().await.question.is_none());
+}
+
+#[tokio::test]
+async fn a_few_deletions_never_ask() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    // 10 of 12 is a lot, but 10 or fewer notes never ask.
+    let ids: Vec<String> = (0..12)
+        .map(|i| a.create("", &format!("# Note {i}\n")))
+        .collect();
+    converge(&[&a, &b]).await;
+    for id in &ids[..10] {
+        a.l().trash(id).unwrap();
+    }
+    a.sync().await;
+    assert!(b.sync().await.question.is_none());
+    assert!(b.meta(&ids[9]).deleted.is_some());
+    // 11 of 50 (less than a quarter) doesn't ask either.
+    let more: Vec<String> = (0..48)
+        .map(|i| a.create("", &format!("# More {i}\n")))
+        .collect();
+    converge(&[&a, &b]).await;
+    for id in &more[..11] {
+        a.l().trash(id).unwrap();
+    }
+    a.sync().await;
+    assert!(b.sync().await.question.is_none());
+    assert!(b.meta(&more[10]).deleted.is_some());
+}
+
+#[tokio::test]
+async fn note_erased_elsewhere_while_in_use_here_goes_to_recently_deleted() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("Work", "# Ideas\n\nkeep this\n");
+    let other = a.create("", "# Other\n");
+    converge(&[&a, &b]).await;
+    // The laptop deletes it, then deletes it for good, while the phone is offline.
+    a.l().trash(&id).unwrap();
+    a.sync().await;
+    a.l().purge(&id).unwrap();
+    a.sync().await;
+    assert_eq!(manifest_json(&store).await["notes"][&id]["purged"], true);
+
+    b.sync().await;
+    let m = b.meta(&id);
+    assert!(m.deleted.is_some(), "moved to Recently Deleted, not erased");
+    assert_eq!(b.body(&id), "# Ideas\n\nkeep this\n");
+    // It stays there quietly: not sent back to the laptop.
+    for _ in 0..2 {
+        let r = b.sync().await;
+        assert_eq!((r.uploaded, r.downloaded), (0, 0), "{r:?}");
+        a.sync().await;
+    }
+    assert!(a.l().get(&id).is_none());
+    assert_eq!(manifest_json(&store).await["notes"][&id]["purged"], true);
+
+    // Restored on the phone: it comes back everywhere.
+    b.l().restore(&id).unwrap();
+    converge(&[&a, &b]).await;
+    assert_eq!(a.body(&id), "# Ideas\n\nkeep this\n");
+    assert_eq!(a.meta(&id).path, "Work/Ideas.md");
+    assert!(a.l().get(&other).is_some());
+
+    // Emptying Recently Deleted on the phone after another such deletion
+    // erases it for good, quietly.
+    a.l().trash(&id).unwrap();
+    a.sync().await;
+    a.l().purge(&id).unwrap();
+    a.sync().await;
+    b.sync().await;
+    assert!(b.meta(&id).deleted.is_some());
+    b.l().purge(&id).unwrap();
+    converge(&[&a, &b]).await;
+    assert!(b.l().get(&id).is_none());
+    assert!(a.l().get(&id).is_none());
+}
+
+#[tokio::test]
+async fn files_vanishing_from_the_notes_folder_ask_before_spreading() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let ids: Vec<String> = (0..20)
+        .map(|i| a.create("", &format!("# Note {i}\n\nbody\n")))
+        .collect();
+    converge(&[&a, &b]).await;
+    // 15 note files disappear on the phone (another program, a sync tool, …).
+    for i in 0..15 {
+        std::fs::remove_file(b.dir.path().join(format!("notes/Note {i}.md"))).unwrap();
+    }
+    let q = b.sync().await.question.expect("asks");
+    assert_eq!((q.count, q.from_here), (15, 15));
+    assert!(q.devices.is_empty());
+    a.sync().await;
+    assert!(
+        ids.iter().all(|id| a.meta(id).deleted.is_none()),
+        "not spread"
+    );
+
+    // "Keep my notes" puts the files back.
+    assert!(b.engine.answer_deletions(&q.token, false));
+    let r = b.sync().await;
+    assert!(r.question.is_none());
+    assert_eq!(b.l().len(), 20);
+    assert!(b.dir.path().join("notes/Note 3.md").is_file());
+    assert_eq!(b.body(&ids[3]), "# Note 3\n\nbody\n");
+    converge(&[&a, &b]).await;
+    assert!(ids.iter().all(|id| a.meta(id).deleted.is_none()));
+}
+
+#[tokio::test]
+async fn oversized_answers_from_the_storage_are_refused_cleanly() {
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let a = dev(&mem, "Laptop");
+    let b = dev_with(custom(&ts, true), "Phone", None);
+    let small = a.create("", "# Small\n");
+    let other = a.create("", "# Other\n");
+    let link = a.l().save_attachment(&small, b"IMG", "png").unwrap();
+    a.edit(&small, &format!("# Small\n\n![x]({link})\n"));
+    a.sync().await;
+
+    // An attachment that says it's 300 MB is skipped; everything else arrives.
+    *ts.claim_size.lock().unwrap() = Some((".png".into(), 300 * 1024 * 1024));
+    b.sync().await;
+    assert_eq!(b.l().len(), 2);
+    assert!(b.l().list_attachments().unwrap().is_empty());
+
+    // A note object bigger than any note is left alone; the others sync.
+    a.edit(&small, "# Small\n\nchanged\n");
+    a.edit(&other, "# Other\n\nchanged\n");
+    a.sync().await;
+    *ts.claim_size.lock().unwrap() = Some(("Small.md".into(), 11 * 1024 * 1024));
+    let r = b.sync().await;
+    assert!(r.skipped >= 1);
+    assert_eq!(b.body(&other), "# Other\n\nchanged\n");
+    assert_ne!(b.body(&small), "# Small\n\nchanged\n");
+
+    // An index that says it's 100 MB stops the sync with a clear message...
+    a.edit(&other, "# Other\n\nagain\n");
+    a.sync().await;
+    *ts.claim_size.lock().unwrap() = Some(("manifest.json".into(), 100 * 1024 * 1024));
+    match b.engine.sync(&b.lib).await {
+        Err(Error::Remote(m)) => assert!(m.contains("too big"), "{m}"),
+        other => panic!("expected a clear error, got {other:?}"),
+    }
+    // ... and so does one that says it's tiny but sends more.
+    *ts.claim_size.lock().unwrap() = Some(("manifest.json".into(), 10));
+    match b.engine.sync(&b.lib).await {
+        Err(Error::Remote(m)) => assert!(m.contains("too big"), "{m}"),
+        other => panic!("expected a clear error, got {other:?}"),
+    }
+    assert_eq!(b.body(&other), "# Other\n\nchanged\n", "nothing changed");
+
+    // Back to normal: everything arrives.
+    *ts.claim_size.lock().unwrap() = None;
+    converge(&[&a, &b]).await;
+    assert_eq!(b.body(&small), "# Small\n\nchanged\n");
+    assert_eq!(b.l().list_attachments().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn damaged_base_file_does_not_crash_sync() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let id = a.create("", PLAN);
+    converge(&[&a, &b]).await;
+    let old = get_bytes(&store, ".notter/manifest.json").await;
+    b.edit(&id, "# Plan\n\nline one (B)\n\nline two\n\nline three\n");
+    b.sync().await;
+    // The storage goes back to an older index (older than the phone's last
+    // sync) and the phone's copy of the last synced text is damaged.
+    put_bytes(&store, ".notter/manifest.json", old).await;
+    for f in walk(&b.dir.path().join("state/base")) {
+        std::fs::write(&f, "damaged").unwrap();
+    }
+    let r = b.engine.sync(&b.lib).await;
+    assert!(r.is_ok(), "{r:?}");
+    converge(&[&a, &b]).await;
+    let all: String = a.texts().values().cloned().collect();
+    assert!(all.contains("line one (B)"), "{all}");
+}
+
+#[tokio::test]
+async fn first_encrypted_sync_to_a_busy_webdav_server_succeeds() {
+    // rclone's WebDAV server answers the parallel folder creations of a first
+    // sync with "423 Locked": the uploads try again and the sync succeeds.
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let a = dev_with(custom(&ts, false), "Phone", PASS);
+    for i in 0..12 {
+        a.create("", &format!("# Note {i}\n"));
+    }
+    ts.locked_puts.store(6, Ordering::SeqCst);
+    let r = a.engine.sync(&a.lib).await;
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(ts.locked_puts.load(Ordering::SeqCst), 0);
+    let b = dev_with(BackendConfig::Memory(mem.clone()), "Laptop", PASS);
+    b.sync().await;
+    assert_eq!(b.l().len(), 12);
+}
+
+#[tokio::test]
+async fn a_crash_inside_sync_is_reported_as_an_error() {
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let a = dev_with(custom(&ts, true), "Laptop", None);
+    a.create("", "# Hi\n");
+    ts.panic_on_get.store(true, Ordering::SeqCst);
+    match a.engine.sync(&a.lib).await {
+        Err(Error::Other(m)) => assert!(m.contains("unexpected problem"), "{m}"),
+        other => panic!("expected an error, got {other:?}"),
+    }
+    ts.panic_on_get.store(false, Ordering::SeqCst);
+    // The next sync works as usual (plain storage stays readable by 0.5).
+    a.sync().await;
+    assert_eq!(manifest_json(&mem).await["version"], 1);
 }

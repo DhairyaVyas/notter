@@ -20,6 +20,7 @@
   import Overlays from './lib/components/Overlays.svelte'
   import SettingsPanel from './lib/components/SettingsPanel.svelte'
   import Sidebar from './lib/components/Sidebar.svelte'
+  import SyncQuestion from './lib/components/SyncQuestion.svelte'
   import Welcome from './lib/components/Welcome.svelte'
   import WordCount from './lib/components/WordCount.svelte'
 
@@ -451,6 +452,8 @@
 <CsvViewer />
 <PasswordDialog />
 <WordCount />
+<!-- "Sync wants to delete N notes" (main window only, desktop and phones alike). -->
+{#if store.hasLibrary && !store.solo}<SyncQuestion />{/if}
 
 <style>
   .boot {

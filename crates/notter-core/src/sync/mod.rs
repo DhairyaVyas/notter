@@ -14,7 +14,20 @@
 //!
 //! With end-to-end encryption on, nothing readable is left: notes live at
 //! `.notter/e/<id>`, attachments at `.notter/a/<blake3(name)>`, the manifest at
-//! `.notter/manifest.enc`, and `.notter/crypto.json` holds the KDF salt.
+//! `.notter/manifest.enc`, and `.notter/crypto.json` holds the KDF salt. Since
+//! 0.6 each note object also carries (inside the encryption) its version
+//! vector and folder, so the storage can't serve an old copy as if it were
+//! new: an object that differs from the (encrypted) manifest is only taken
+//! when it says it's newer than the manifest entry (see [`resolve`]).
+//!
+//! # Safety stops
+//!
+//! * Downloads are size-capped (index 64 MB, notes 10 MB, attachments 200 MB).
+//! * When one sync would delete many notes here (see [`too_many_deletions`]),
+//!   those deletions wait for the user's answer ([`SyncReport::question`],
+//!   [`SyncEngine::answer_deletions`]); everything else syncs as usual.
+//! * A note permanently deleted elsewhere while still in use here goes to
+//!   Recently Deleted here instead of being erased ([`state::Base::kept`]).
 //!
 //! # Algorithm (per sync)
 //!
@@ -30,6 +43,7 @@
 mod crypto;
 mod manifest;
 mod merge;
+mod motw;
 mod remote;
 pub use remote::{http_download, http_get_bytes, http_get_text};
 mod state;
@@ -48,7 +62,10 @@ use crate::note;
 use crate::{ATTACHMENTS_DIR, Changes, Error, Result, TRASH_DIR};
 
 use crypto::{Cipher, CryptoHeader};
-use manifest::{Entry, MANIFEST_VERSION, Manifest, Vv, VvOrd, vv_bump, vv_cmp, vv_join};
+use manifest::{
+    ENCRYPTED_MANIFEST_VERSION, Entry, MANIFEST_VERSION, Manifest, PLAIN_MANIFEST_VERSION, Vv,
+    VvOrd, vv_bump, vv_cmp, vv_join,
+};
 use merge::{Merged, Side, dir_of};
 use remote::{Fetch, Remote};
 use state::{Base, ManifestCache, Pending, StateStore};
@@ -58,6 +75,21 @@ const MANIFEST_ENC_KEY: &str = ".notter/manifest.enc";
 const CRYPTO_KEY: &str = ".notter/crypto.json";
 const MAX_ATTEMPTS: usize = 3;
 const PARALLEL: usize = 8;
+
+// Download size limits, so a broken or hostile server can't fill the memory.
+/// The index: ~250 bytes per note, so this is room for 200,000+ notes.
+const MAX_MANIFEST_BYTES: usize = 64 * 1024 * 1024;
+/// A note (notes over 10 MB are never synced) plus room for the encryption.
+const MAX_NOTE_OBJECT_BYTES: usize = library::MAX_NOTE_BYTES as usize + 64 * 1024;
+/// An attachment: the same 200 MB the app opens elsewhere, plus the encryption.
+const MAX_ATTACHMENT_BYTES: usize = 200 * 1024 * 1024 + 64 * 1024;
+/// `crypto.json`, the connection test file.
+const MAX_SMALL_BYTES: usize = 64 * 1024;
+
+/// New end-to-end passphrases need at least this many characters. Storage
+/// already encrypted with a shorter one (8 was the minimum before 0.6) keeps
+/// working with it.
+pub const MIN_NEW_PASSPHRASE_CHARS: usize = 12;
 /// Objects that don't match the manifest are assumed to be mid-upload by
 /// another device for this long before we stop waiting for it.
 const IN_FLUX_MS: i64 = 60 * 60 * 1000;
@@ -66,6 +98,7 @@ const LOCK_CHUNK: usize = 64;
 
 const NEEDS_PASSPHRASE: &str = "This sync storage is end-to-end encrypted. Turn on encryption in the sync settings and enter its passphrase.";
 const PLAIN_BUCKET: &str = "This sync storage already holds unencrypted notes. To use encryption, choose an empty bucket (or another prefix / folder).";
+const SHORT_PASSPHRASE: &str = "Please choose a longer encryption passphrase: at least 12 characters for new encrypted sync storage. A few unrelated words work well, like \"maple river candle tuesday\".";
 
 /// Where the notes are synced to.
 #[derive(Clone)]
@@ -167,6 +200,66 @@ pub struct SyncReport {
     /// Notes left for the next sync (edited during this one, or still being
     /// uploaded by another device).
     pub skipped: usize,
+    /// Set when this sync would have deleted many notes here: those deletions
+    /// wait until the user answers ([`SyncEngine::answer_deletions`]).
+    pub question: Option<DeleteQuestion>,
+}
+
+/// "Sync wants to delete N notes": the deletions held back until the user
+/// says "Delete them" or "Keep my notes".
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteQuestion {
+    /// Identifies this exact set of notes (passed back with the answer).
+    pub token: String,
+    /// How many notes would be deleted (moved to Recently Deleted).
+    pub count: usize,
+    /// Of those, how many disappeared from the notes folder on this device
+    /// (deleted outside the app); the others were deleted on other devices.
+    pub from_here: usize,
+    /// A few of their titles, for the message.
+    pub titles: Vec<String>,
+    /// The other devices the deletions came from (as they name themselves).
+    pub devices: Vec<String>,
+}
+
+/// When one sync would delete (move to Recently Deleted) more than 10 notes
+/// that are in use here, and that is more than a quarter of them or more than
+/// 100 notes, it asks first.
+///
+/// * More than 10: tidying up a few notes on another device never asks.
+/// * A quarter: a forged index, a broken device or a notes folder that went
+///   missing on one device all look like "everything is gone"; normal
+///   deletions are rarely that large a share.
+/// * 100: in a big collection even a smaller share is too much to restore
+///   one by one, so it always asks.
+fn too_many_deletions(deleting: usize, in_use: usize) -> bool {
+    deleting > 10 && (deleting * 4 > in_use || deleting > 100)
+}
+
+/// A remembered failure to open the encryption settings (always the same for
+/// the same `crypto.json` and passphrase).
+#[derive(Debug, Clone)]
+enum CipherFailure {
+    Auth(String),
+    Invalid(String),
+}
+
+impl CipherFailure {
+    fn of(e: &Error) -> Option<Self> {
+        match e {
+            Error::Auth(m) => Some(CipherFailure::Auth(m.clone())),
+            Error::Invalid(m) => Some(CipherFailure::Invalid(m.clone())),
+            _ => None,
+        }
+    }
+
+    fn error(&self) -> Error {
+        match self {
+            CipherFailure::Auth(m) => Error::Auth(m.clone()),
+            CipherFailure::Invalid(m) => Error::Invalid(m.clone()),
+        }
+    }
 }
 
 pub struct SyncEngine {
@@ -175,7 +268,15 @@ pub struct SyncEngine {
     remote: Remote,
     states: StateStore,
     cipher: tokio::sync::OnceCell<Option<Arc<Cipher>>>,
+    /// `crypto.json` that failed to open (its hash) and why, so a wrong
+    /// passphrase isn't run through the slow key derivation on every sync.
+    cipher_failed: Mutex<Option<(String, CipherFailure)>>,
     running: tokio::sync::Mutex<()>,
+    /// The deletions waiting for an answer: question token -> note ids.
+    question: Mutex<Option<(String, BTreeSet<String>)>>,
+    /// Answers given: note id -> delete (`true`) or keep (`false`). Used by the
+    /// next sync, then forgotten.
+    answers: Mutex<HashMap<String, bool>>,
 }
 
 impl std::fmt::Debug for SyncEngine {
@@ -267,8 +368,25 @@ struct BaseInfo {
 
 #[derive(Debug, Clone)]
 enum Fetched {
-    Text { text: String, last_modified: i64 },
+    Text {
+        text: String,
+        /// When the storage says it was written (only used for timing).
+        last_modified: i64,
+        /// Encrypted objects written by 0.6+: the version they were uploaded
+        /// as, authenticated by the encryption.
+        sealed: Option<Sealed>,
+    },
     Missing,
+    /// Over the size limit: left alone.
+    TooBig,
+}
+
+/// What an encrypted note object (0.6+) says about itself.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Sealed {
+    vv: Vv,
+    /// Logical path (folder + file name) it was uploaded with.
+    path: String,
 }
 
 #[derive(Debug, Clone)]
@@ -373,6 +491,15 @@ struct Plan {
     skip: bool,
     retry: bool,
     cancelled: bool,
+    /// This plan deletes a note that is in use here (counted for the safety stop).
+    deletes: Option<Deletion>,
+}
+
+#[derive(Debug, Clone)]
+struct Deletion {
+    title: String,
+    /// The device it was deleted on (`None`: its file vanished here).
+    device: Option<String>,
 }
 
 impl Plan {
@@ -394,6 +521,11 @@ struct Cx {
     our_hashes: HashSet<String>,
     /// Versions uploaded by earlier syncs that may not have reached the manifest.
     pending: std::collections::BTreeMap<String, Pending>,
+    /// End-to-end encrypted storage.
+    encrypted: bool,
+    /// Notes whose deletion the user refused ("Keep my notes"): their version
+    /// here is sent again and wins over the deletion.
+    keep: HashSet<String>,
 }
 
 fn base_of(e: &Entry) -> Base {
@@ -402,7 +534,19 @@ fn base_of(e: &Entry) -> Base {
         path: e.path.clone(),
         vv: e.vv.clone(),
         absent: false,
+        kept: false,
     }
+}
+
+/// The title a note's text shows (for messages).
+fn title_of_text(text: &str) -> String {
+    let p = note::parse(text);
+    let t = crate::lock::title_of(&p.fm, &p.body);
+    if t.is_empty() { "Untitled".into() } else { t }
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path)
 }
 
 /// The note as it would look after "move to Recently Deleted".
@@ -459,9 +603,14 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
                     }
                     RView::None
                 }
+                Some(Fetched::TooBig) => {
+                    plan.skip = true;
+                    return plan;
+                }
                 Some(Fetched::Text {
                     text,
                     last_modified,
+                    sealed,
                 }) => {
                     let h = content_hash(text);
                     if h == rem.entry.hash {
@@ -481,6 +630,48 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
                             join_vv: true,
                             object_has: h,
                         }))
+                    } else if cx.encrypted {
+                        // The storage can't forge encrypted objects, but it can keep an
+                        // old one and serve it again. So an object that isn't what the
+                        // (encrypted, authentic) manifest says is only taken when the
+                        // object itself says it is a newer version that the manifest
+                        // hasn't caught up with (an upload whose manifest update was
+                        // lost or is still on its way). Objects from before 0.6 say
+                        // nothing, so they're never taken; the storage's own dates
+                        // only decide how long to wait, never what to accept.
+                        match sealed {
+                            Some(s)
+                                if matches!(
+                                    vv_cmp(&s.vv, &rem.entry.vv),
+                                    VvOrd::Greater | VvOrd::Concurrent
+                                ) =>
+                            {
+                                if cx.now - last_modified < IN_FLUX_MS {
+                                    // Probably another device is uploading right now.
+                                    plan.skip = true;
+                                    return plan;
+                                }
+                                RView::Live(Box::new(LiveR {
+                                    entry: Entry {
+                                        hash: h.clone(),
+                                        vv: s.vv.clone(),
+                                        path: s.path.clone(),
+                                        deleted: note::parse(text).fm.deleted.is_some(),
+                                        ..rem.entry.clone()
+                                    },
+                                    text: Some(text.clone()),
+                                    rel: None,
+                                    rewrite: true,
+                                    join_vv: true,
+                                    object_has: h,
+                                }))
+                            }
+                            _ => {
+                                // An old copy (or one we can't date): wait for the real one.
+                                plan.skip = true;
+                                return plan;
+                            }
+                        }
                     } else if note::parse(text).fm.id.as_deref() != Some(id) {
                         if cx.our_hashes.contains(&h) {
                             // One of our notes overwrote this one's file (a race): drop the
@@ -549,8 +740,14 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
     };
 
     let me = cx.me.as_str();
+    // A text that should have been loaded but wasn't (say, a damaged base file
+    // or a race with another program) leaves the note for the next sync: a
+    // skipped plan changes nothing, and a crash would stop sync altogether.
     let upload = |plan: &mut Plan, l: &Loc, vv: Vv, prev: Option<&LiveR>, absent: bool| {
-        let text = l.text.clone().expect("local text loaded");
+        let Some(text) = l.text.clone() else {
+            plan.skip = true;
+            return;
+        };
         if l.synthetic && !absent {
             plan.expect = Some(None);
             plan.local.push(LocalOp::Write {
@@ -592,7 +789,10 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
         }
     };
     let download = |plan: &mut Plan, l: Option<&Loc>, r: &LiveR, vv: Option<Vv>| {
-        let text = r.text.clone().expect("remote text loaded");
+        let Some(text) = r.text.clone() else {
+            plan.skip = true;
+            return;
+        };
         plan.expect = Some(l.filter(|l| !l.synthetic).map(|l| l.hash.clone()));
         plan.local.push(LocalOp::Write {
             hint: r.entry.path.clone(),
@@ -609,8 +809,10 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
                  r: &LiveR,
                  vv: Vv,
                  always_write: bool| {
-        let ltext = l.text.clone().expect("local text loaded");
-        let rtext = r.text.clone().expect("remote text loaded");
+        let (Some(ltext), Some(rtext)) = (l.text.clone(), r.text.clone()) else {
+            plan.skip = true;
+            return;
+        };
         let btext = base.and_then(|b| b.text.clone());
         let base_side = base.zip(btext.as_deref()).map(|(b, t)| Side {
             text: t,
@@ -828,7 +1030,19 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
                     plan.after.push((id.to_string(), After::ForgetBase))
                 }
                 RView::Live(r) if changed_remotely(r) => download(&mut plan, None, r, None),
+                RView::Live(_) if cx.keep.contains(id) => {
+                    // "Keep my notes": put the file back as it was at the last sync.
+                    plan.expect = Some(None);
+                    plan.local.push(LocalOp::Write {
+                        hint: base.path.clone(),
+                        text: text.to_string(),
+                    });
+                }
                 RView::Live(r) => {
+                    plan.deletes = Some(Deletion {
+                        title: title_of_text(text),
+                        device: None,
+                    });
                     let t = trashed_text(text, &base.path, cx.now);
                     let l = Loc {
                         path: join(TRASH_DIR, "note.md"),
@@ -851,6 +1065,9 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
 
     let l_same = same_version(&l.hash, &l.path, &base.hash, &base.path);
     match &rv {
+        // Deleted for good elsewhere and kept in Recently Deleted here (its
+        // tombstone may have expired since): nothing to do until it's touched.
+        RView::None | RView::Tomb(_) if base.kept && l_same => {}
         RView::None => {
             // Our entry is missing (a lost manifest update, or the storage was reset).
             let vv = if l_same {
@@ -861,11 +1078,45 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
             upload(&mut plan, l, vv, None, false);
         }
         RView::Tomb(t) => {
-            if vv_cmp(&t.vv, &base.vv) == VvOrd::Greater && l_same {
+            if vv_cmp(&t.vv, &base.vv) == VvOrd::Greater && l_same && in_trash(&l.path) {
+                // Emptied from Recently Deleted elsewhere: erase it here too.
                 plan.expect = Some(Some(l.hash.clone()));
                 plan.local.push(LocalOp::Purge);
                 plan.after.push((id.to_string(), After::ForgetBase));
                 plan.kind = Kind::Purge;
+            } else if vv_cmp(&t.vv, &base.vv) == VvOrd::Greater && l_same && !cx.keep.contains(id) {
+                // Deleted for good elsewhere while still in use here: move it to
+                // Recently Deleted here instead of erasing it, so there's always
+                // a way back. It isn't sent back to the others (`kept`).
+                let Some(text) = l.text.as_deref() else {
+                    plan.skip = true;
+                    return plan;
+                };
+                let trashed = trashed_text(text, &l.path, cx.now);
+                let path = join(TRASH_DIR, file_name(&l.path));
+                plan.expect = Some(Some(l.hash.clone()));
+                plan.local.push(LocalOp::Write {
+                    hint: path.clone(),
+                    text: trashed.clone(),
+                });
+                plan.after.push((
+                    id.to_string(),
+                    After::SetBase {
+                        base: Base {
+                            hash: content_hash(&trashed),
+                            path,
+                            vv: t.vv.clone(),
+                            absent: false,
+                            kept: true,
+                        },
+                        text: Some(trashed),
+                    },
+                ));
+                plan.kind = Kind::Purge;
+                plan.deletes = Some(Deletion {
+                    title: title_of_text(text),
+                    device: Some(t.device.clone()),
+                });
             } else {
                 // Edited here (or never seen the deletion): the edit wins.
                 upload(
@@ -919,10 +1170,30 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
                 }
                 VvOrd::Greater => {
                     let vv = vv_bump(if r.join_vv { &r.entry.vv } else { &base.vv }, me);
+                    // Moved to Recently Deleted elsewhere while in use here.
+                    let trashes = !in_trash(&l.path)
+                        && r.text
+                            .as_deref()
+                            .is_some_and(|t| note::parse(t).fm.deleted.is_some());
                     if same_version(&l.hash, &l.path, &r.entry.hash, &r.entry.path) {
                         let after = remote_after(r, r.rewrite.then_some(vv), l.text.clone());
                         plan.after.push((id.to_string(), after));
+                    } else if l_same && trashes && cx.keep.contains(id) {
+                        // "Keep my notes": our version wins over the deletion.
+                        upload(
+                            &mut plan,
+                            l,
+                            vv_bump(&vv_join(&base.vv, &r_vv(r)), me),
+                            Some(r),
+                            false,
+                        );
                     } else if l_same {
+                        if trashes {
+                            plan.deletes = Some(Deletion {
+                                title: title_of_text(l.text.as_deref().unwrap_or_default()),
+                                device: Some(r.entry.device.clone()),
+                            });
+                        }
                         download(&mut plan, Some(l), r, r.rewrite.then_some(vv));
                     } else {
                         merge(&mut plan, Some(bi), l, r, vv, r.rewrite);
@@ -1007,8 +1278,43 @@ impl PathAlloc {
 // The engine
 // ---------------------------------------------------------------------------
 
+/// Associated data of note objects written before 0.6 (just the note text).
 fn note_aad(id: &str) -> Vec<u8> {
     format!("notter:note:{id}").into_bytes()
+}
+
+/// Associated data of note objects written by 0.6+, whose plain text is
+/// `{"vv":…,"path":…}\n<note text>`. Different from the old one, so an older
+/// app can't mistake the header for part of the note.
+fn note_aad_v2(id: &str) -> Vec<u8> {
+    format!("notter:note2:{id}").into_bytes()
+}
+
+/// Encrypts a note together with the version it is uploaded as.
+fn seal_note(c: &Cipher, id: &str, text: &str, vv: &Vv, path: &str) -> Result<Vec<u8>> {
+    let header = serde_json::to_vec(&Sealed {
+        vv: vv.clone(),
+        path: path.to_string(),
+    })
+    .map_err(|e| Error::Other(e.to_string()))?;
+    let mut plain = Vec::with_capacity(header.len() + 1 + text.len());
+    plain.extend_from_slice(&header);
+    plain.push(b'\n');
+    plain.extend_from_slice(text.as_bytes());
+    c.encrypt(&plain, &note_aad_v2(id))
+}
+
+/// Decrypts a note object of either kind; `None` if it isn't an intact
+/// object of this note.
+fn open_note(c: &Cipher, id: &str, bytes: &[u8]) -> Option<(String, Option<Sealed>)> {
+    if let Ok(plain) = c.decrypt(bytes, &note_aad_v2(id)) {
+        let nl = plain.iter().position(|&b| b == b'\n')?;
+        let sealed: Sealed = serde_json::from_slice(&plain[..nl]).ok()?;
+        let text = String::from_utf8(plain[nl + 1..].to_vec()).ok()?;
+        return Some((text, Some(sealed)));
+    }
+    let plain = c.decrypt(bytes, &note_aad(id)).ok()?;
+    Some((String::from_utf8(plain).ok()?, None))
 }
 
 fn att_aad(name: &str) -> Vec<u8> {
@@ -1032,8 +1338,76 @@ impl SyncEngine {
             remote,
             states: StateStore::new(state_dir),
             cipher: tokio::sync::OnceCell::new(),
+            cipher_failed: Mutex::new(None),
             running: tokio::sync::Mutex::new(()),
+            question: Mutex::new(None),
+            answers: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// The user's answer to [`SyncReport::question`]: `delete` = "Delete them"
+    /// (they go to Recently Deleted), otherwise "Keep my notes" (nothing is
+    /// deleted, and this device's versions are sent again so the other devices
+    /// get them back). Used by the next sync. `false` if `token` isn't the
+    /// current question any more (sync again to get the new one).
+    pub fn answer_deletions(&self, token: &str, delete: bool) -> bool {
+        let mut q = lock(&self.question);
+        match q.take() {
+            Some((t, ids)) if t == token => {
+                let mut answers = lock(&self.answers);
+                for id in ids {
+                    answers.insert(id, delete);
+                }
+                true
+            }
+            other => {
+                *q = other;
+                false
+            }
+        }
+    }
+
+    /// Whether `passphrase` may be used: new encrypted storage needs at least
+    /// [`MIN_NEW_PASSPHRASE_CHARS`] characters; storage that already has
+    /// encryption settings accepts whatever passphrase it was set up with.
+    /// Only contacts the storage for a short passphrase.
+    pub async fn check_new_passphrase(&self) -> Result<()> {
+        match &self.passphrase {
+            Some(p) if p.chars().count() < MIN_NEW_PASSPHRASE_CHARS => {
+                if self.remote.head(CRYPTO_KEY).await?.is_some() {
+                    Ok(())
+                } else {
+                    Err(Error::Invalid(SHORT_PASSPHRASE.into()))
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn short_passphrase(&self) -> bool {
+        self.passphrase
+            .as_ref()
+            .is_some_and(|p| p.chars().count() < MIN_NEW_PASSPHRASE_CHARS)
+    }
+
+    /// Opens `crypto.json` with the passphrase (slow on purpose), remembering a
+    /// failure for these exact bytes so it isn't repeated on every sync.
+    async fn open_header(&self, bytes: &[u8]) -> Result<Cipher> {
+        let key = blake3::hash(bytes).to_hex().to_string();
+        if let Some((k, f)) = lock(&self.cipher_failed).as_ref()
+            && *k == key
+        {
+            return Err(f.error());
+        }
+        let header = parse_header(bytes)?;
+        let pass = self.passphrase.clone().unwrap_or_default();
+        let r = blocking(move || Cipher::open(&pass, &header)).await?;
+        if let Err(e) = &r
+            && let Some(f) = CipherFailure::of(e)
+        {
+            *lock(&self.cipher_failed) = Some((key, f));
+        }
+        r
     }
 
     fn encrypted(&self) -> bool {
@@ -1077,8 +1451,9 @@ impl SyncEngine {
             .remote
             .put(&probe, data.clone(), PutMode::Overwrite)
             .await?;
-        let back = self.remote.get(&probe).await?;
+        let back = self.remote.get(&probe, MAX_SMALL_BYTES).await;
         let _ = self.remote.delete(&probe).await;
+        let back = back?;
         match back {
             Some(g) if g.bytes == data => {}
             Some(_) => {
@@ -1092,19 +1467,19 @@ impl SyncEngine {
                 ));
             }
         }
-        let header = self.remote.get(CRYPTO_KEY).await?;
+        let header = self.remote.get(CRYPTO_KEY, MAX_SMALL_BYTES).await?;
         match (&self.passphrase, header) {
             (None, None) => Ok(()),
             (None, Some(_)) => Err(Error::Auth(NEEDS_PASSPHRASE.into())),
-            (Some(p), Some(g)) => {
-                let header = parse_header(&g.bytes)?;
-                let p = p.clone();
-                blocking(move || Cipher::open(&p, &header)).await??;
+            (Some(_), Some(g)) => {
+                self.open_header(&g.bytes).await?;
                 Ok(())
             }
             (Some(_), None) => {
                 if self.remote.head(MANIFEST_KEY).await?.is_some() {
                     Err(Error::Invalid(PLAIN_BUCKET.into()))
+                } else if self.short_passphrase() {
+                    Err(Error::Invalid(SHORT_PASSPHRASE.into()))
                 } else {
                     Ok(())
                 }
@@ -1118,7 +1493,7 @@ impl SyncEngine {
     }
 
     async fn init_cipher(&self) -> Result<Option<Arc<Cipher>>> {
-        let header = self.remote.get(CRYPTO_KEY).await?;
+        let header = self.remote.get(CRYPTO_KEY, MAX_SMALL_BYTES).await?;
         let Some(pass) = self.passphrase.clone() else {
             return match header {
                 None => Ok(None),
@@ -1126,25 +1501,30 @@ impl SyncEngine {
             };
         };
         if let Some(g) = header {
-            let header = parse_header(&g.bytes)?;
-            let c = blocking(move || Cipher::open(&pass, &header)).await??;
+            let c = self.open_header(&g.bytes).await?;
             return Ok(Some(Arc::new(c)));
         }
         if self.remote.head(MANIFEST_KEY).await?.is_some() {
             return Err(Error::Invalid(PLAIN_BUCKET.into()));
         }
-        let p2 = pass.clone();
-        let (header, c) = blocking(move || Cipher::create(&p2)).await??;
+        // Setting up new encrypted storage: only with a long enough passphrase.
+        if self.short_passphrase() {
+            return Err(Error::Invalid(SHORT_PASSPHRASE.into()));
+        }
+        let (header, c) = blocking(move || Cipher::create(&pass)).await??;
         let json = serde_json::to_vec_pretty(&header).map_err(|e| Error::Other(e.to_string()))?;
         match self.remote.put(CRYPTO_KEY, json, PutMode::Create).await? {
             Ok(_) => Ok(Some(Arc::new(c))),
             Err(_) => {
                 // Another device set it up at the same moment: use theirs.
-                let g = self.remote.get(CRYPTO_KEY).await?.ok_or_else(|| {
-                    Error::Remote("encryption settings vanished from the sync storage".into())
-                })?;
-                let header = parse_header(&g.bytes)?;
-                let c = blocking(move || Cipher::open(&pass, &header)).await??;
+                let g = self
+                    .remote
+                    .get(CRYPTO_KEY, MAX_SMALL_BYTES)
+                    .await?
+                    .ok_or_else(|| {
+                        Error::Remote("encryption settings vanished from the sync storage".into())
+                    })?;
+                let c = self.open_header(&g.bytes).await?;
                 Ok(Some(Arc::new(c)))
             }
         }
@@ -1153,17 +1533,49 @@ impl SyncEngine {
     /// Syncs the library with the remote storage. Safe to call at any time; a
     /// second call while one is running waits for it. The library lock is only
     /// held for short local steps, never during network I/O.
+    ///
+    /// Never panics: an unexpected internal failure comes back as an error, so
+    /// a background sync loop keeps running.
     pub async fn sync(&self, lib: &Mutex<Library>) -> Result<SyncReport> {
+        use futures_util::FutureExt;
+        match std::panic::AssertUnwindSafe(self.sync_inner(lib))
+            .catch_unwind()
+            .await
+        {
+            Ok(r) => r,
+            Err(panic) => {
+                let what = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                Err(Error::Other(format!(
+                    "Sync stopped because of an unexpected problem ({what}). It will try again; if this keeps happening, please report it."
+                )))
+            }
+        }
+    }
+
+    async fn sync_inner(&self, lib: &Mutex<Library>) -> Result<SyncReport> {
         let _running = self.running.lock().await;
         let mut report = SyncReport::default();
+        // Answers given before this sync started (later ones wait for the next).
+        let answers: HashMap<String, bool> = lock(&self.answers).clone();
         for attempt in 1..=MAX_ATTEMPTS {
             if self
-                .sync_once(lib, &mut report, attempt == MAX_ATTEMPTS)
+                .sync_once(lib, &mut report, attempt == MAX_ATTEMPTS, &answers)
                 .await?
             {
                 for v in [&mut report.changes.changed, &mut report.changes.removed] {
                     v.sort();
                     v.dedup();
+                }
+                // Applied (or moot now): forget them.
+                let mut a = lock(&self.answers);
+                for (id, delete) in &answers {
+                    if a.get(id) == Some(delete) {
+                        a.remove(id);
+                    }
                 }
                 return Ok(report);
             }
@@ -1204,11 +1616,14 @@ impl SyncEngine {
         };
         match self
             .remote
-            .fetch(self.manifest_key(), etag.as_deref())
+            .fetch(self.manifest_key(), etag.as_deref(), MAX_MANIFEST_BYTES)
             .await?
         {
+            Fetch::TooBig => Err(remote::too_big(self.manifest_key(), MAX_MANIFEST_BYTES)),
             Fetch::NotModified => {
-                let c = cache.expect("etag came from the cache");
+                let c = cache.ok_or_else(|| {
+                    Error::Remote("the sync storage answered \"not modified\" unasked".into())
+                })?;
                 let v = UpdateVersion {
                     e_tag: c.e_tag.clone(),
                     version: c.version.clone(),
@@ -1239,33 +1654,41 @@ impl SyncEngine {
         cipher: Option<&Cipher>,
     ) -> Result<Fetched> {
         let key = self.note_key(id, &entry.path);
-        let Some(g) = self.remote.get(&key).await? else {
-            return Ok(Fetched::Missing);
+        let g = match self.remote.fetch(&key, None, MAX_NOTE_OBJECT_BYTES).await? {
+            Fetch::Got(g) => g,
+            Fetch::TooBig => return Ok(Fetched::TooBig),
+            Fetch::Missing | Fetch::NotModified => return Ok(Fetched::Missing),
         };
-        let bytes = match cipher {
-            Some(c) => match c.decrypt(&g.bytes, &note_aad(id)) {
-                Ok(b) => b,
+        let last_modified = g.last_modified.timestamp_millis();
+        let (text, sealed) = match cipher {
+            Some(c) => match open_note(c, id, &g.bytes) {
+                Some(t) => t,
+                None => return Ok(Fetched::Missing),
+            },
+            None => match String::from_utf8(g.bytes) {
+                Ok(t) => (t, None),
                 Err(_) => return Ok(Fetched::Missing),
             },
-            None => g.bytes,
         };
-        match String::from_utf8(bytes) {
-            Ok(text) => Ok(Fetched::Text {
-                text,
-                last_modified: g.last_modified.timestamp_millis(),
-            }),
-            Err(_) => Ok(Fetched::Missing),
-        }
+        Ok(Fetched::Text {
+            text,
+            last_modified,
+            sealed,
+        })
     }
 
     /// Is the object at `key` (plain mode) a version of note `id`?
     async fn object_is(&self, key: &str, id: &str) -> Result<bool> {
-        Ok(match self.remote.get(key).await? {
-            Some(g) => String::from_utf8(g.bytes)
-                .ok()
-                .is_some_and(|t| note::parse(&t).fm.id.as_deref() == Some(id)),
-            None => true,
-        })
+        Ok(
+            match self.remote.fetch(key, None, MAX_NOTE_OBJECT_BYTES).await? {
+                Fetch::Got(g) => String::from_utf8(g.bytes)
+                    .ok()
+                    .is_some_and(|t| note::parse(&t).fm.id.as_deref() == Some(id)),
+                // Something too big to be a note: certainly not this one.
+                Fetch::TooBig => false,
+                Fetch::Missing | Fetch::NotModified => true,
+            },
+        )
     }
 
     /// Uploads one note; returns its new manifest entry and whether an object was written.
@@ -1298,7 +1721,7 @@ impl SyncEngine {
             if unchanged_object {
                 return Ok((entry(path), false));
             }
-            let bytes = c.encrypt(u.text.as_bytes(), &note_aad(&u.id))?;
+            let bytes = seal_note(c, &u.id, &u.text, &u.vv, &path)?;
             let _ = self
                 .remote
                 .put(&self.note_key(&u.id, &path), bytes, PutMode::Overwrite)
@@ -1349,6 +1772,7 @@ impl SyncEngine {
         lib: &Mutex<Library>,
         report: &mut SyncReport,
         final_attempt: bool,
+        answers: &HashMap<String, bool>,
     ) -> Result<bool> {
         let cipher = self.cipher().await?;
         let cipher = cipher.as_deref();
@@ -1420,6 +1844,21 @@ impl SyncEngine {
             let r = manifest.as_ref().and_then(|m| m.notes.get(id));
             let l_same = matches!((l, b), (Some((lp, lh)), Some(b)) if same_version(lh, lp, &b.hash, &b.path));
             let r_same = matches!((r, b), (Some(r), Some(b)) if !r.purged && same_version(&r.hash, &r.path, &b.hash, &b.path));
+            // Nothing to do: unchanged on both sides, or kept in Recently Deleted
+            // here after the others erased it.
+            let quiet =
+                l_same && (r_same || b.is_some_and(|b| b.kept) && r.is_none_or(|r| r.purged));
+            // A base whose text is missing or damaged counts as no base at all,
+            // here (what to download) just as when deciding below.
+            let b = match b {
+                Some(b) if !quiet => {
+                    let text = self.states.read_base(&b.hash);
+                    let ok = text.is_some();
+                    base_texts.insert(id.clone(), text);
+                    ok.then_some(b)
+                }
+                other => other,
+            };
             if let Some(r) = r.filter(|r| !r.purged) {
                 let known =
                     l.is_some_and(|(_, lh)| *lh == r.hash) || b.is_some_and(|b| b.hash == r.hash);
@@ -1428,13 +1867,8 @@ impl SyncEngine {
                     fetch_ids.push((id.clone(), r.clone()));
                 }
             }
-            if l.is_some() && !(l_same && r_same) {
+            if l.is_some() && !quiet {
                 local_ids.push(id.clone());
-            }
-            if let Some(b) = b
-                && !(l_same && r_same)
-            {
-                base_texts.insert(id.clone(), self.states.read_base(&b.hash));
             }
         }
 
@@ -1481,6 +1915,12 @@ impl SyncEngine {
             final_attempt,
             our_hashes: locals.values().map(|(_, h)| h.clone()).collect(),
             pending: self.states.load_pending(),
+            encrypted: cipher.is_some(),
+            keep: answers
+                .iter()
+                .filter(|(_, delete)| !**delete)
+                .map(|(id, _)| id.clone())
+                .collect(),
         };
         let mut plans: Vec<Plan> = Vec::new();
         for id in &ids {
@@ -1519,6 +1959,79 @@ impl SyncEngine {
                 continue;
             }
             plans.push(plan);
+        }
+
+        // -- safety stop: many deletions wait for the user ------------------------------
+        let undecided: Vec<&Plan> = plans
+            .iter()
+            .filter(|p| p.deletes.is_some() && answers.get(&p.id) != Some(&true))
+            .collect();
+        // Answered while this sync was running: decided by the next one.
+        let late: BTreeSet<String> = {
+            let a = lock(&self.answers);
+            undecided
+                .iter()
+                .filter(|p| a.contains_key(&p.id))
+                .map(|p| p.id.clone())
+                .collect()
+        };
+        let vanished = undecided
+            .iter()
+            .filter(|p| p.deletes.as_ref().is_some_and(|d| d.device.is_none()))
+            .count();
+        let in_use = locals.values().filter(|(p, _)| !in_trash(p)).count() + vanished;
+        let held: BTreeSet<String> = if too_many_deletions(undecided.len(), in_use) {
+            undecided.iter().map(|p| p.id.clone()).collect()
+        } else {
+            late.clone()
+        };
+        let asked: Vec<&Plan> = undecided
+            .into_iter()
+            .filter(|p| held.contains(&p.id) && !late.contains(&p.id))
+            .collect();
+        let question = if !asked.is_empty() {
+            let ids: BTreeSet<String> = asked.iter().map(|p| p.id.clone()).collect();
+            let mut titles: Vec<String> = asked
+                .iter()
+                .filter_map(|p| p.deletes.as_ref().map(|d| d.title.clone()))
+                .collect();
+            titles.sort_by_key(|t| t.to_lowercase());
+            titles.dedup();
+            titles.truncate(5);
+            let devices: BTreeSet<String> = asked
+                .iter()
+                .filter_map(|p| p.deletes.as_ref().and_then(|d| d.device.clone()))
+                .filter(|d| !d.trim().is_empty())
+                .collect();
+            let token = content_hash(&ids.iter().cloned().collect::<Vec<_>>().join("\n"));
+            Some((
+                DeleteQuestion {
+                    token,
+                    count: ids.len(),
+                    from_here: asked
+                        .iter()
+                        .filter(|p| p.deletes.as_ref().is_some_and(|d| d.device.is_none()))
+                        .count(),
+                    titles,
+                    devices: devices.into_iter().take(3).collect(),
+                },
+                ids,
+            ))
+        } else {
+            None
+        };
+        // Held back deletions change nothing here and nothing in the manifest
+        // (like notes still being uploaded elsewhere); everything else goes on.
+        plans.retain(|p| !held.contains(&p.id));
+        match question {
+            Some((q, ids)) => {
+                *lock(&self.question) = Some((q.token.clone(), ids));
+                report.question = Some(q);
+            }
+            None => {
+                *lock(&self.question) = None;
+                report.question = None;
+            }
         }
 
         // -- local changes (short lock per chunk) ------------------------------------
@@ -1635,8 +2148,14 @@ impl SyncEngine {
         let downloads: Vec<String> = remote_atts.difference(&local_atts).cloned().collect();
         let got: Vec<Result<Option<Download>>> = stream::iter(downloads)
             .map(|name| async move {
-                let Some(g) = self.remote.get(&self.att_key(&name)).await? else {
-                    return Ok(None);
+                // Too big (over 200 MB) or gone: skipped, not fatal.
+                let g = match self
+                    .remote
+                    .fetch(&self.att_key(&name), None, MAX_ATTACHMENT_BYTES)
+                    .await?
+                {
+                    Fetch::Got(g) => g,
+                    Fetch::TooBig | Fetch::Missing | Fetch::NotModified => return Ok(None),
                 };
                 let bytes = match cipher {
                     Some(c) => c.decrypt(&g.bytes, &att_aad(&name))?,
@@ -1652,6 +2171,9 @@ impl SyncEngine {
             if let Some((name, bytes)) = item? {
                 // Bad names from the manifest are skipped, not fatal.
                 if lock(lib).write_attachment(&name, &bytes).is_ok() {
+                    // Windows: mark it as downloaded from the internet, so Office
+                    // and Windows open it with the usual care (Protected View).
+                    motw::mark_from_internet(&root.join(ATTACHMENTS_DIR).join(&name));
                     report.downloaded += 1;
                     got_tables |= crate::csvtext::is_table_name(&name);
                 }
@@ -1664,8 +2186,15 @@ impl SyncEngine {
             let _ = lock(lib).index_arrived_tables();
         }
         let uploads: Vec<String> = local_atts.difference(&remote_atts).cloned().collect();
+        let att_dir = root.join(ATTACHMENTS_DIR);
+        let att_dir = &att_dir;
         let sent: Vec<Result<Option<String>>> = stream::iter(uploads)
             .map(|name| async move {
+                // Over 200 MB: the other devices wouldn't download it, so it stays here.
+                let size = std::fs::metadata(att_dir.join(&name)).map_or(0, |m| m.len());
+                if size > (MAX_ATTACHMENT_BYTES - 64 * 1024) as u64 {
+                    return Ok(None);
+                }
                 let bytes = match lock(lib).read_attachment(&name) {
                     Ok(b) => b,
                     Err(_) => return Ok(None),
@@ -1735,7 +2264,12 @@ impl SyncEngine {
         let mut m = manifest
             .clone()
             .unwrap_or_else(|| Manifest::new(bucket.clone()));
-        m.version = MANIFEST_VERSION;
+        // Encrypted storage is marked as 0.6+ (see `MANIFEST_VERSION`).
+        m.version = if cipher.is_some() {
+            ENCRYPTED_MANIFEST_VERSION
+        } else {
+            PLAIN_MANIFEST_VERSION
+        };
         m.bucket = bucket.clone();
         let mut deletes: BTreeSet<String> = BTreeSet::new();
         for plan in &plans {
@@ -1809,6 +2343,7 @@ impl SyncEngine {
 
         // -- local state (only after the manifest is written) --------------------
         let mut replaced: BTreeSet<String> = BTreeSet::new();
+        let mut base_files: Vec<(String, String)> = Vec::new();
         for plan in &plans {
             for (id, a) in &plan.after {
                 let (new_base, text) = match a {
@@ -1822,11 +2357,11 @@ impl SyncEngine {
                     After::Tombstone { .. } | After::ForgetBase => (None, None),
                     After::RemoveEntry => continue,
                 };
-                if let Some(t) = &text
+                if let Some(t) = text
                     && let Some(b) = &new_base
-                    && content_hash(t) == b.hash
+                    && content_hash(&t) == b.hash
                 {
-                    self.states.write_base(&b.hash, t)?;
+                    base_files.push((b.hash.clone(), t));
                 }
                 let old = match new_base {
                     Some(b) => st.notes.insert(id.clone(), b),
@@ -1836,6 +2371,13 @@ impl SyncEngine {
                     replaced.insert(old.hash);
                 }
             }
+        }
+        // Base texts first (flushed to disk), then the state that refers to them.
+        if !base_files.is_empty() {
+            base_files.sort_by(|a, b| a.0.cmp(&b.0));
+            base_files.dedup_by(|a, b| a.0 == b.0);
+            let states = self.states.clone();
+            blocking(move || states.write_bases(&base_files)).await??;
         }
         st.folders = Some(m.folders.clone());
         st.bucket = Some(bucket);
@@ -1915,6 +2457,285 @@ mod tests {
         assert_ne!(a, conflict_id("X", "h2", 1_700_000_000_000));
         assert_eq!(a.len(), 26);
         assert!(ulid::Ulid::from_string(&a).is_ok());
+    }
+
+    #[test]
+    fn when_deletions_ask_first() {
+        // 10 or fewer never ask.
+        assert!(!too_many_deletions(10, 10));
+        assert!(!too_many_deletions(0, 0));
+        // More than 10, and more than a quarter of the notes in use.
+        assert!(too_many_deletions(11, 43));
+        assert!(!too_many_deletions(11, 44));
+        assert!(too_many_deletions(20, 20));
+        // More than 100 always ask.
+        assert!(!too_many_deletions(100, 1000));
+        assert!(too_many_deletions(101, 100_000));
+    }
+
+    const PASS: &str = "correct horse battery";
+
+    fn cx(encrypted: bool, now: i64) -> Cx {
+        Cx {
+            me: "me".into(),
+            device_name: "Laptop".into(),
+            now,
+            date: "2026-12-02".into(),
+            final_attempt: false,
+            our_hashes: HashSet::new(),
+            pending: Default::default(),
+            encrypted,
+            keep: HashSet::new(),
+        }
+    }
+
+    fn vv(pairs: &[(&str, u64)]) -> Vv {
+        pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect()
+    }
+
+    fn note_text(id: &str, body: &str) -> String {
+        format!("---\nid: {id}\n---\n{body}")
+    }
+
+    #[test]
+    fn sealed_notes_round_trip_and_older_objects_still_open() {
+        let (_, c) = Cipher::create(PASS).unwrap();
+        let text = note_text("N1", "# Hi\n");
+        let v = vv(&[("a", 3)]);
+        let sealed = seal_note(&c, "N1", &text, &v, "Work/Hi.md").unwrap();
+        let (back, s) = open_note(&c, "N1", &sealed).unwrap();
+        assert_eq!(back, text);
+        assert_eq!(
+            s,
+            Some(Sealed {
+                vv: v,
+                path: "Work/Hi.md".into()
+            })
+        );
+        // Bound to the note: another id can't open it.
+        assert!(open_note(&c, "N2", &sealed).is_none());
+        // Objects written before 0.6 (just the text) still open, without a version.
+        let old = c.encrypt(text.as_bytes(), &note_aad("N1")).unwrap();
+        assert_eq!(open_note(&c, "N1", &old), Some((text.clone(), None)));
+        // An older app can't mistake a new object for an old one.
+        assert!(c.decrypt(&sealed, &note_aad("N1")).is_err());
+    }
+
+    #[test]
+    fn encrypted_objects_that_differ_from_the_manifest_are_taken_only_when_newer() {
+        let now = 10 * IN_FLUX_MS;
+        let text = note_text("N1", "# Newer\n");
+        let entry = Entry {
+            path: "Hi.md".into(),
+            hash: content_hash(&note_text("N1", "# Manifest version\n")),
+            vv: vv(&[("a", 2)]),
+            ..Default::default()
+        };
+        let plan_for = |sealed: Option<Vv>, last_modified: i64, encrypted: bool| {
+            let rem = Rem {
+                entry: entry.clone(),
+                fetched: Some(Fetched::Text {
+                    text: text.clone(),
+                    last_modified,
+                    sealed: sealed.map(|vv| Sealed {
+                        vv,
+                        path: "Moved/Hi.md".into(),
+                    }),
+                }),
+            };
+            resolve(&cx(encrypted, now), "N1", None, None, Some(&rem))
+        };
+        let long_ago = now - 2 * IN_FLUX_MS;
+        // Older or the same version as the manifest: an old copy, refused.
+        assert!(plan_for(Some(vv(&[("a", 1)])), long_ago, true).skip);
+        assert!(plan_for(Some(vv(&[("a", 2)])), long_ago, true).skip);
+        // Written before 0.6 (no version inside): refused too, however old.
+        assert!(plan_for(None, long_ago, true).skip);
+        assert!(plan_for(None, 0, true).skip);
+        // Newer (or written alongside) and not just being uploaded: taken,
+        // with its own version and folder.
+        for newer in [vv(&[("a", 3)]), vv(&[("a", 1), ("b", 1)])] {
+            let p = plan_for(Some(newer.clone()), long_ago, true);
+            assert!(!p.skip);
+            assert!(matches!(
+                &p.local[..],
+                [LocalOp::Write { hint, text: t }] if hint == "Moved/Hi.md" && *t == text
+            ));
+            assert!(p.after.iter().any(|(_, a)| matches!(
+                a,
+                After::SetEntry { entry, .. } if entry.hash == content_hash(&text) && vv_cmp(&entry.vv, &newer) != VvOrd::Less
+            )));
+        }
+        // Just written: wait for the other device to finish.
+        assert!(plan_for(Some(vv(&[("a", 3)])), now - 1000, true).skip);
+        // Plain storage keeps its old rules (there's nothing to authenticate).
+        assert!(!plan_for(None, long_ago, false).skip);
+    }
+
+    #[test]
+    fn missing_texts_skip_instead_of_crashing() {
+        // A remote version we'd have to download but whose text isn't loaded.
+        let entry = Entry {
+            path: "Hi.md".into(),
+            hash: "0123456789abcdef0123456789abcdef".into(),
+            vv: vv(&[("a", 2)]),
+            ..Default::default()
+        };
+        let rem = Rem {
+            entry: entry.clone(),
+            fetched: None,
+        };
+        let p = resolve(&cx(false, 0), "N1", None, None, Some(&rem));
+        assert!(p.skip);
+        // Local version without its text, remote changed too.
+        let loc = Loc {
+            path: "Hi.md".into(),
+            hash: "fedcba9876543210fedcba9876543210".into(),
+            text: None,
+            synthetic: false,
+        };
+        let p = resolve(&cx(false, 0), "N1", Some(&loc), None, Some(&rem));
+        assert!(p.skip);
+    }
+
+    fn engine(
+        store: &Arc<object_store::memory::InMemory>,
+        pass: Option<&str>,
+        dir: &std::path::Path,
+    ) -> SyncEngine {
+        SyncEngine::new(
+            SyncConfig {
+                backend: BackendConfig::Memory(store.clone()),
+                device_name: "T".into(),
+                passphrase: pass.map(Into::into),
+            },
+            dir.join("state"),
+        )
+        .unwrap()
+    }
+
+    async fn put(store: &object_store::memory::InMemory, key: &str, bytes: Vec<u8>) {
+        use object_store::ObjectStoreExt;
+        store
+            .put(&object_store::path::Path::from(key), bytes.into())
+            .await
+            .unwrap();
+    }
+
+    async fn get(store: &object_store::memory::InMemory, key: &str) -> Vec<u8> {
+        use object_store::ObjectStoreExt;
+        store
+            .get(&object_store::path::Path::from(key))
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .to_vec()
+    }
+
+    #[tokio::test]
+    async fn storage_set_up_with_a_short_passphrase_keeps_working() {
+        let store = Arc::new(object_store::memory::InMemory::new());
+        // Set up by an older version, whose minimum was 8 characters.
+        let (header, _) = Cipher::create("eight ch").unwrap();
+        put(&store, CRYPTO_KEY, serde_json::to_vec(&header).unwrap()).await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let e = engine(&store, Some("eight ch"), tmp.path());
+        e.check_new_passphrase().await.unwrap();
+        e.test_connection().await.unwrap();
+        let lib = Mutex::new(Library::open_in_memory(tmp.path().join("notes")).unwrap());
+        lib.lock().unwrap().create("", "# Hello\n").unwrap();
+        e.sync(&lib).await.unwrap();
+        // A second device with the same passphrase gets the note.
+        let tmp2 = tempfile::tempdir().unwrap();
+        let e2 = engine(&store, Some("eight ch"), tmp2.path());
+        let lib2 = Mutex::new(Library::open_in_memory(tmp2.path().join("notes")).unwrap());
+        e2.sync(&lib2).await.unwrap();
+        assert_eq!(lib2.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn wrong_passphrase_is_not_derived_again_on_every_sync() {
+        let store = Arc::new(object_store::memory::InMemory::new());
+        let (header, _) = Cipher::create(PASS).unwrap();
+        put(&store, CRYPTO_KEY, serde_json::to_vec(&header).unwrap()).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let e = engine(&store, Some("not the passphrase"), tmp.path());
+        let lib = Mutex::new(Library::open_in_memory(tmp.path().join("notes")).unwrap());
+        assert!(matches!(e.sync(&lib).await, Err(Error::Auth(_))));
+        assert!(lock(&e.cipher_failed).is_some(), "remembered");
+        let started = std::time::Instant::now();
+        assert!(matches!(e.sync(&lib).await, Err(Error::Auth(_))));
+        assert!(matches!(e.test_connection().await, Err(Error::Auth(_))));
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+        // New settings in the storage (say, set up again): tried again.
+        let (other, _) = Cipher::create("not the passphrase").unwrap();
+        put(&store, CRYPTO_KEY, serde_json::to_vec(&other).unwrap()).await;
+        e.sync(&lib).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn encrypted_storage_from_0_5_is_read_and_then_marked_for_0_6() {
+        let store = Arc::new(object_store::memory::InMemory::new());
+        let (header, c) = Cipher::create(PASS).unwrap();
+        put(&store, CRYPTO_KEY, serde_json::to_vec(&header).unwrap()).await;
+        // A note as 0.5 wrote it: plain text in the encryption, a version 1 index.
+        let tmp0 = tempfile::tempdir().unwrap();
+        let text = {
+            let mut l = Library::open_in_memory(tmp0.path().join("notes")).unwrap();
+            let id = l.create("Work", "# From 0.5\n\nhello\n").unwrap().id;
+            (id.clone(), l.read_raw(&id).unwrap())
+        };
+        let (id, text) = text;
+        put(
+            &store,
+            &format!(".notter/e/{id}"),
+            c.encrypt(text.as_bytes(), &note_aad(&id)).unwrap(),
+        )
+        .await;
+        let mut m = Manifest::new("BUCKET".into());
+        m.notes.insert(
+            id.clone(),
+            Entry {
+                path: "Work/From 0.5.md".into(),
+                hash: content_hash(&text),
+                vv: vv(&[("old", 1)]),
+                ..Default::default()
+            },
+        );
+        assert_eq!(m.version, 1);
+        put(
+            &store,
+            MANIFEST_ENC_KEY,
+            c.encrypt(&serde_json::to_vec(&m).unwrap(), MANIFEST_AAD)
+                .unwrap(),
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let e = engine(&store, Some(PASS), tmp.path());
+        let lib = Mutex::new(Library::open_in_memory(tmp.path().join("notes")).unwrap());
+        e.sync(&lib).await.unwrap();
+        {
+            let l = lib.lock().unwrap();
+            assert_eq!(l.read_raw(&id).unwrap(), text);
+            assert_eq!(l.get(&id).unwrap().path, "Work/From 0.5.md");
+        }
+        // The index is now marked as needing 0.6, so a 0.5 device stops with
+        // "update the app" instead of misreading the new note objects.
+        let plain = c
+            .decrypt(&get(&store, MANIFEST_ENC_KEY).await, MANIFEST_AAD)
+            .unwrap();
+        let m: Manifest = serde_json::from_slice(&plain).unwrap();
+        assert_eq!(m.version, 2);
+        assert!(m.version > 1, "0.5 refuses anything above 1");
+        // Its old object is left as it is (still valid: it matches the index).
+        assert_eq!(
+            open_note(&c, &id, &get(&store, &format!(".notter/e/{id}")).await),
+            Some((text, None))
+        );
     }
 
     #[test]

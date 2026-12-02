@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,12 @@ pub struct Base {
     /// Recently Deleted): don't bring it back unless it changes remotely.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub absent: bool,
+    /// Another device deleted this note for good while it was still in use
+    /// here, so it was moved to Recently Deleted here instead of being erased.
+    /// It stays there quietly (not sent back to the others) unless it's
+    /// restored or edited, which brings it back everywhere.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -80,8 +87,16 @@ pub fn new_device_id() -> String {
     ulid::Ulid::generate().to_string()[10..].to_lowercase()
 }
 
+#[derive(Clone)]
 pub struct StateStore {
     dir: PathBuf,
+}
+
+/// Base files are named by content hash (32 lowercase hex characters); anything
+/// else (a damaged state file, a strange value from the sync storage) never
+/// becomes a file name.
+fn valid_hash(hash: &str) -> bool {
+    hash.len() == 32 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 impl StateStore {
@@ -155,16 +170,28 @@ impl StateStore {
         self.dir.join(BASE_DIR).join(hash)
     }
 
+    /// The base text with this hash, if it's there and intact. A missing or
+    /// damaged file (a crash, a full disk) just means "no base": the note is
+    /// then merged as if it had none (both versions kept), never a crash.
     pub fn read_base(&self, hash: &str) -> Option<String> {
-        let text = fs::read_to_string(self.base_path(hash)).ok()?;
+        if !valid_hash(hash) {
+            return None;
+        }
+        let path = self.base_path(hash);
+        if fs::metadata(&path).ok()?.len() > crate::library::MAX_NOTE_BYTES {
+            return None;
+        }
+        let text = fs::read_to_string(path).ok()?;
         // Only trust it if it is what it claims to be.
         (super::content_hash(&text) == hash).then_some(text)
     }
 
-    /// Stores a base text. No fsync (a first sync may write thousands): a file
-    /// damaged by a crash fails the hash check in [`StateStore::read_base`] and
-    /// that note is then merged as if it had no base (both versions kept).
+    /// Stores a base text, flushed to disk before it gets its real name (so a
+    /// crash or power cut leaves either no file or a complete one).
     pub fn write_base(&self, hash: &str, text: &str) -> Result<()> {
+        if !valid_hash(hash) {
+            return Err(Error::Invalid(format!("not a content hash: {hash:?}")));
+        }
         let path = self.base_path(hash);
         if path.exists() {
             return Ok(());
@@ -172,7 +199,15 @@ impl StateStore {
         let dir = self.dir.join(BASE_DIR);
         fs::create_dir_all(&dir)?;
         let tmp = dir.join(format!(".{hash}.{}.tmp", ulid::Ulid::generate()));
-        fs::write(&tmp, text.as_bytes())?;
+        let written = (|| -> std::io::Result<()> {
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()
+        })();
+        if let Err(e) = written {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
         if let Err(e) = fs::rename(&tmp, &path) {
             let _ = fs::remove_file(&tmp);
             if !path.exists() {
@@ -182,13 +217,98 @@ impl StateStore {
         Ok(())
     }
 
+    /// Stores many base texts, several at a time (each one is flushed to disk,
+    /// which is slow one by one on a first sync of thousands of notes).
+    pub fn write_bases(&self, items: &[(String, String)]) -> Result<()> {
+        const WORKERS: usize = 8;
+        if items.len() < 2 * WORKERS {
+            for (hash, text) in items {
+                self.write_base(hash, text)?;
+            }
+            return Ok(());
+        }
+        let per = items.len().div_ceil(WORKERS);
+        std::thread::scope(|s| {
+            let jobs: Vec<_> = items
+                .chunks(per)
+                .map(|chunk| {
+                    s.spawn(move || -> Result<()> {
+                        for (hash, text) in chunk {
+                            self.write_base(hash, text)?;
+                        }
+                        Ok(())
+                    })
+                })
+                .collect();
+            jobs.into_iter().try_for_each(|j| {
+                j.join()
+                    .unwrap_or_else(|_| Err(Error::Other("saving the sync state failed".into())))
+            })
+        })
+    }
+
     /// Removes base texts that the state no longer references.
     pub fn remove_unreferenced(&self, st: &SyncState, candidates: &BTreeSet<String>) {
         let used: BTreeSet<&str> = st.notes.values().map(|b| b.hash.as_str()).collect();
         for h in candidates {
-            if !used.contains(h.as_str()) {
+            if valid_hash(h) && !used.contains(h.as_str()) {
                 let _ = fs::remove_file(self.base_path(h));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::content_hash;
+
+    #[test]
+    fn base_files_are_checked_and_never_named_by_strange_values() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = StateStore::new(tmp.path().to_path_buf());
+        let text = "---\nid: X\n---\n# Hi\n";
+        let h = content_hash(text);
+        s.write_base(&h, text).unwrap();
+        assert_eq!(s.read_base(&h).as_deref(), Some(text));
+        // No temporary files left behind.
+        assert_eq!(fs::read_dir(tmp.path().join(BASE_DIR)).unwrap().count(), 1);
+
+        // Damaged on disk: treated as missing.
+        fs::write(tmp.path().join(BASE_DIR).join(&h), "damaged").unwrap();
+        assert_eq!(s.read_base(&h), None);
+
+        // A hash that isn't one never becomes a path.
+        fs::write(tmp.path().join("outside"), "keep").unwrap();
+        for bad in [
+            "../outside",
+            "..",
+            "",
+            "ABCDEF0123456789ABCDEF0123456789",
+            "g123",
+        ] {
+            assert!(!valid_hash(bad));
+            assert_eq!(s.read_base(bad), None);
+            assert!(s.write_base(bad, "x").is_err());
+        }
+        let st = SyncState::default();
+        s.remove_unreferenced(&st, &["../../outside".to_string()].into());
+        assert!(tmp.path().join("outside").exists());
+    }
+
+    #[test]
+    fn many_base_files_are_written_together() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = StateStore::new(tmp.path().to_path_buf());
+        let items: Vec<(String, String)> = (0..100)
+            .map(|i| {
+                let t = format!("note {i}\n");
+                (content_hash(&t), t)
+            })
+            .collect();
+        s.write_bases(&items).unwrap();
+        for (h, t) in &items {
+            assert_eq!(s.read_base(h).as_deref(), Some(t.as_str()));
         }
     }
 }

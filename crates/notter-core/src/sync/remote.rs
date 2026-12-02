@@ -28,6 +28,8 @@ pub struct Got {
 pub enum Fetch {
     NotModified,
     Missing,
+    /// Bigger than the caller's limit: not downloaded (or download stopped).
+    TooBig,
     Got(Got),
 }
 
@@ -49,6 +51,31 @@ pub struct Remote {
     /// to create the base folder (object_store can't MKCOL its own root).
     base_parent: Option<(Arc<dyn ObjectStore>, String)>,
     base_ready: tokio::sync::Mutex<bool>,
+    /// Held while reading a body bigger than [`BIG_BODY`].
+    big: tokio::sync::Mutex<()>,
+}
+
+/// Bodies above this size are downloaded one at a time.
+const BIG_BODY: usize = 16 * 1024 * 1024;
+
+/// Pauses before trying an upload again after a folder race: about 1.6 s in
+/// all, then the error is reported (and the next sync tries again).
+const FOLDER_RACE_WAITS_MS: [u64; 4] = [50, 150, 400, 1000];
+
+/// WebDAV: an upload into a folder that doesn't exist yet makes the store
+/// create it (MKCOL). When several uploads into the same new folder run in
+/// parallel (the first sync), their MKCOLs collide: servers that lock each
+/// request briefly (Go's x/net/webdav, used by rclone) answer 423 Locked, and
+/// others 405 (the folder exists by now). Trying the upload again shortly
+/// after succeeds.
+fn folder_race(e: &object_store::Error) -> bool {
+    let text = source_chain(e)
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    text.contains("423 Locked")
+        || (text.contains("MKCOL")
+            && (text.contains("405 Method Not Allowed") || text.contains("409 Conflict")))
 }
 
 impl std::fmt::Debug for Remote {
@@ -274,6 +301,7 @@ impl Remote {
             kind,
             base_parent,
             base_ready: tokio::sync::Mutex::new(false),
+            big: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -305,10 +333,38 @@ impl Remote {
     }
 
     async fn put_plain(&self, path: &Path, bytes: Vec<u8>) -> Result<PutResult> {
-        self.store
-            .put_opts(path, PutPayload::from(bytes), PutOptions::default())
+        self.put_retrying(path, &PutPayload::from(bytes), PutOptions::default())
             .await
             .map_err(|e| store_error(e, "uploading"))
+    }
+
+    /// A PUT, tried again a few times (briefly) when it lost a race with a
+    /// parallel upload creating the same folder (see [`folder_race`]).
+    async fn put_retrying(
+        &self,
+        path: &Path,
+        payload: &PutPayload,
+        opts: PutOptions,
+    ) -> object_store::Result<PutResult> {
+        let mut waits = FOLDER_RACE_WAITS_MS.iter();
+        loop {
+            match self
+                .store
+                .put_opts(path, payload.clone(), opts.clone())
+                .await
+            {
+                Err(e) if folder_race(&e) => match waits.next() {
+                    Some(ms) => {
+                        // A little different per file, so parallel uploads spread out.
+                        let jitter =
+                            u64::from(blake3::hash(path.as_ref().as_bytes()).as_bytes()[0]) % 50;
+                        tokio::time::sleep(Duration::from_millis(ms + jitter)).await;
+                    }
+                    None => return Err(e),
+                },
+                r => return r,
+            }
+        }
     }
 
     /// Whether conditional writes (If-Match / If-None-Match) are used.
@@ -330,15 +386,24 @@ impl Remote {
         Path::parse(&full).map_err(|e| Error::Invalid(format!("can't store {key:?} remotely: {e}")))
     }
 
-    pub async fn get(&self, key: &str) -> Result<Option<Got>> {
-        match self.fetch(key, None).await? {
+    /// GET of at most `limit` bytes; a bigger object is an error.
+    pub async fn get(&self, key: &str, limit: usize) -> Result<Option<Got>> {
+        match self.fetch(key, None, limit).await? {
             Fetch::Got(g) => Ok(Some(g)),
-            _ => Ok(None),
+            Fetch::TooBig => Err(too_big(key, limit)),
+            Fetch::Missing | Fetch::NotModified => Ok(None),
         }
     }
 
-    /// GET, optionally only if the ETag differs from `if_none_match`.
-    pub async fn fetch(&self, key: &str, if_none_match: Option<&str>) -> Result<Fetch> {
+    /// GET, optionally only if the ETag differs from `if_none_match`. Reads at
+    /// most `limit` bytes: checked against the announced size first, then while
+    /// reading, so a server that lies about the size can't fill the memory.
+    pub async fn fetch(
+        &self,
+        key: &str,
+        if_none_match: Option<&str>,
+        limit: usize,
+    ) -> Result<Fetch> {
         let path = self.path(key)?;
         let opts = GetOptions {
             if_none_match: if_none_match.map(str::to_string),
@@ -351,13 +416,33 @@ impl Remote {
             Err(e) => return Err(store_error(e, "downloading")),
         };
         let meta = res.meta.clone();
-        let bytes = match res.bytes().await {
-            Ok(b) => b,
-            Err(object_store::Error::NotFound { .. }) => return Ok(Fetch::Missing),
-            Err(e) => return Err(store_error(e, "downloading")),
+        if meta.size > limit as u64 {
+            return Ok(Fetch::TooBig);
+        }
+        // Never more than announced either.
+        let limit = limit.min(usize::try_from(meta.size).unwrap_or(usize::MAX));
+        // Big bodies are read one at a time, so parallel downloads can't add up
+        // to several times the limit in memory.
+        let _one_big = if limit > BIG_BODY {
+            Some(self.big.lock().await)
+        } else {
+            None
         };
+        let mut bytes: Vec<u8> = Vec::with_capacity(limit);
+        let mut stream = res.into_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(object_store::Error::NotFound { .. }) => return Ok(Fetch::Missing),
+                Err(e) => return Err(store_error(e, "downloading")),
+            };
+            if bytes.len() + chunk.len() > limit {
+                return Ok(Fetch::TooBig);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
         Ok(Fetch::Got(Got {
-            bytes: bytes.to_vec(),
+            bytes,
             e_tag: meta.e_tag,
             version: meta.version,
             last_modified: meta.last_modified,
@@ -393,7 +478,7 @@ impl Remote {
             ..Default::default()
         };
         let payload = PutPayload::from(bytes.clone());
-        match self.store.put_opts(&path, payload, opts).await {
+        match self.put_retrying(&path, &payload, opts).await {
             Ok(r) => Ok(Ok(r)),
             Err(object_store::Error::AlreadyExists { .. }) if conditional => {
                 Ok(Err(Refused::Exists))
@@ -454,6 +539,21 @@ impl Remote {
             Err(e) => Err(store_error(e, "listing")),
         }
     }
+}
+
+/// The error for an object over its size limit.
+pub fn too_big(key: &str, limit: usize) -> Error {
+    let what = if key.ends_with("manifest.json") || key.ends_with("manifest.enc") {
+        "the index of your notes"
+    } else if key.ends_with("crypto.json") {
+        "the encryption settings"
+    } else {
+        "a file"
+    };
+    Error::Remote(format!(
+        "The sync storage sent {what} that is far too big (over {} MB), so sync stopped to protect this device. Check that the sync settings point at your own storage.",
+        limit.div_ceil(1024 * 1024)
+    ))
 }
 
 fn source_chain<'a>(
@@ -630,6 +730,161 @@ pub async fn http_get_text(base_url: &str, path: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::stream::BoxStream;
+    use object_store::memory::InMemory;
+    use object_store::{CopyOptions, GetResult, ListResult, MultipartUpload, PutMultipartOptions};
+    use std::sync::atomic::AtomicUsize;
+
+    /// Like a WebDAV server busy with parallel uploads: the first `busy` PUTs
+    /// fail with `error`.
+    #[derive(Debug)]
+    struct Busy {
+        inner: InMemory,
+        busy: AtomicUsize,
+        error: &'static str,
+        puts: AtomicUsize,
+    }
+
+    impl std::fmt::Display for Busy {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Busy")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ObjectStore for Busy {
+        async fn put_opts(
+            &self,
+            location: &Path,
+            payload: PutPayload,
+            opts: PutOptions,
+        ) -> object_store::Result<PutResult> {
+            self.puts.fetch_add(1, Ordering::SeqCst);
+            let busy = self.busy.load(Ordering::SeqCst);
+            if busy > 0 {
+                // (One upload at a time in these tests.)
+                self.busy.store(busy - 1, Ordering::SeqCst);
+                return Err(object_store::Error::Generic {
+                    store: "HTTP",
+                    source: self.error.into(),
+                });
+            }
+            self.inner.put_opts(location, payload, opts).await
+        }
+        async fn put_multipart_opts(
+            &self,
+            location: &Path,
+            opts: PutMultipartOptions,
+        ) -> object_store::Result<Box<dyn MultipartUpload>> {
+            self.inner.put_multipart_opts(location, opts).await
+        }
+        async fn get_opts(
+            &self,
+            location: &Path,
+            options: GetOptions,
+        ) -> object_store::Result<GetResult> {
+            self.inner.get_opts(location, options).await
+        }
+        fn delete_stream(
+            &self,
+            locations: BoxStream<'static, object_store::Result<Path>>,
+        ) -> BoxStream<'static, object_store::Result<Path>> {
+            self.inner.delete_stream(locations)
+        }
+        fn list(
+            &self,
+            prefix: Option<&Path>,
+        ) -> BoxStream<'static, object_store::Result<ObjectMeta>> {
+            self.inner.list(prefix)
+        }
+        async fn list_with_delimiter(
+            &self,
+            prefix: Option<&Path>,
+        ) -> object_store::Result<ListResult> {
+            self.inner.list_with_delimiter(prefix).await
+        }
+        async fn copy_opts(
+            &self,
+            from: &Path,
+            to: &Path,
+            options: CopyOptions,
+        ) -> object_store::Result<()> {
+            self.inner.copy_opts(from, to, options).await
+        }
+    }
+
+    const LOCKED: &str = "Error performing MKCOL http://10.0.2.2:8091/notes/.notter/e in 2ms - Server returned non-2xx status code: 423 Locked: Locked";
+
+    fn remote(busy: usize, error: &'static str) -> (Arc<Busy>, Remote) {
+        let store = Arc::new(Busy {
+            inner: InMemory::new(),
+            busy: AtomicUsize::new(busy),
+            error,
+            puts: AtomicUsize::new(0),
+        });
+        let r = Remote::new(&BackendConfig::Custom {
+            store: store.clone(),
+            conditional_writes: false,
+        })
+        .unwrap();
+        (store, r)
+    }
+
+    #[tokio::test]
+    async fn uploads_try_again_when_a_parallel_upload_is_creating_the_folder() {
+        // 423 Locked from the folder creation, twice: the third try works.
+        let (store, r) = remote(2, LOCKED);
+        let res = r
+            .put(".notter/e/N1", b"x".to_vec(), PutMode::Overwrite)
+            .await
+            .unwrap();
+        assert!(res.is_ok());
+        assert_eq!(store.puts.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            r.get(".notter/e/N1", 10).await.unwrap().unwrap().bytes,
+            b"x"
+        );
+
+        // "Exists now" (405 on MKCOL) is the same race.
+        let (store, r) = remote(
+            1,
+            "Error performing MKCOL http://nas/dav/.notter/e - Server returned non-2xx status code: 405 Method Not Allowed: ",
+        );
+        r.put(".notter/e/N2", b"y".to_vec(), PutMode::Overwrite)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(store.puts.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn folder_race_retries_are_bounded_and_other_errors_are_not_retried() {
+        // Still locked after every retry: an error after a short while.
+        let (store, r) = remote(usize::MAX, LOCKED);
+        let started = std::time::Instant::now();
+        let err = r
+            .put(".notter/e/N1", b"x".to_vec(), PutMode::Overwrite)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("423"), "{err}");
+        assert_eq!(
+            store.puts.load(Ordering::SeqCst),
+            1 + FOLDER_RACE_WAITS_MS.len()
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        // Any other failure is reported right away.
+        let (store, r) = remote(
+            1,
+            "Error performing PUT http://nas/dav/a.md - Server returned non-2xx status code: 507 Insufficient Storage: ",
+        );
+        assert!(
+            r.put("a.md", b"x".to_vec(), PutMode::Overwrite)
+                .await
+                .is_err()
+        );
+        assert_eq!(store.puts.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn s3_endpoint_normalisation() {

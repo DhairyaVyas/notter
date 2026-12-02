@@ -2,13 +2,9 @@
   import { onMount } from 'svelte'
   import { call, listen } from '../api'
   import { store } from '../store.svelte'
+  import { syncAsk } from '../syncAsk.svelte'
+  import type { SyncStatusInfo as SyncState } from '../syncQuestion'
   import Icon from './Icon.svelte'
-
-  interface SyncState {
-    state: 'off' | 'idle' | 'syncing' | 'offline' | 'error'
-    message: string | null
-    lastSync: number | null
-  }
 
   let status = $state<SyncState>({ state: 'off', message: null, lastSync: null })
 
@@ -28,6 +24,7 @@
       syncing: 'Syncing…',
       offline: 'Offline',
       error: 'Sync error',
+      waiting: 'Needs your answer',
     }[status.state],
   )
 
@@ -39,7 +36,10 @@
   )
 
   function click() {
-    if (status.state === 'error' || status.state === 'off' || status.state === 'offline') {
+    if (status.question) {
+      // "Sync wants to delete N notes": answer it.
+      syncAsk.open = true
+    } else if (status.state === 'error' || status.state === 'off' || status.state === 'offline') {
       store.settingsOpen = true
       if (status.state === 'error' && status.message) store.notify(status.message)
     } else {
@@ -72,7 +72,8 @@
     background: var(--hover);
   }
 
-  .status.error {
+  .status.error,
+  .status.waiting {
     color: var(--danger);
   }
 
