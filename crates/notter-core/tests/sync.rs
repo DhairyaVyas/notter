@@ -188,6 +188,10 @@ struct TestStore {
     panic_on_get: AtomicBool,
     /// Say every object was last changed two days ago.
     backdate: AtomicBool,
+    /// Answer this many note uploads (encrypted layout) with "423 Locked" from
+    /// the folder creation (a WebDAV server busy with parallel uploads into a
+    /// new folder).
+    locked_puts: AtomicUsize,
 }
 
 impl TestStore {
@@ -200,6 +204,7 @@ impl TestStore {
             claim_size: Mutex::new(None),
             panic_on_get: AtomicBool::new(false),
             backdate: AtomicBool::new(false),
+            locked_puts: AtomicUsize::new(0),
         })
     }
     fn puts(&self) -> usize {
@@ -236,6 +241,17 @@ impl ObjectStore for TestStore {
         let n = self.puts.fetch_add(1, Ordering::SeqCst);
         if n >= self.fail_after.load(Ordering::SeqCst) {
             return Err(injected(location));
+        }
+        if location.as_ref().starts_with(".notter/e/")
+            && self
+                .locked_puts
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+        {
+            return Err(object_store::Error::Generic {
+                store: "HTTP",
+                source: format!("Error performing MKCOL http://10.0.2.2:8091/notes/{location} - Server returned non-2xx status code: 423 Locked: Locked").into(),
+            });
         }
         self.inner.put_opts(location, payload, opts).await
     }
@@ -2010,6 +2026,25 @@ async fn damaged_base_file_does_not_crash_sync() {
     converge(&[&a, &b]).await;
     let all: String = a.texts().values().cloned().collect();
     assert!(all.contains("line one (B)"), "{all}");
+}
+
+#[tokio::test]
+async fn first_encrypted_sync_to_a_busy_webdav_server_succeeds() {
+    // rclone's WebDAV server answers the parallel folder creations of a first
+    // sync with "423 Locked": the uploads try again and the sync succeeds.
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let a = dev_with(custom(&ts, false), "Phone", PASS);
+    for i in 0..12 {
+        a.create("", &format!("# Note {i}\n"));
+    }
+    ts.locked_puts.store(6, Ordering::SeqCst);
+    let r = a.engine.sync(&a.lib).await;
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(ts.locked_puts.load(Ordering::SeqCst), 0);
+    let b = dev_with(BackendConfig::Memory(mem.clone()), "Laptop", PASS);
+    b.sync().await;
+    assert_eq!(b.l().len(), 12);
 }
 
 #[tokio::test]
