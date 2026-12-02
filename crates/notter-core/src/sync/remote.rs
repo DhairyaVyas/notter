@@ -28,6 +28,8 @@ pub struct Got {
 pub enum Fetch {
     NotModified,
     Missing,
+    /// Bigger than the caller's limit: not downloaded (or download stopped).
+    TooBig,
     Got(Got),
 }
 
@@ -49,7 +51,12 @@ pub struct Remote {
     /// to create the base folder (object_store can't MKCOL its own root).
     base_parent: Option<(Arc<dyn ObjectStore>, String)>,
     base_ready: tokio::sync::Mutex<bool>,
+    /// Held while reading a body bigger than [`BIG_BODY`].
+    big: tokio::sync::Mutex<()>,
 }
+
+/// Bodies above this size are downloaded one at a time.
+const BIG_BODY: usize = 16 * 1024 * 1024;
 
 impl std::fmt::Debug for Remote {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -274,6 +281,7 @@ impl Remote {
             kind,
             base_parent,
             base_ready: tokio::sync::Mutex::new(false),
+            big: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -330,15 +338,24 @@ impl Remote {
         Path::parse(&full).map_err(|e| Error::Invalid(format!("can't store {key:?} remotely: {e}")))
     }
 
-    pub async fn get(&self, key: &str) -> Result<Option<Got>> {
-        match self.fetch(key, None).await? {
+    /// GET of at most `limit` bytes; a bigger object is an error.
+    pub async fn get(&self, key: &str, limit: usize) -> Result<Option<Got>> {
+        match self.fetch(key, None, limit).await? {
             Fetch::Got(g) => Ok(Some(g)),
-            _ => Ok(None),
+            Fetch::TooBig => Err(too_big(key, limit)),
+            Fetch::Missing | Fetch::NotModified => Ok(None),
         }
     }
 
-    /// GET, optionally only if the ETag differs from `if_none_match`.
-    pub async fn fetch(&self, key: &str, if_none_match: Option<&str>) -> Result<Fetch> {
+    /// GET, optionally only if the ETag differs from `if_none_match`. Reads at
+    /// most `limit` bytes: checked against the announced size first, then while
+    /// reading, so a server that lies about the size can't fill the memory.
+    pub async fn fetch(
+        &self,
+        key: &str,
+        if_none_match: Option<&str>,
+        limit: usize,
+    ) -> Result<Fetch> {
         let path = self.path(key)?;
         let opts = GetOptions {
             if_none_match: if_none_match.map(str::to_string),
@@ -351,13 +368,33 @@ impl Remote {
             Err(e) => return Err(store_error(e, "downloading")),
         };
         let meta = res.meta.clone();
-        let bytes = match res.bytes().await {
-            Ok(b) => b,
-            Err(object_store::Error::NotFound { .. }) => return Ok(Fetch::Missing),
-            Err(e) => return Err(store_error(e, "downloading")),
+        if meta.size > limit as u64 {
+            return Ok(Fetch::TooBig);
+        }
+        // Never more than announced either.
+        let limit = limit.min(usize::try_from(meta.size).unwrap_or(usize::MAX));
+        // Big bodies are read one at a time, so parallel downloads can't add up
+        // to several times the limit in memory.
+        let _one_big = if limit > BIG_BODY {
+            Some(self.big.lock().await)
+        } else {
+            None
         };
+        let mut bytes: Vec<u8> = Vec::with_capacity(limit);
+        let mut stream = res.into_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(object_store::Error::NotFound { .. }) => return Ok(Fetch::Missing),
+                Err(e) => return Err(store_error(e, "downloading")),
+            };
+            if bytes.len() + chunk.len() > limit {
+                return Ok(Fetch::TooBig);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
         Ok(Fetch::Got(Got {
-            bytes: bytes.to_vec(),
+            bytes,
             e_tag: meta.e_tag,
             version: meta.version,
             last_modified: meta.last_modified,
@@ -454,6 +491,21 @@ impl Remote {
             Err(e) => Err(store_error(e, "listing")),
         }
     }
+}
+
+/// The error for an object over its size limit.
+pub fn too_big(key: &str, limit: usize) -> Error {
+    let what = if key.ends_with("manifest.json") || key.ends_with("manifest.enc") {
+        "the index of your notes"
+    } else if key.ends_with("crypto.json") {
+        "the encryption settings"
+    } else {
+        "a file"
+    };
+    Error::Remote(format!(
+        "The sync storage sent {what} that is far too big (over {} MB), so sync stopped to protect this device. Check that the sync settings point at your own storage.",
+        limit.div_ceil(1024 * 1024)
+    ))
 }
 
 fn source_chain<'a>(

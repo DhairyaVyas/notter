@@ -24,7 +24,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-pub const MANIFEST_VERSION: u32 = 1;
+/// The newest manifest format this version understands.
+///
+/// * 1: plain storage (all versions), and encrypted storage written by 0.5 or
+///   older (note objects hold just the note text).
+/// * 2: encrypted storage written by 0.6 or newer: note objects also carry
+///   their own version vector inside the encryption, so an old copy served
+///   again by the storage is recognised and refused. Older apps stop with
+///   "written by a newer version of Notter, update the app" instead of
+///   misreading the new objects.
+pub const MANIFEST_VERSION: u32 = 2;
+pub const PLAIN_MANIFEST_VERSION: u32 = 1;
+pub const ENCRYPTED_MANIFEST_VERSION: u32 = 2;
 
 /// How long tombstones of permanently deleted notes are kept.
 pub const TOMBSTONE_MS: i64 = 60 * 24 * 60 * 60 * 1000;
@@ -109,7 +120,7 @@ pub fn vv_bump(v: &Vv, me: &str) -> Vv {
 impl Manifest {
     pub fn new(bucket: String) -> Self {
         Manifest {
-            version: MANIFEST_VERSION,
+            version: PLAIN_MANIFEST_VERSION,
             bucket,
             ..Default::default()
         }
