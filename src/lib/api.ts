@@ -521,6 +521,8 @@ export const api = {
   reminderPermission: (request = false) => call<NotificationPermission>('reminder_permission', { request }),
   /** Android: opens the system's notification settings for Notter. */
   openNotificationSettings: () => call<void>('open_notification_settings'),
+  /** Android: Back on the top screen puts Notter in the background (it keeps running), like other apps. */
+  moveToBackground: () => call<void>('move_to_background'),
   /** Android: the note of the reminder notification tapped since the last call. */
   takeReminderTap: () => call<string | null>('take_reminder_tap'),
   /** Android: hands the home-screen widgets what their lists show (JSON). */

@@ -21,3 +21,24 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         })
         .build()
 }
+
+/// Android: Back on the top screen puts Notter in the background (it keeps
+/// running and comes back where it was), like other apps. Nothing elsewhere.
+#[tauri::command]
+pub async fn move_to_background(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        app.state::<NotterMobile<tauri::Wry>>()
+            .0
+            .run_mobile_plugin_async::<serde_json::Value>("moveToBack", ())
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(())
+    }
+}

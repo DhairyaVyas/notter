@@ -232,6 +232,13 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(ret)
     }
 
+    /** Back on the top screen: Notter goes to the background (not closed), like other apps. */
+    @Command
+    fun moveToBack(invoke: Invoke) {
+        activity.moveTaskToBack(true)
+        invoke.resolve()
+    }
+
     /** Opens Android's notification settings for Notter. */
     @Command
     fun openNotificationSettings(invoke: Invoke) {

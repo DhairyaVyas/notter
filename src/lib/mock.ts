@@ -809,6 +809,7 @@ const reminderHandlers: Record<string, (a: Args) => unknown> = {
       .sort((x, y) => (x.due < y.due ? -1 : x.due > y.due ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0)),
   reminder_permission: (): NotificationPermission => ({ granted: true, canOpenSettings: false }),
   open_notification_settings: () => undefined,
+  move_to_background: () => undefined,
   take_reminder_tap: (): string | null => null,
   // Android home-screen widgets: none in the browser.
   widgets_update: () => undefined,

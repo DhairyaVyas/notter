@@ -850,6 +850,17 @@ class Store {
     }
   }
 
+  /**
+   * Phone or narrow window: from the open note back to the list (the "Notes"
+   * button, Back, Esc Esc). A new note left empty is dropped, as on a computer
+   * when another note is opened.
+   */
+  async backToList(): Promise<void> {
+    this.findOpen = false
+    await this.leaveCurrentNote()
+    this.pane = 'list'
+  }
+
   /** The note Esc Esc closed last: the list's arrow keys go on from there. */
   closedId: string | null = null
 
@@ -863,8 +874,7 @@ class Store {
     this.findOpen = false
     if (this.narrow) {
       // Like the "Notes" back button.
-      await this.flushEditor?.()
-      this.pane = 'list'
+      await this.backToList()
       return
     }
     await this.leaveCurrentNote()
