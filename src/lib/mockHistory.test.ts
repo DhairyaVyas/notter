@@ -63,7 +63,7 @@ describe('mock backend: version history', () => {
   it('keeps locked notes encrypted', async () => {
     const note = await call<NoteMeta>('create_note', { folder: '', body: '# Vault\n\nPIN 1234\n' })
     await call('save_note', { id: note.id, body: '# Vault\n\nPIN 4321\n' })
-    await call<LockStatus>('set_lock_password', { password: 'pw', hint: '' })
+    await call<LockStatus>('set_lock_password', { password: 'password 1', hint: '' })
     await call('lock_note', { id: note.id })
     // Locking drops the plain versions.
     expect(await call<NoteVersion[]>('list_versions', { id: note.id })).toEqual([])
@@ -78,7 +78,7 @@ describe('mock backend: version history', () => {
 
     await call('lock_session')
     await expect(call('read_locked_version', { id: note.id, ts: old.ts })).rejects.toThrow('Enter the password')
-    const doc = await call<VersionDoc>('read_locked_version', { id: note.id, ts: old.ts, password: 'pw' })
+    const doc = await call<VersionDoc>('read_locked_version', { id: note.id, ts: old.ts, password: 'password 1' })
     expect(doc.body).toBe('# Vault\n\nPIN 4321\n')
 
     await call('restore_version', { id: note.id, ts: old.ts })

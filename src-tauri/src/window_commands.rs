@@ -102,6 +102,7 @@ pub const COMMANDS: &[&str] = &[
     "widgets_update",
     "widget_sources",
     "take_widget_action",
+    "unlocked_file_copy",
     "move_to_background",
     "system_insets",
     "set_secure_screen",

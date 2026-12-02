@@ -25,6 +25,7 @@ import { BREAK, isLinkableTitle, scanText, tagKey, titleKey as noteLinkKey, type
 import { formatDate } from './editor/dateformat'
 import { scanWhen } from './editor/whenscan'
 import { fileNameOf } from './csv'
+import { MIN_PASSWORD } from './locked'
 import { withoutImageSize } from './editor/markdown/imagesize'
 
 const DAY = 86_400_000
@@ -283,8 +284,19 @@ const lockState = { password: null as string | null, hint: '', unlocked: false, 
 const secrets = new Map<string, string>()
 let idleTimer: ReturnType<typeof setInterval> | null = null
 
+/** Like the Rust side: only a short title stays readable ("Locked note" for a one-line note). */
+function lockedTitle(plain: string): string {
+  const lines = plain.split('\n').filter((l) => strip(l))
+  if (lines.length < 2) return 'Locked note'
+  const title = strip(lines[0])
+  if ([...title].length <= 40) return title
+  const cut = [...title].slice(0, 39).join('')
+  const at = cut.lastIndexOf(' ')
+  return (at > 0 ? cut.slice(0, at) : cut).replace(/[\s,;:\-–—]+$/, '') + '…'
+}
+
 function lockedBody(plain: string): string {
-  const titleLine = plain.split('\n').find((l) => strip(l)) ?? ''
+  const titleLine = lockedTitle(plain)
   let bin = ''
   new TextEncoder().encode(plain).forEach((b) => (bin += String.fromCharCode(b)))
   const payload = (btoa(bin).match(/.{1,76}/g) ?? []).join('\n')
@@ -296,8 +308,17 @@ function lockStatus(): LockStatus {
     hasPassword: lockState.password !== null || [...notes.values()].some((m) => m.locked),
     unlocked: lockState.unlocked,
     hint: lockState.password !== null && lockState.hint ? lockState.hint : null,
+    shortPassword: lockState.unlocked && (lockState.password?.length ?? 0) < MIN_PASSWORD,
   }
 }
+
+/** Like the Rust side: new passwords need 8 characters. */
+function checkNewPassword(password: string, what: string): void {
+  if ([...password].length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters for the ${what}.`)
+}
+
+/** A made-up key for links to "encrypted" files (the mock keeps them as they are). */
+const MOCK_KEY = 'm'.repeat(43)
 
 function emitLock(): LockStatus {
   const s = lockStatus()
@@ -346,7 +367,7 @@ function lockMock(id: string): NoteMeta {
   secrets.set(id, plain)
   bodies.set(id, lockedBody(plain))
   forgetPlainVersions(id)
-  return update(id, { locked: true, preview: '' })
+  return update(id, { locked: true, preview: '', title: lockedTitle(plain) })
 }
 
 if (params.get('lock') === 'demo') {
@@ -470,6 +491,7 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
   set_lock_password: (a): LockStatus => {
     const password = a.password as string
     if (!password.trim()) throw new Error('Please enter a password.')
+    checkNewPassword(password, 'password')
     if (lockStatus().hasPassword) throw new Error('A password for locked notes is already set.')
     lockState.password = password
     lockState.hint = ((a.hint as string) ?? '').trim()
@@ -508,7 +530,7 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
     const before = stateOf(m.id)
     secrets.set(m.id, body)
     bodies.set(m.id, lockedBody(body))
-    const saved = update(m.id, { title: derive(body).title, preview: '', updated: Date.now() })
+    const saved = update(m.id, { title: lockedTitle(body), preview: '', updated: Date.now() })
     recordEdit(m.id, before)
     return saved
   },
@@ -525,6 +547,7 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
   change_lock_password: (a): Reencrypted => {
     const next = a.newPassword as string
     if (!next.trim()) throw new Error('Please enter a new password.')
+    checkNewPassword(next, 'new password')
     if (lockState.password === null) throw new Error(E_NO_PASSWORD)
     if (a.oldPassword !== lockState.password) throw new Error('The current password is wrong.')
     lockState.password = next
@@ -659,12 +682,26 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
     return hits.map(({ u: _u, ...h }) => h)
   },
   save_attachment: (a, headers) => {
+    // Android sends `{ noteId, ext, data }` (base64) instead of raw bytes with headers.
+    if (typeof a.data === 'string') {
+      headers = { 'x-note-id': String(a.noteId), 'x-ext': String(a.ext) }
+      a = Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0)) as unknown as Args
+    }
     const ext = headers['x-ext'] ?? 'bin'
     // Sketches: the drawing itself, so it shows and can be edited again.
     if (/^svg$/i.test(ext)) return `data:image/svg+xml;base64,${bytesToBase64(new Uint8Array(a as unknown as Uint8Array))}`
     if (/^(png|jpe?g|gif|webp|svg|bmp|heic|avif)$/i.test(ext)) return 'data:image/gif;base64,R0lGODlhAQABAAAAACw='
-    const name = `mock${++attachmentSeq}.${ext}`
+    // Files of locked notes get a link like the real encrypted ones.
+    const locked = get(headers['x-note-id'] ?? '').locked
+    const name = `mock${++attachmentSeq}.${locked ? 'locked' : ext}`
     attachments.set(name, new Uint8Array(a as unknown as Uint8Array))
+    return `../_attachments/${name}${locked ? `#k=${MOCK_KEY}` : ''}`
+  },
+  unlocked_file_copy: (a) => {
+    const bytes = attachments.get(fileNameOf(a.href as string))
+    if (!bytes) throw new Error("That file isn't there any more.")
+    const name = `mock${++attachmentSeq}.bin`
+    attachments.set(name, bytes)
     return `../_attachments/${name}`
   },
   open_attachment: () => undefined,

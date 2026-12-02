@@ -28,10 +28,10 @@ import { Callout } from './callouts'
 import { Highlight, TextColor } from './colors'
 import { Column, Columns, ColumnsBehaviour } from './columns'
 // Pictures: shown through resolveImage, resized by dragging (v0.5)
-import { NotterImage } from './images'
+import { NotterImage, type ResolveImage } from './images'
 
 export interface ExtensionOptions {
-  resolveImage?: (src: string) => string
+  resolveImage?: ResolveImage
   placeholder?: string
 }
 
@@ -277,7 +277,9 @@ export const Attachment = Node.create({
   renderHTML({ node, HTMLAttributes }) {
     const href = String(node.attrs.href ?? '')
     const extOf = (s: string) => /\.([a-z0-9]{1,8})$/i.exec(s)?.[1].toLowerCase()
-    const ext = extOf(href.split(/[?#]/)[0]) ?? extOf(String(node.attrs.name ?? '')) ?? ''
+    // A locked note's file is "x.locked" on disk: its shown name tells the type.
+    const onDisk = extOf(href.split(/[?#]/)[0])
+    const ext = (onDisk === 'locked' ? undefined : onDisk) ?? extOf(String(node.attrs.name ?? '')) ?? ''
     return [
       'span',
       mergeAttributes(HTMLAttributes, {

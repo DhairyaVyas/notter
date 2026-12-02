@@ -51,6 +51,7 @@ import { createSlash, DEFAULT_SLASH_OPTIONS, type SlashOptions } from './slash'
 import type { TemplateCaret } from './template'
 import { selectCellAt, tableCommand, tableInfo, tableNode, type TableAction, type TableInfo } from './tables'
 import { refreshVisuals, sketchEditPlugin, visualsPlugin, type VisualHost } from './visuals'
+import type { ResolveImage } from './images'
 
 export { markdownRoundTrip } from './markdown'
 export type { BlockType, ListType } from './commands'
@@ -84,7 +85,8 @@ export interface EditorOptions {
   /** Note body WITHOUT YAML front matter. */
   markdown: string
   /** Relative path in the file -> URL to display. */
-  resolveImage: (src: string) => string
+  /** The address to show a picture from; a promise when it needs a moment (locked notes). */
+  resolveImage: ResolveImage
   /** Called on every document change (debounce, then call getMarkdown()). */
   onChange: () => void
   /** Paste/drop of an image file: save it and return the relative src to store, or null. */
@@ -200,6 +202,9 @@ export interface NotterEditor {
   insertImage(src: string, alt?: string): void
   /** Points the picture `oldSrc` (the selected one if it is, else the first) at `newSrc`; false if it's gone. */
   replaceImage(oldSrc: string, newSrc: string): boolean
+  /** Points pictures, attached files and links at other files (`map`: old link -> new link), as one
+   *  step that isn't undone separately. Returns how many changed. */
+  relinkFiles(map: Map<string, string>): number
   /** Draws formulas and diagrams again (an add-on was installed or removed, the theme changed). */
   refreshVisuals(): void
   /** A link to an attached file (PDF, …), shown with a paperclip. */
@@ -537,6 +542,28 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     },
     insertImage: (src, alt) => {
       editor.chain().focus().insertContent({ type: 'image', attrs: { src, alt: alt ?? null } }).run()
+    },
+    relinkFiles: (map) => {
+      const { state } = editor
+      const tr = state.tr
+      let n = 0
+      state.doc.descendants((node, pos) => {
+        const key = node.type.name === 'image' ? 'src' : node.type.name === 'attachment' ? 'href' : null
+        const next = key ? map.get(String(node.attrs[key] ?? '')) : undefined
+        if (key && next !== undefined) {
+          tr.setNodeMarkup(pos, undefined, { ...node.attrs, [key]: next })
+          n++
+        }
+        for (const mark of node.marks) {
+          const href = mark.type.name === 'link' ? map.get(String(mark.attrs.href ?? '')) : undefined
+          if (href !== undefined && node.isText) {
+            tr.addMark(pos, pos + node.nodeSize, mark.type.create({ ...mark.attrs, href }))
+            n++
+          }
+        }
+      })
+      if (n) editor.view.dispatch(tr.setMeta('addToHistory', false))
+      return n
     },
     replaceImage: (oldSrc, newSrc) => {
       const { state } = editor

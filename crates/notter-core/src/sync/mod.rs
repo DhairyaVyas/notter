@@ -877,7 +877,9 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
                 // Keep both: the note takes the remote version, ours becomes a copy.
                 let lp = note::parse(&ltext);
                 let copy_id = conflict_id(&plan.id, &l.hash, lp.fm.updated.unwrap_or(0));
-                let copy = merge::conflict_copy(&ltext, &copy_id, &cx.device_name, &cx.date);
+                let mut copy = merge::conflict_copy(&ltext, &copy_id, &cx.device_name, &cx.date);
+                // A plain copy of a note the other side locked stays here until it's locked.
+                let held = crate::lock::hold_copy(&mut copy, &rtext);
                 let copy_dir = dir_of(&l.path).to_string();
                 plan.local.push(LocalOp::Copy {
                     id: copy_id.clone(),
@@ -888,18 +890,20 @@ fn resolve(cx: &Cx, id: &str, l: Option<&Loc>, b: Option<&BaseInfo>, r: Option<&
                     hint: r.entry.path.clone(),
                     text: rtext.clone(),
                 });
-                plan.after.push((
-                    copy_id.clone(),
-                    After::Upload(Upload {
-                        id: copy_id,
-                        text: copy,
-                        dir: copy_dir,
-                        vv: vv_bump(&Vv::new(), me),
-                        prev: None,
-                        object_has: None,
-                        absent: false,
-                    }),
-                ));
+                if !held {
+                    plan.after.push((
+                        copy_id.clone(),
+                        After::Upload(Upload {
+                            id: copy_id,
+                            text: copy,
+                            dir: copy_dir,
+                            vv: vv_bump(&Vv::new(), me),
+                            prev: None,
+                            object_has: None,
+                            absent: false,
+                        }),
+                    ));
+                }
                 let after = remote_after(r, always_write.then_some(vv), Some(rtext));
                 plan.after.push((plan.id.clone(), after));
                 let title = crate::lock::title_of(&lp.fm, &lp.body);
@@ -1798,16 +1802,17 @@ impl SyncEngine {
         };
         let scan_root = root.clone();
         let scanned = blocking(move || library::scan(&scan_root, &stats)).await?;
-        let (locals, local_folders, local_atts) = {
+        let (mut locals, local_folders, local_atts, held) = {
             let mut l = lock(lib);
             report.changes.merge(l.apply_scan(scanned)?);
             let locals: HashMap<String, (String, String)> = l
                 .metas()
                 .map(|m| (m.id.clone(), (m.path.clone(), m.hash.clone())))
                 .collect();
+            let held: Vec<String> = l.held_notes();
             let folders: BTreeSet<String> = l.folders().into_iter().collect();
             let atts: BTreeSet<String> = l.list_attachments()?.into_iter().collect();
-            (locals, folders, atts)
+            (locals, folders, atts, held)
         };
 
         // Bases only make sense for the same storage and the same notes folder.
@@ -1821,6 +1826,13 @@ impl SyncEngine {
             st.notes.clear();
             st.folders = None;
             st.pending_deletes.clear();
+        }
+        // Plain conflict copies of notes locked elsewhere stay on this device
+        // until they are locked (see lock::hold_copy).
+        for id in held {
+            if !st.notes.contains_key(&id) {
+                locals.remove(&id);
+            }
         }
         let bucket = manifest
             .as_ref()

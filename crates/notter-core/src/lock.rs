@@ -1,7 +1,7 @@
 //! Password-locked notes.
 //!
-//! A locked note stays a Markdown file. Its front matter and its first line
-//! (the title) stay readable; everything else is encrypted:
+//! A locked note stays a Markdown file. Its front matter and a short readable
+//! title stay readable; everything else is encrypted:
 //!
 //! ```text
 //! ---
@@ -16,8 +16,8 @@
 //! 🔒 This note is locked. Open it in Notter to read it.
 //!
 //! ~~~notter-locked
-//! v1
-//! AQEATAAAAgAAAAEAAAAbV1dpcm9uIHdhcyBoZXJlIGFuZCB0aGlzIGlzIGFuIGV4YW1wbGUgcGF5
+//! v2
+//! AgEATAAAAgAAAAEAAAAbV1dpcm9uIHdhcyBoZXJlIGFuZCB0aGlzIGlzIGFuIGV4YW1wbGUgcGF5
 //! …
 //! ~~~
 //! ```
@@ -25,10 +25,11 @@
 //! The base64 lines (76 characters wide) hold one binary payload:
 //!
 //! ```text
-//! header = format (1 byte, = 1) | kdf (1 byte, 1 = Argon2id v1.3)
+//! header = format (1 byte, = 2) | kdf (1 byte, 1 = Argon2id v1.3)
 //!        | m_cost u32 LE (KiB) | t_cost u32 LE | p_cost u32 LE
 //!        | salt (16) | key created (i64 LE, ms) | password check (16)
 //!        | id length (1) | note id (UTF-8)
+//!        | title length (u16 LE) | readable title line (UTF-8)
 //! payload = header | nonce (24) | XChaCha20-Poly1305 ciphertext + tag
 //! ```
 //!
@@ -37,14 +38,37 @@
 //!   (`derive_key`, separate contexts), so a wrong password ([`Error::Auth`])
 //!   can be told apart from a damaged payload ([`Error::Invalid`]);
 //! * associated data = a fixed prefix + the whole header, so nothing in the
-//!   header (salt, parameters, note id) can be changed without detection;
+//!   header (salt, parameters, note id, readable title) can be changed
+//!   without detection;
 //! * the plaintext is the full original body (first line included), with
 //!   attachment links written as seen from the top-level folder, so moving
 //!   the note between folders doesn't break its images.
 //!
-//! The note id in the header is the note the payload was written for. A copy
-//! of a locked file (a sync conflict copy, a file duplicated by hand) gets a
-//! new id but stays readable, and is bound to its own id on its next save.
+//! The readable title ([`visible_title`]) is the note's title cut to 40
+//! characters, or "Locked note" when the note has nothing but its first line,
+//! so a one-line note shows nothing of itself. The full first line lives only
+//! inside the encryption. The readable line in the body is only a copy of the
+//! one in the header: a changed line is never put into the note's text, except
+//! the " (copy)" / " (conflict – …)" ending our own copies add.
+//!
+//! The note id in the header is the note the payload was written for. Our own
+//! copies (Duplicate, sync conflict copies) record the original's id in the
+//! front matter (`locked-copy-of:`); any other mismatch is reported when the
+//! note is opened ([`Opened::foreign`]), so another note's text never shows
+//! silently as this one. Every save binds the payload to the note's own id.
+//!
+//! Format 1 (Notter 0.4–0.5: no title in the header, the whole first line
+//! readable) still opens; such a note is written again in format 2 when it is
+//! opened and its readable line shows more than a format-2 one would.
+//!
+//! # Pictures and files
+//!
+//! A file a locked note links in `_attachments` is stored encrypted as
+//! `_attachments/<ulid>.locked` (see [`seal_file`]): every file has its own
+//! random key, which is kept only in the link inside the note's encrypted
+//! text (`../_attachments/01j….locked#k=<key>`). So a file can only be opened
+//! through a note that holds its link, copies of the note keep working, and a
+//! password change re-encrypts the keys along with the text.
 //!
 //! Several notes share a key: new locks reuse the session's key (salt), so
 //! opening many locked notes costs one Argon2 run per distinct salt.
@@ -69,10 +93,19 @@ pub const NOTICE: &str = "🔒 This note is locked. Open it in Notter to read it
 /// After this long without any locked-note activity the session locks itself.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
+/// The readable title of a locked note that shows nothing of it.
+pub const UNTITLED: &str = "Locked note";
+/// Longest readable title of a locked note, in characters ("…" included).
+pub const VISIBLE_TITLE_CHARS: usize = 40;
+/// New passwords need at least this many characters (older, shorter ones keep working).
+pub const MIN_PASSWORD_CHARS: usize = 8;
+
 const FENCE_OPEN: &str = "~~~notter-locked";
 const FENCE_CLOSE: &str = "~~~";
-const TEXT_VERSION: &str = "v1";
-const FORMAT_VERSION: u8 = 1;
+const TEXT_V1: &str = "v1";
+const TEXT_V2: &str = "v2";
+const FORMAT_V1: u8 = 1;
+const FORMAT_V2: u8 = 2;
 const KDF_ARGON2ID: u8 = 1;
 pub const SALT_LEN: usize = 16;
 const CHECK_LEN: usize = 16;
@@ -80,10 +113,20 @@ const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
 /// format + kdf + m + t + p + salt + created + check + id length.
 const FIXED_HEADER_LEN: usize = 1 + 1 + 4 + 4 + 4 + SALT_LEN + 8 + CHECK_LEN + 1;
+/// Longest readable title kept in a format-2 header (bytes).
+const MAX_HEADER_TITLE: usize = 1024;
 const LINE_WIDTH: usize = 76;
-const AAD_PREFIX: &[u8] = b"notter-locked-note-v1\0";
+const AAD_V1: &[u8] = b"notter-locked-note-v1\0";
+const AAD_V2: &[u8] = b"notter-locked-note-v2\0";
 const ENC_CONTEXT: &str = "notter 2026-11-28 locked note v1 encryption key";
 const CHECK_CONTEXT: &str = "notter 2026-11-28 locked note v1 password check";
+/// Front matter line our own copies of a locked note get: the id the payload was made for.
+const COPY_OF_KEY: &str = "locked-copy-of";
+/// Front matter line of a plain conflict copy of a note locked elsewhere: it
+/// stays on this device (not synced) until it can be locked.
+const HELD_KEY: &str = "lock-pending";
+/// Bit in `NoteMeta::flags` (next to `note::HAS_*`) for a held conflict copy.
+pub const HELD_FLAG: u8 = 128;
 
 fn b64() -> base64::engine::GeneralPurpose {
     base64::engine::general_purpose::STANDARD
@@ -117,6 +160,24 @@ pub fn session_locked() -> Error {
     Error::Auth("Locked notes are locked. Enter the password to open them.".into())
 }
 
+/// The typed password is this device's, but another device has changed it since.
+pub fn password_changed() -> Error {
+    Error::Auth(
+        "The password for locked notes was changed on another device. Enter the new password."
+            .into(),
+    )
+}
+
+fn too_short(what: &str) -> Error {
+    Error::Invalid(format!(
+        "Use at least {MIN_PASSWORD_CHARS} characters for the {what}."
+    ))
+}
+
+fn file_damaged() -> Error {
+    Error::Invalid("This locked file is damaged and can't be opened.".into())
+}
+
 // ---------------------------------------------------------------------------
 // Secrets in memory
 // ---------------------------------------------------------------------------
@@ -145,6 +206,11 @@ impl Secret {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Length in characters (bytes if it isn't valid UTF-8).
+    pub fn chars(&self) -> usize {
+        std::str::from_utf8(&self.0).map_or(self.0.len(), |s| s.chars().count())
     }
 }
 
@@ -198,20 +264,34 @@ pub struct KdfParams {
 
 impl KdfParams {
     /// 19 MiB, 2 passes, 1 lane (OWASP's recommended minimum for Argon2id):
-    /// well under a second even on an older phone.
+    /// well under a second even on an older phone. (Measured in the app's
+    /// release build on a desktop: about 45 ms; 64 MiB × 3 passes takes about
+    /// 220 ms there, which on a mid-range phone would come close to 1–2 s.
+    /// A key made on one device is used on all of them, so the slowest one
+    /// decides. [`KdfParams::MAX`] leaves room to raise this later.)
     pub const DEFAULT: KdfParams = KdfParams {
         m_cost: 19_456,
         t_cost: 2,
         p_cost: 1,
     };
 
+    /// The most a locked file, or the password check, may ask for: a little
+    /// above what Notter itself uses, so a planted file can't make an unlock
+    /// take minutes or run a phone out of memory.
+    pub const MAX: KdfParams = KdfParams {
+        m_cost: 64 * 1024,
+        t_cost: 4,
+        p_cost: 4,
+    };
+
     /// Refuses parameters a damaged or tampered file could use to exhaust
-    /// memory or time (more than 256 MiB, more than 16 passes or lanes).
+    /// memory or time (anything above [`KdfParams::MAX`]).
     fn validate(&self) -> Result<()> {
-        let ok = (1..=16).contains(&self.t_cost)
-            && (1..=16).contains(&self.p_cost)
+        let max = Self::MAX;
+        let ok = (1..=max.t_cost).contains(&self.t_cost)
+            && (1..=max.p_cost).contains(&self.p_cost)
             && self.m_cost >= 8 * self.p_cost
-            && self.m_cost <= 256 * 1024;
+            && self.m_cost <= max.m_cost;
         if ok { Ok(()) } else { Err(damaged()) }
     }
 }
@@ -322,19 +402,27 @@ pub struct Sealed {
     pub key: KeyInfo,
     /// The note it was encrypted for (a copy of a locked file keeps the original's id here).
     pub note_id: String,
+    /// The readable title line it was sealed with (format 2; `None` for format 1).
+    pub title: Option<String>,
+    version: u8,
     header: Vec<u8>,
     nonce: [u8; NONCE_LEN],
     ct: Vec<u8>,
 }
 
-fn encode_header(key: &KeyInfo, note_id: &str) -> Result<Vec<u8>> {
+fn encode_header(
+    version: u8,
+    key: &KeyInfo,
+    note_id: &str,
+    title: Option<&str>,
+) -> Result<Vec<u8>> {
     let id = note_id.as_bytes();
     if id.len() > 255 {
         return Err(Error::Invalid("note id too long".into()));
     }
     let p = key.spec.params;
-    let mut h = Vec::with_capacity(FIXED_HEADER_LEN + id.len());
-    h.push(FORMAT_VERSION);
+    let mut h = Vec::with_capacity(FIXED_HEADER_LEN + id.len() + 64);
+    h.push(version);
     h.push(KDF_ARGON2ID);
     h.extend_from_slice(&p.m_cost.to_le_bytes());
     h.extend_from_slice(&p.t_cost.to_le_bytes());
@@ -344,12 +432,21 @@ fn encode_header(key: &KeyInfo, note_id: &str) -> Result<Vec<u8>> {
     h.extend_from_slice(&key.check);
     h.push(id.len() as u8);
     h.extend_from_slice(id);
+    if version >= FORMAT_V2 {
+        let t = title.unwrap_or("").as_bytes();
+        if t.len() > MAX_HEADER_TITLE {
+            return Err(Error::Invalid("title too long".into()));
+        }
+        h.extend_from_slice(&(t.len() as u16).to_le_bytes());
+        h.extend_from_slice(t);
+    }
     Ok(h)
 }
 
-fn aad(header: &[u8]) -> Vec<u8> {
-    let mut a = Vec::with_capacity(AAD_PREFIX.len() + header.len());
-    a.extend_from_slice(AAD_PREFIX);
+fn aad(version: u8, header: &[u8]) -> Vec<u8> {
+    let prefix = if version >= FORMAT_V2 { AAD_V2 } else { AAD_V1 };
+    let mut a = Vec::with_capacity(prefix.len() + header.len());
+    a.extend_from_slice(prefix);
     a.extend_from_slice(header);
     a
 }
@@ -363,7 +460,8 @@ impl Sealed {
         if data.len() < 2 {
             return Err(damaged());
         }
-        if data[0] != FORMAT_VERSION || data[1] != KDF_ARGON2ID {
+        let version = data[0];
+        if !matches!(version, FORMAT_V1 | FORMAT_V2) || data[1] != KDF_ARGON2ID {
             return Err(too_new());
         }
         if data.len() < FIXED_HEADER_LEN {
@@ -379,14 +477,29 @@ impl Sealed {
         let created = i64::from_le_bytes(data[30..38].try_into().expect("8 bytes"));
         let mut check = [0u8; CHECK_LEN];
         check.copy_from_slice(&data[38..54]);
-        let id_len = data[54] as usize;
-        let header_len = FIXED_HEADER_LEN + id_len;
+        let id_end = FIXED_HEADER_LEN + data[54] as usize;
+        if data.len() < id_end {
+            return Err(damaged());
+        }
+        let note_id = std::str::from_utf8(&data[FIXED_HEADER_LEN..id_end])
+            .map_err(|_| damaged())?
+            .to_string();
+        let (title, header_len) = if version >= FORMAT_V2 {
+            let len_at = id_end..id_end + 2;
+            let len = data
+                .get(len_at)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
+                .ok_or_else(damaged)?;
+            let end = id_end + 2 + len;
+            let t = data.get(id_end + 2..end).ok_or_else(damaged)?;
+            let t = std::str::from_utf8(t).map_err(|_| damaged())?;
+            (Some(t.to_string()), end)
+        } else {
+            (None, id_end)
+        };
         if data.len() < header_len + NONCE_LEN + TAG_LEN {
             return Err(damaged());
         }
-        let note_id = std::str::from_utf8(&data[FIXED_HEADER_LEN..header_len])
-            .map_err(|_| damaged())?
-            .to_string();
         let mut nonce = [0u8; NONCE_LEN];
         nonce.copy_from_slice(&data[header_len..header_len + NONCE_LEN]);
         Ok(Sealed {
@@ -399,6 +512,8 @@ impl Sealed {
                 check,
             },
             note_id,
+            title,
+            version,
             header: data[..header_len].to_vec(),
             nonce,
             ct: data[header_len + NONCE_LEN..].to_vec(),
@@ -413,11 +528,20 @@ impl Sealed {
         out
     }
 
-    /// The text between the fences: `v1` and the base64 lines (no trailing newline).
+    /// The format: 1 (Notter 0.4–0.5) or 2.
+    pub fn version(&self) -> u8 {
+        self.version
+    }
+
+    /// The text between the fences: `v1`/`v2` and the base64 lines (no trailing newline).
     pub fn to_text(&self) -> String {
         let encoded = b64().encode(self.to_bytes());
         let mut out = String::with_capacity(encoded.len() + encoded.len() / LINE_WIDTH + 4);
-        out.push_str(TEXT_VERSION);
+        out.push_str(if self.version >= FORMAT_V2 {
+            TEXT_V2
+        } else {
+            TEXT_V1
+        });
         for chunk in encoded.as_bytes().chunks(LINE_WIDTH) {
             out.push('\n');
             out.push_str(std::str::from_utf8(chunk).expect("base64 is ASCII"));
@@ -427,21 +551,31 @@ impl Sealed {
 
     pub fn from_text(text: &str) -> Result<Sealed> {
         let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-        match lines.next() {
-            Some(TEXT_VERSION) => {}
+        let version = match lines.next() {
+            Some(TEXT_V1) => FORMAT_V1,
+            Some(TEXT_V2) => FORMAT_V2,
             Some(v) if v.starts_with('v') && v.len() <= 4 => return Err(too_new()),
             _ => return Err(damaged()),
-        }
+        };
         let encoded: String = lines.collect();
         let data = b64().decode(encoded.as_bytes()).map_err(|_| damaged())?;
-        Sealed::from_bytes(&data)
+        let sealed = Sealed::from_bytes(&data)?;
+        if sealed.version != version {
+            return Err(damaged());
+        }
+        Ok(sealed)
     }
 }
 
-/// Encrypts `plaintext` for note `note_id` with a fresh random nonce.
-pub fn seal(key: &LockKey, note_id: &str, plaintext: &str) -> Result<Sealed> {
+fn seal_version(
+    version: u8,
+    key: &LockKey,
+    note_id: &str,
+    title: Option<&str>,
+    plaintext: &str,
+) -> Result<Sealed> {
     let info = key.info();
-    let header = encode_header(&info, note_id)?;
+    let header = encode_header(version, &info, note_id, title)?;
     let nonce: [u8; NONCE_LEN] = random_bytes()?;
     let ct = key
         .aead()
@@ -449,17 +583,31 @@ pub fn seal(key: &LockKey, note_id: &str, plaintext: &str) -> Result<Sealed> {
             &XNonce::from(nonce),
             Payload {
                 msg: plaintext.as_bytes(),
-                aad: &aad(&header),
+                aad: &aad(version, &header),
             },
         )
         .map_err(|_| Error::Other("encryption failed".into()))?;
     Ok(Sealed {
         key: info,
         note_id: note_id.to_string(),
+        title: (version >= FORMAT_V2).then(|| title.unwrap_or("").to_string()),
+        version,
         header,
         nonce,
         ct,
     })
+}
+
+/// Encrypts `plaintext` for note `note_id` with a fresh random nonce. `title`
+/// is the readable title line written above the payload (authenticated).
+pub fn seal(key: &LockKey, note_id: &str, title: &str, plaintext: &str) -> Result<Sealed> {
+    seal_version(FORMAT_V2, key, note_id, Some(title), plaintext)
+}
+
+/// Format 1, as Notter 0.4–0.5 wrote it (tests of old files only).
+#[doc(hidden)]
+pub fn seal_v1(key: &LockKey, note_id: &str, plaintext: &str) -> Result<Sealed> {
+    seal_version(FORMAT_V1, key, note_id, None, plaintext)
 }
 
 /// Decrypts a payload. A key for another password gives [`Error::Auth`];
@@ -474,7 +622,7 @@ pub fn open(key: &LockKey, sealed: &Sealed) -> Result<String> {
             &XNonce::from(sealed.nonce),
             Payload {
                 msg: &sealed.ct,
-                aad: &aad(&sealed.header),
+                aad: &aad(sealed.version, &sealed.header),
             },
         )
         .map_err(|_| damaged())?;
@@ -618,19 +766,418 @@ pub fn title_line_text(body: &str) -> &str {
     title_line(body).map(|r| &body[r]).unwrap_or("")
 }
 
-/// Puts the visible title line (which may have been renamed outside the app,
-/// e.g. a sync conflict copy) into decrypted text, so the rename survives.
-pub fn apply_visible_title(plain: &str, visible: &str) -> String {
-    let visible = visible.trim_end();
-    if visible.trim().is_empty() {
-        return plain.to_string();
+/// `title` cut to at most `max` characters at a word boundary, with "…" if cut.
+fn shorten(title: &str, max: usize) -> String {
+    if title.chars().count() <= max {
+        return title.to_string();
     }
+    let cut: String = title.chars().take(max.saturating_sub(1)).collect();
+    let at_space = title
+        .chars()
+        .nth(cut.chars().count())
+        .is_some_and(char::is_whitespace);
+    let mut out = match cut.rfind(char::is_whitespace) {
+        _ if at_space => cut.as_str(),
+        Some(i) if i > 0 => &cut[..i],
+        _ => cut.as_str(),
+    }
+    .trim_end()
+    .trim_end_matches([',', ';', ':', '-', '–', '—'])
+    .trim_end()
+    .to_string();
+    if out.is_empty() {
+        out = cut;
+    }
+    out.push('…');
+    out
+}
+
+/// The readable title line of a locked note whose text is `plain`: its title
+/// cut to [`VISIBLE_TITLE_CHARS`] characters at a word boundary (a heading
+/// stays a heading), or [`UNTITLED`] when the title is all the note has (a
+/// one-line note shows nothing of itself).
+pub fn visible_title(plain: &str) -> String {
+    let Some(r) = title_line(plain) else {
+        return UNTITLED.into();
+    };
+    let nothing_after = plain[r.end..].lines().all(|l| {
+        let t = l.trim();
+        t.is_empty() || t.starts_with("```") || t.starts_with("~~~")
+    });
+    let line = &plain[r];
+    let title = note::derive_title(line);
+    if nothing_after || title.is_empty() {
+        return UNTITLED.into();
+    }
+    let t = line.trim_start();
+    let hashes = t.chars().take_while(|&c| c == '#').count();
+    let heading = (1..=6).contains(&hashes) && t[hashes..].starts_with([' ', '\t']);
+    let out = format!(
+        "{}{}",
+        if heading {
+            format!("{} ", "#".repeat(hashes))
+        } else {
+            String::new()
+        },
+        shorten(&title, VISIBLE_TITLE_CHARS)
+    );
+    // It must read back as the title line, never as the notice or the payload.
+    if out.trim() == NOTICE || is_fence_open(&out) {
+        UNTITLED.into()
+    } else {
+        out
+    }
+}
+
+/// Is `s` an ending our own copies add to a title: "(copy)" or
+/// "(conflict – Device – date)"?
+fn is_copy_suffix(s: &str) -> bool {
+    let Some(inner) = s.trim().strip_prefix('(').and_then(|r| r.strip_suffix(')')) else {
+        return false;
+    };
+    (inner == "copy" || inner.starts_with("conflict"))
+        && inner.chars().count() <= 120
+        && !inner.contains(['\n', '\r', '(', ')', '[', ']', '<', '>', '`'])
+}
+
+/// Adds " `suffix`" to the title line of `plain` (e.g. "(locked copy)").
+pub fn with_title_suffix(plain: &str, suffix: &str) -> String {
+    append_title_suffix(plain, suffix)
+}
+
+/// Adds " `suffix`" to the title line of `plain`.
+fn append_title_suffix(plain: &str, suffix: &str) -> String {
     match title_line(plain) {
-        Some(r) if &plain[r.clone()] == visible => plain.to_string(),
-        Some(r) => format!("{}{}{}", &plain[..r.start], visible, &plain[r.end..]),
-        None if plain.is_empty() => visible.to_string(),
-        None => format!("{visible}\n{plain}"),
+        Some(r) if plain[r.clone()].ends_with(suffix) => plain.to_string(),
+        Some(r) => format!("{} {suffix}{}", &plain[..r.end], &plain[r.end..]),
+        None if plain.trim().is_empty() => suffix.to_string(),
+        None => format!("{suffix}\n{plain}"),
     }
+}
+
+/// A locked note's text, decrypted ([`open_body`]).
+#[derive(Debug)]
+pub struct Opened {
+    /// The note's full text (attachment links as stored: seen from the top-level folder).
+    pub text: String,
+    /// The id of the note the payload was made for, when that isn't this note
+    /// and the file doesn't say it's one of our copies (`locked-copy-of:`).
+    pub foreign: Option<String>,
+    /// Format 1 with a readable line that shows more than a format-2 one
+    /// would: write it again so the rest stays encrypted.
+    pub outdated: bool,
+}
+
+/// Decrypts a locked note (front matter `fm`, body `locked`). The readable
+/// line is never put into the text, except the " (copy)" / " (conflict – …)"
+/// ending of a copy, so it survives the copy's next save.
+pub fn open_body(key: &LockKey, locked: &LockedBody, fm: &FrontMatter) -> Result<Opened> {
+    let sealed = &locked.sealed;
+    let plain = open(key, sealed)?;
+    let visible = locked.visible.trim_end();
+    let base = match &sealed.title {
+        Some(t) => t.trim_end().to_string(),
+        None => title_line_text(&plain).trim_end().to_string(),
+    };
+    let text = match visible.strip_prefix(base.as_str()) {
+        Some(rest)
+            if !rest.is_empty()
+                && (base.is_empty() || rest.starts_with(' '))
+                && is_copy_suffix(rest) =>
+        {
+            append_title_suffix(&plain, rest.trim())
+        }
+        _ => plain,
+    };
+    let own = fm.id.as_deref() == Some(sealed.note_id.as_str())
+        || copy_of(fm) == Some(sealed.note_id.as_str());
+    let outdated = sealed.version < FORMAT_V2 && visible != visible_title(&text);
+    Ok(Opened {
+        text,
+        foreign: (!own).then(|| sealed.note_id.clone()),
+        outdated,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Markers in the front matter (copies, conflict copies held back from sync)
+// ---------------------------------------------------------------------------
+
+fn extra_value<'a>(fm: &'a FrontMatter, key: &str) -> Option<&'a str> {
+    fm.extra.iter().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        (!k.starts_with(char::is_whitespace) && k.trim() == key).then(|| v.trim())
+    })
+}
+
+fn set_extra(fm: &mut FrontMatter, key: &str, value: Option<&str>) {
+    fm.extra.retain(|l| {
+        l.split_once(':')
+            .is_none_or(|(k, _)| k.starts_with(char::is_whitespace) || k.trim() != key)
+    });
+    if let Some(v) = value {
+        fm.extra.push(format!("{key}: {v}"));
+    }
+}
+
+/// The note id a locked copy's payload was made for, if we made the copy.
+pub fn copy_of(fm: &FrontMatter) -> Option<&str> {
+    extra_value(fm, COPY_OF_KEY)
+}
+
+/// Records, in the front matter of a copy of a locked note (Duplicate, a sync
+/// conflict copy), which note its encrypted part was made for, so the copy
+/// opens without the "made for another note" notice. Plain notes are left alone.
+pub fn mark_copy(fm: &mut FrontMatter, body: &str) {
+    if !fm.locked {
+        return;
+    }
+    if let Ok(l) = parse_body(body) {
+        let id = l.sealed.note_id;
+        if !id.is_empty()
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            set_extra(fm, COPY_OF_KEY, Some(&id));
+        }
+    }
+}
+
+/// Forgets the copy marker (the payload is now bound to the note's own id).
+pub fn clear_copy(fm: &mut FrontMatter) {
+    set_extra(fm, COPY_OF_KEY, None);
+}
+
+/// A plain conflict copy of a note that was locked elsewhere: kept on this
+/// device, out of sync, until it can be locked.
+pub fn is_held(fm: &FrontMatter) -> bool {
+    extra_value(fm, HELD_KEY) == Some("true")
+}
+
+pub fn set_held(fm: &mut FrontMatter, held: bool) {
+    set_extra(fm, HELD_KEY, held.then_some("true"));
+}
+
+/// Sync hook for conflict copies (see `sync`): when `copy` is plain but the
+/// version it conflicts with (`other`, the full file text) is locked, the copy
+/// would spread the text of a note someone locked as plain text to every
+/// device. It is marked to stay on this device instead (and isn't uploaded)
+/// until the app can lock it. Returns true if it was held back.
+pub fn hold_copy(copy: &mut String, other: &str) -> bool {
+    let p = note::parse(copy);
+    if p.fm.locked || !note::parse(other).fm.locked {
+        return false;
+    }
+    let mut fm = p.fm;
+    set_held(&mut fm, true);
+    *copy = note::serialize(&fm, &p.lead, &p.body);
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Locked pictures and files (`_attachments/<ulid>.locked`)
+// ---------------------------------------------------------------------------
+//
+// file      = "NOTTERLF" | version (1 byte, = 1) | nonce (24) | ciphertext + tag
+// plaintext = ext length (1) | ext | replaced name length (1) | replaced name | the file
+// key       = 32 random bytes per file, only in links inside encrypted text
+// AAD       = a fixed prefix + the file's own name (it can't be passed off as another file)
+
+/// The extension of locked files in `_attachments`.
+pub const FILE_EXT: &str = "locked";
+const FILE_MAGIC: &[u8] = b"NOTTERLF";
+const FILE_VERSION: u8 = 1;
+const FILE_AAD: &[u8] = b"notter-locked-file-v1\0";
+const KEY_PARAM: &str = "k=";
+
+fn b64url() -> base64::engine::GeneralPurpose {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+}
+
+/// The key of one locked file. Wiped when dropped.
+pub struct FileKey([u8; 32]);
+
+impl FileKey {
+    pub fn generate() -> Result<FileKey> {
+        Ok(FileKey(random_bytes()?))
+    }
+
+    fn encode(&self) -> String {
+        b64url().encode(self.0)
+    }
+
+    fn decode(s: &str) -> Option<FileKey> {
+        let mut v = b64url().decode(s.as_bytes()).ok()?;
+        let key = <[u8; 32]>::try_from(v.as_slice()).ok().map(FileKey);
+        wipe(&mut v);
+        key
+    }
+
+    fn aead(&self) -> XChaCha20Poly1305 {
+        XChaCha20Poly1305::new((&self.0).into())
+    }
+}
+
+impl Drop for FileKey {
+    fn drop(&mut self) {
+        wipe(&mut self.0);
+    }
+}
+
+impl std::fmt::Debug for FileKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FileKey(..)")
+    }
+}
+
+/// A locked file, decrypted.
+#[derive(Debug)]
+pub struct OpenedFile {
+    /// The original file's extension, lowercase ("png", "pdf"; "bin" if it had none).
+    pub ext: String,
+    /// The plain attachment this file took the place of when its note was
+    /// locked ("" if none): other devices can then let their copy go too.
+    pub replaces: String,
+    pub data: Vec<u8>,
+}
+
+impl Drop for OpenedFile {
+    fn drop(&mut self) {
+        wipe(&mut self.data);
+    }
+}
+
+/// Is `name` (a file in `_attachments`) a locked file?
+pub fn is_locked_file(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case(FILE_EXT))
+}
+
+/// A new, unused name for a locked file.
+pub fn new_file_name() -> String {
+    format!(
+        "{}.{FILE_EXT}",
+        ulid::Ulid::generate().to_string().to_lowercase()
+    )
+}
+
+/// A file extension as it is kept: lowercase letters and digits, at most 8.
+pub fn clean_ext(ext: &str) -> String {
+    let e: String = ext
+        .trim_start_matches('.')
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(8)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if e.is_empty() { "bin".into() } else { e }
+}
+
+fn file_aad(name: &str) -> Vec<u8> {
+    let mut a = FILE_AAD.to_vec();
+    a.extend_from_slice(name.as_bytes());
+    a
+}
+
+/// Encrypts `data` (a file with extension `ext`) to be stored as the locked
+/// file `name`, with a new random key. `replaces`: the plain attachment it
+/// takes the place of, if that one was removed ("" if not).
+pub fn seal_file(name: &str, ext: &str, replaces: &str, data: &[u8]) -> Result<(Vec<u8>, FileKey)> {
+    let ext = clean_ext(ext);
+    if replaces.len() > 255 {
+        return Err(Error::Invalid("attachment name too long".into()));
+    }
+    let key = FileKey::generate()?;
+    let mut plain = Vec::with_capacity(2 + ext.len() + replaces.len() + data.len());
+    plain.push(ext.len() as u8);
+    plain.extend_from_slice(ext.as_bytes());
+    plain.push(replaces.len() as u8);
+    plain.extend_from_slice(replaces.as_bytes());
+    plain.extend_from_slice(data);
+    let nonce: [u8; NONCE_LEN] = random_bytes()?;
+    let ct = key.aead().encrypt(
+        &XNonce::from(nonce),
+        Payload {
+            msg: &plain,
+            aad: &file_aad(name),
+        },
+    );
+    wipe(&mut plain);
+    let ct = ct.map_err(|_| Error::Other("encryption failed".into()))?;
+    let mut out = Vec::with_capacity(FILE_MAGIC.len() + 1 + NONCE_LEN + ct.len());
+    out.extend_from_slice(FILE_MAGIC);
+    out.push(FILE_VERSION);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&ct);
+    Ok((out, key))
+}
+
+/// Decrypts the locked file `name` (its bytes on disk) with the key from its link.
+pub fn open_file(name: &str, key: &FileKey, bytes: &[u8]) -> Result<OpenedFile> {
+    let head = FILE_MAGIC.len() + 1;
+    if bytes.len() < head + NONCE_LEN + TAG_LEN || !bytes.starts_with(FILE_MAGIC) {
+        return Err(file_damaged());
+    }
+    if bytes[FILE_MAGIC.len()] != FILE_VERSION {
+        return Err(Error::Invalid(
+            "This file was locked by a newer version of Notter. Update the app to open it.".into(),
+        ));
+    }
+    let mut nonce = [0u8; NONCE_LEN];
+    nonce.copy_from_slice(&bytes[head..head + NONCE_LEN]);
+    let mut plain = key
+        .aead()
+        .decrypt(
+            &XNonce::from(nonce),
+            Payload {
+                msg: &bytes[head + NONCE_LEN..],
+                aad: &file_aad(name),
+            },
+        )
+        .map_err(|_| file_damaged())?;
+    let parsed = (|| {
+        let ext_len = *plain.first()? as usize;
+        let ext = std::str::from_utf8(plain.get(1..1 + ext_len)?).ok()?;
+        let at = 1 + ext_len;
+        let rep_len = *plain.get(at)? as usize;
+        let replaces = std::str::from_utf8(plain.get(at + 1..at + 1 + rep_len)?).ok()?;
+        Some((clean_ext(ext), replaces.to_string(), at + 1 + rep_len))
+    })();
+    let Some((ext, replaces, start)) = parsed else {
+        wipe(&mut plain);
+        return Err(file_damaged());
+    };
+    plain.drain(..start);
+    Ok(OpenedFile {
+        ext,
+        replaces,
+        data: plain,
+    })
+}
+
+/// The link to the locked file `name` from a note `depth` folders down:
+/// `../_attachments/<name>#k=<key>`.
+pub fn file_link(depth: usize, name: &str, key: &FileKey) -> String {
+    format!(
+        "{}{}/{name}#{KEY_PARAM}{}",
+        "../".repeat(depth),
+        crate::ATTACHMENTS_DIR,
+        key.encode()
+    )
+}
+
+/// The file name and key in a link to a locked file
+/// (`…/_attachments/<name>.locked#k=…`); `None` for any other link.
+pub fn parse_file_link(href: &str) -> Option<(String, FileKey)> {
+    let (path, fragment) = href.trim().split_once('#')?;
+    let key = FileKey::decode(fragment.strip_prefix(KEY_PARAM)?)?;
+    let (dir, name) = path.rsplit_once('/')?;
+    let in_attachments = dir
+        .rsplit('/')
+        .next()
+        .is_some_and(|d| d == crate::ATTACHMENTS_DIR);
+    (in_attachments && is_locked_file(name)).then(|| (name.to_string(), key))
 }
 
 /// Replaces (or adds) the visible title line of a locked body.
@@ -752,15 +1299,29 @@ pub struct Resolved {
 /// How many other keys a typed password is tried against (each costs one Argon2 run).
 const MAX_CANDIDATES: usize = 3;
 
+/// Keys dated more than this far in the future are not believed (a planted
+/// file can't retire this device's password by claiming to be newest).
+const FUTURE_SLACK_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Could `k` (from a locked file) be a real key? Its Argon2 settings are
+/// within [`KdfParams::MAX`] and it isn't dated in the future.
+fn plausible(k: &KeyInfo, now: i64) -> bool {
+    k.spec.params.validate().is_ok() && k.spec.created <= now + FUTURE_SLACK_MS
+}
+
 /// Works out whether `password` is the password for locked notes.
 ///
-/// 1. It matches this device's verifier → that key.
+/// 1. It matches this device's verifier, and no locked note uses a newer
+///    key → that key.
 /// 2. Otherwise it is tried on the keys of locked notes (`notes`, any order)
 ///    that are newer than the verifier (all of them if there is no
 ///    verifier), newest first, `prefer` first if eligible: a password set up
 ///    or changed on another device replaces this device's one. An older
 ///    password (or a typo) never does.
+/// 3. The verifier's password while a newer one exists is retired: the
+///    error says the password was changed on another device.
 ///
+/// Keys with Argon2 settings above [`KdfParams::MAX`] are never tried.
 /// `Ok(None)`: wrong password.
 pub fn resolve_password(
     password: &[u8],
@@ -768,19 +1329,47 @@ pub fn resolve_password(
     notes: &[KeyInfo],
     prefer: Option<&KeyInfo>,
 ) -> Result<Option<Resolved>> {
+    match resolve_inner(password, verifier, notes, prefer)? {
+        Outcome::Found(r) => Ok(Some(r)),
+        Outcome::Wrong => Ok(None),
+        Outcome::Retired(_) => Err(password_changed()),
+    }
+}
+
+enum Outcome {
+    Found(Resolved),
+    Wrong,
+    /// This device's password (its key), but a newer one exists.
+    Retired(LockKey),
+}
+
+fn resolve_inner(
+    password: &[u8],
+    verifier: Option<&KeyInfo>,
+    notes: &[KeyInfo],
+    prefer: Option<&KeyInfo>,
+) -> Result<Outcome> {
+    let now = note::now_ms();
+    let newer_than = verifier.map(|v| v.spec.created);
+    let eligible = |k: &KeyInfo| {
+        plausible(k, now)
+            && newer_than.is_none_or(|t| k.spec.created > t)
+            && verifier.is_none_or(|v| v.spec != k.spec)
+    };
+    let mut retired = None;
     if let Some(v) = verifier {
         let key = LockKey::derive(password, v.spec)?;
         if key.opens(v) {
-            return Ok(Some(Resolved {
-                key,
-                adopted: false,
-            }));
+            if !notes.iter().any(eligible) {
+                return Ok(Outcome::Found(Resolved {
+                    key,
+                    adopted: false,
+                }));
+            }
+            // Changed on another device since: only the newer password will do.
+            retired = Some(key);
         }
     }
-    let newer_than = verifier.map(|v| v.spec.created);
-    let eligible = |k: &KeyInfo| {
-        newer_than.is_none_or(|t| k.spec.created > t) && verifier.is_none_or(|v| v.spec != k.spec)
-    };
     let mut candidates: Vec<KeyInfo> = Vec::new();
     for k in prefer.into_iter().chain({
         let mut sorted: Vec<&KeyInfo> = notes.iter().collect();
@@ -794,10 +1383,35 @@ pub fn resolve_password(
     for info in candidates.iter().take(MAX_CANDIDATES) {
         let key = LockKey::derive(password, info.spec)?;
         if key.opens(info) {
-            return Ok(Some(Resolved { key, adopted: true }));
+            return Ok(Outcome::Found(Resolved { key, adopted: true }));
         }
     }
-    Ok(None)
+    Ok(match retired {
+        Some(key) => Outcome::Retired(key),
+        None => Outcome::Wrong,
+    })
+}
+
+/// What unlocking needs from the session (nothing secret), so the slow part
+/// ([`UnlockPlan::resolve`]) can run without holding it. Finish with
+/// [`Session::finish_unlock`].
+#[derive(Debug, Clone)]
+pub struct UnlockPlan {
+    verifier: Option<KeyInfo>,
+    notes: Vec<KeyInfo>,
+    prefer: Option<KeyInfo>,
+}
+
+impl UnlockPlan {
+    /// Checks `password` (one or a few Argon2 runs). `Ok(None)`: wrong password.
+    pub fn resolve(&self, password: &[u8]) -> Result<Option<Resolved>> {
+        resolve_password(
+            password,
+            self.verifier.as_ref(),
+            &self.notes,
+            self.prefer.as_ref(),
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -934,6 +1548,29 @@ impl KeyRing {
         self.password.clone()
     }
 
+    /// Does this ring need to derive a key for `info` (session unlocked, salt not seen yet)?
+    pub fn needs_derive(&self, info: &KeyInfo) -> bool {
+        self.password.is_some() && !self.keys.contains_key(&info.spec)
+    }
+
+    /// Keeps a key derived elsewhere (without holding the session) from
+    /// `password`, if that is still the session's password.
+    pub fn insert_derived(&mut self, password: &Secret, key: LockKey) {
+        let same = self
+            .password
+            .as_ref()
+            .is_some_and(|p| ct_eq(p.as_bytes(), password.as_bytes()));
+        if same && !self.keys.contains_key(&key.spec) {
+            self.keys.insert(key.spec, Arc::new(key));
+        }
+    }
+
+    /// Forgets the password but keeps the keys already derived (they still
+    /// open their notes; nothing new gets derived).
+    fn forget_password(&mut self) {
+        self.password = None;
+    }
+
     /// The key new locks use.
     pub fn sealing(&self) -> Option<Arc<LockKey>> {
         self.sealing.clone()
@@ -1020,6 +1657,9 @@ pub struct Session {
     verifier: Option<Verifier>,
     ring: KeyRing,
     params: KdfParams,
+    /// The session's password is shorter than [`MIN_PASSWORD_CHARS`] (known
+    /// only while unlocked; never stored).
+    short: bool,
 }
 
 impl std::fmt::Debug for Session {
@@ -1032,6 +1672,11 @@ impl std::fmt::Debug for Session {
     }
 }
 
+/// At most this many different keys (salts) are derived for a password
+/// change (each costs one Argon2 run per password); notes with others are
+/// left as they are and listed as skipped.
+pub const MAX_CHANGE_SALTS: usize = 16;
+
 impl Session {
     /// `verifier` is what [`Verifier::load`] read from `path`.
     pub fn new(path: impl Into<std::path::PathBuf>, verifier: Option<Verifier>) -> Self {
@@ -1040,6 +1685,7 @@ impl Session {
             verifier,
             ring: KeyRing::new(),
             params: KdfParams::DEFAULT,
+            short: false,
         }
     }
 
@@ -1058,6 +1704,12 @@ impl Session {
         self.ring.is_unlocked()
     }
 
+    /// Unlocked with a password shorter than [`MIN_PASSWORD_CHARS`] (set up
+    /// before the rule): the app suggests changing it.
+    pub fn short_password(&self) -> bool {
+        self.ring.is_unlocked() && self.short
+    }
+
     /// This device has a password check.
     pub fn has_verifier(&self) -> bool {
         self.verifier.is_some()
@@ -1073,6 +1725,7 @@ impl Session {
     /// "Lock now".
     pub fn lock(&mut self) {
         self.ring.lock();
+        self.short = false;
     }
 
     /// Records locked-note activity.
@@ -1082,7 +1735,11 @@ impl Session {
 
     /// Locks after `timeout` without activity. True if it just locked.
     pub fn expire_if_idle(&mut self, timeout: Duration) -> bool {
-        self.ring.expire_if_idle(timeout)
+        let locked = self.ring.expire_if_idle(timeout);
+        if locked {
+            self.short = false;
+        }
+        locked
     }
 
     fn verifier_info(&self) -> Result<Option<KeyInfo>> {
@@ -1094,6 +1751,11 @@ impl Session {
         v.save(&self.path)?;
         self.verifier = Some(v);
         Ok(())
+    }
+
+    fn start(&mut self, password: Secret, key: LockKey) {
+        self.short = password.chars() < MIN_PASSWORD_CHARS;
+        self.ring.unlock(password, key);
     }
 
     /// First-time setup. `has_locked_notes`: the library already has locked
@@ -1108,6 +1770,9 @@ impl Session {
         if is_blank(&password) {
             return Err(Error::Invalid("Please enter a password.".into()));
         }
+        if password.chars() < MIN_PASSWORD_CHARS {
+            return Err(too_short("password"));
+        }
         if self.verifier.is_some() || has_locked_notes {
             return Err(Error::Invalid(
                 "A password for locked notes is already set.".into(),
@@ -1115,31 +1780,60 @@ impl Session {
         }
         let key = LockKey::generate(password.as_bytes(), self.params)?;
         self.adopt(&key, hint)?;
-        self.ring.unlock(password, key);
+        self.start(password, key);
+        Ok(())
+    }
+
+    /// First half of [`Session::unlock`], to run while holding the session:
+    /// what checking a password needs (`notes`: the keys of all locked notes).
+    pub fn plan_unlock(&self, notes: Vec<KeyInfo>, prefer: Option<KeyInfo>) -> Result<UnlockPlan> {
+        let verifier = self.verifier_info()?;
+        if verifier.is_none() && notes.is_empty() {
+            return Err(no_password());
+        }
+        Ok(UnlockPlan {
+            verifier,
+            notes,
+            prefer,
+        })
+    }
+
+    /// Last half of [`Session::unlock`]: unlocks with a password that
+    /// [`UnlockPlan::resolve`] accepted.
+    pub fn finish_unlock(
+        &mut self,
+        password: &Secret,
+        plan: &UnlockPlan,
+        r: Resolved,
+    ) -> Result<()> {
+        if self.verifier_info()? != plan.verifier {
+            return Err(Error::Other(
+                "The password was changed meanwhile. Please try again.".into(),
+            ));
+        }
+        if r.adopted {
+            // No hint: one on file belonged to the replaced password.
+            self.adopt(&r.key, "")?;
+        }
+        self.start(password.clone(), r.key);
         Ok(())
     }
 
     /// Checks a typed password (`notes`: the keys of all locked notes) and
-    /// unlocks the session with it. `Ok(false)`: wrong password.
+    /// unlocks the session with it. `Ok(false)`: wrong password. An error
+    /// (see [`password_changed`]) if it was this device's password but
+    /// another device has changed it since.
     pub fn unlock(
         &mut self,
         password: &Secret,
         notes: &[KeyInfo],
         prefer: Option<&KeyInfo>,
     ) -> Result<bool> {
-        let verifier = self.verifier_info()?;
-        if verifier.is_none() && notes.is_empty() {
-            return Err(no_password());
-        }
-        let Some(r) = resolve_password(password.as_bytes(), verifier.as_ref(), notes, prefer)?
-        else {
+        let plan = self.plan_unlock(notes.to_vec(), prefer.copied())?;
+        let Some(r) = plan.resolve(password.as_bytes())? else {
             return Ok(false);
         };
-        if r.adopted {
-            // No hint: one on file belonged to the replaced password.
-            self.adopt(&r.key, "")?;
-        }
-        self.ring.unlock(password.clone(), r.key);
+        self.finish_unlock(password, &plan, r)?;
         Ok(true)
     }
 
@@ -1181,14 +1875,22 @@ impl Session {
             let Some(pw) = password else {
                 return Err(session_locked());
             };
-            if self.unlock(pw, &notes(), Some(info))? {
-                unlocked_now = true;
-            } else if self.try_own(info, pw)? {
-                // Not this device's password, but the one this note uses.
-                return Ok(false);
-            } else {
-                return Err(wrong_password());
+            let failure = match self.unlock(pw, &notes(), Some(info)) {
+                Ok(true) => None,
+                Ok(false) => Some(wrong_password()),
+                // E.g. a retired password: it may still be this note's own.
+                Err(e @ Error::Auth(_)) => Some(e),
+                Err(e) => return Err(e),
+            };
+            if let Some(err) = failure {
+                // Not this device's password, but maybe the one this note uses.
+                return if self.try_own(info, pw)? {
+                    Ok(false)
+                } else {
+                    Err(err)
+                };
             }
+            unlocked_now = true;
         }
         match self.ring.key_for(info) {
             Ok(_) => Ok(unlocked_now),
@@ -1221,8 +1923,9 @@ impl Session {
     /// [`Session::unlock`]); `notes` are the keys of all locked notes.
     /// `reencrypt` (normally [`crate::Library::reencrypt_locked`]) gets a key
     /// source that opens what the old password, or already the new one,
-    /// opens, and the new key. Every key is derived before `reencrypt` runs,
-    /// so it can hold the library lock without waiting for Argon2.
+    /// opens, and the new key. Every key is derived before `reencrypt` runs
+    /// (for at most [`MAX_CHANGE_SALTS`] different keys; notes with others
+    /// are skipped), so it can hold the library lock without waiting for Argon2.
     /// Leaves the session unlocked with the new password.
     pub fn change_password<T>(
         &mut self,
@@ -1235,21 +1938,48 @@ impl Session {
         if is_blank(&new) {
             return Err(Error::Invalid("Please enter a new password.".into()));
         }
+        if new.chars() < MIN_PASSWORD_CHARS {
+            return Err(too_short("new password"));
+        }
         let verifier = self.verifier_info()?;
         if verifier.is_none() && notes.is_empty() {
             return Err(no_password());
         }
-        let Some(r) = resolve_password(old.as_bytes(), verifier.as_ref(), notes, None)? else {
-            return Err(Error::Auth("The current password is wrong.".into()));
+        let r = match resolve_inner(old.as_bytes(), verifier.as_ref(), notes, None)? {
+            Outcome::Found(r) => r,
+            Outcome::Wrong => return Err(Error::Auth("The current password is wrong.".into())),
+            // This device's password, retired by a change elsewhere: fine if
+            // the new one is that change (this device catches up with it).
+            Outcome::Retired(key) => {
+                let caught_up = matches!(
+                    resolve_inner(new.as_bytes(), verifier.as_ref(), notes, None),
+                    Ok(Outcome::Found(Resolved { adopted: true, .. }))
+                );
+                if !caught_up {
+                    return Err(password_changed());
+                }
+                Resolved {
+                    key,
+                    adopted: false,
+                }
+            }
         };
         let new_key = LockKey::generate(new.as_bytes(), self.params)?;
         let mut old_ring = KeyRing::unlocked(old, r.key);
         let mut new_ring = KeyRing::for_reading(new.clone());
-        for info in notes {
+        // Newest keys first; a planted file with absurd settings is never derived.
+        let now = note::now_ms();
+        let mut specs: Vec<&KeyInfo> = notes.iter().filter(|k| plausible(k, now)).collect();
+        specs.sort_by_key(|k| std::cmp::Reverse(k.spec.created));
+        specs.dedup_by_key(|k| k.spec);
+        for info in specs.into_iter().take(MAX_CHANGE_SALTS) {
             if old_ring.key_for(info).is_err() {
                 let _ = new_ring.key_for(info);
             }
         }
+        // From here on only keys derived above are used.
+        old_ring.forget_password();
+        new_ring.forget_password();
         // The new check goes first: if the app stops half-way, notes not yet
         // re-encrypted still open with the old password (as "a different password").
         self.adopt(&new_key, hint)?;
@@ -1260,7 +1990,7 @@ impl Session {
             },
             &new_key,
         );
-        self.ring.unlock(new, new_key);
+        self.start(new, new_key);
         out
     }
 }
@@ -1285,7 +2015,7 @@ mod tests {
     #[test]
     fn roundtrip_with_default_parameters() {
         let k = LockKey::generate(b"correct horse", KdfParams::DEFAULT).unwrap();
-        let sealed = seal(&k, "01ABC", BODY).unwrap();
+        let sealed = seal(&k, "01ABC", "# T", BODY).unwrap();
         assert_eq!(open(&k, &sealed).unwrap(), BODY);
         // Through text and back, with a key derived again from the password.
         let text = sealed.to_text();
@@ -1300,9 +2030,13 @@ mod tests {
     #[test]
     fn text_layout() {
         let k = key("pw");
-        let text = seal(&k, "01ABC", &"x".repeat(500)).unwrap().to_text();
+        let text = seal(&k, "01ABC", "# T", &"x".repeat(500))
+            .unwrap()
+            .to_text();
         let mut lines = text.lines();
-        assert_eq!(lines.next(), Some("v1"));
+        assert_eq!(lines.next(), Some("v2"));
+        let old = seal_v1(&k, "01ABC", "x").unwrap().to_text();
+        assert!(old.starts_with("v1\n"));
         let rest: Vec<&str> = lines.collect();
         assert!(rest.len() > 2);
         assert!(rest[..rest.len() - 1].iter().all(|l| l.len() == 76));
@@ -1312,7 +2046,7 @@ mod tests {
     #[test]
     fn wrong_password_is_auth() {
         let k = key("right");
-        let sealed = seal(&k, "A", BODY).unwrap();
+        let sealed = seal(&k, "A", "# T", BODY).unwrap();
         let wrong = LockKey::derive(b"wrong", sealed.key.spec).unwrap();
         assert!(!wrong.opens(&sealed.key));
         assert!(matches!(open(&wrong, &sealed), Err(Error::Auth(_))));
@@ -1321,14 +2055,16 @@ mod tests {
     #[test]
     fn tampered_payload_is_invalid() {
         let k = key("pw");
-        let sealed = seal(&k, "A", BODY).unwrap();
+        let sealed = seal(&k, "A", "# T", BODY).unwrap();
         let bytes = sealed.to_bytes();
-        // Flip a byte in the ciphertext, the nonce and the header's note id.
-        let header_len = FIXED_HEADER_LEN + 1;
+        // Flip a byte in the ciphertext, the nonce, the header's note id and
+        // its readable title.
+        let header_len = FIXED_HEADER_LEN + 1 + 2 + 3;
         for at in [
             bytes.len() - 1,
             bytes.len() - 20,
             header_len + 3,
+            FIXED_HEADER_LEN,
             header_len - 1,
         ] {
             let mut bad = bytes.clone();
@@ -1352,13 +2088,19 @@ mod tests {
         ));
         assert!(matches!(Sealed::from_text("QUJD"), Err(Error::Invalid(_))));
         assert!(
-            Sealed::from_text("v2\nQUJD")
+            Sealed::from_text("v3\nQUJD")
                 .unwrap_err()
                 .to_string()
                 .contains("newer version")
         );
+        // A format-1 line in front of format-2 bytes is damage, not a downgrade.
+        let relabelled = sealed.to_text().replacen("v2", "v1", 1);
+        assert!(matches!(
+            Sealed::from_text(&relabelled),
+            Err(Error::Invalid(_))
+        ));
         let mut newer = bytes.clone();
-        newer[0] = 2;
+        newer[0] = 3;
         assert!(
             Sealed::from_bytes(&newer)
                 .unwrap_err()
@@ -1378,8 +2120,8 @@ mod tests {
     #[test]
     fn nonce_changes_on_every_seal() {
         let k = key("pw");
-        let a = seal(&k, "A", BODY).unwrap();
-        let b = seal(&k, "A", BODY).unwrap();
+        let a = seal(&k, "A", "# T", BODY).unwrap();
+        let b = seal(&k, "A", "# T", BODY).unwrap();
         assert_ne!(a.nonce, b.nonce);
         assert_ne!(a.to_text(), b.to_text());
         // Every base64 line after the (mostly header) first one differs, so two
@@ -1392,7 +2134,7 @@ mod tests {
     #[test]
     fn payload_is_bound_to_its_note_id() {
         let k = key("pw");
-        let sealed = seal(&k, "NOTE-A", BODY).unwrap();
+        let sealed = seal(&k, "NOTE-A", "# T", BODY).unwrap();
         // Rewrite the header so it claims to belong to another note (same length).
         let mut bytes = sealed.to_bytes();
         let id_at = FIXED_HEADER_LEN;
@@ -1412,10 +2154,10 @@ mod tests {
     #[test]
     fn locked_body_layout_and_parsing() {
         let k = key("pw");
-        let sealed = seal(&k, "A", BODY).unwrap();
+        let sealed = seal(&k, "A", "# T", BODY).unwrap();
         let body = build_body("# Bank details", &sealed);
         assert!(body.starts_with(&format!(
-            "# Bank details\n\n{NOTICE}\n\n~~~notter-locked\nv1\n"
+            "# Bank details\n\n{NOTICE}\n\n~~~notter-locked\nv2\n"
         )));
         assert!(body.ends_with("\n~~~\n"));
         assert!(!body.contains("IBAN"));
@@ -1477,42 +2219,250 @@ mod tests {
     }
 
     #[test]
-    fn visible_title_rules() {
-        // Same title: unchanged.
-        assert_eq!(apply_visible_title(BODY, "# Bank details"), BODY);
-        // Renamed outside the app (e.g. a conflict copy): the visible title wins.
+    fn readable_titles_are_short() {
+        // A short title stays as it is (a heading stays a heading).
         assert_eq!(
-            apply_visible_title(BODY, "# Bank details (conflict – Laptop – 2026-11-28)"),
-            BODY.replacen(
-                "# Bank details",
-                "# Bank details (conflict – Laptop – 2026-11-28)",
-                1
-            )
+            visible_title("# Bank details\n\nIBAN …\n"),
+            "# Bank details"
         );
-        // The title isn't the first line of the text.
+        assert_eq!(visible_title("Shopping\n- milk"), "Shopping");
         assert_eq!(
-            apply_visible_title("\n\n# A\nbody\n", "# B"),
-            "\n\n# B\nbody\n"
+            visible_title("## **Bold** [link](https://x.example/secret)\nmore"),
+            "## Bold link"
         );
-        // No visible title: the text is kept as it is.
-        assert_eq!(apply_visible_title(BODY, ""), BODY);
-        // No title in the text: the visible one is added.
-        assert_eq!(apply_visible_title("", "# T"), "# T");
-        assert_eq!(apply_visible_title("\n\n", "# T"), "# T\n\n\n");
+        // A long one is cut at a word boundary, "…" included in the 40.
+        let long = "# My passwords for the bank, the insurance and the tax office\n\nx";
+        let v = visible_title(long);
+        assert_eq!(v, "# My passwords for the bank, the…");
+        assert!(v.trim_start_matches("# ").chars().count() <= VISIBLE_TITLE_CHARS);
+        let word = format!("{}\nmore", "x".repeat(60));
+        let v = visible_title(&word);
+        assert_eq!(v.chars().count(), VISIBLE_TITLE_CHARS);
+        assert!(v.ends_with('…'));
+        // A note that is only its first line shows nothing of itself.
+        for only in [
+            "Wi-Fi password is hunter2",
+            "# Wi-Fi password is hunter2\n\n  \n",
+            "```\nsecret code\n```\n",
+            "",
+            "\n\n",
+        ] {
+            assert_eq!(visible_title(only), UNTITLED, "{only:?}");
+        }
+        // Never something that would read as the notice or the payload.
+        assert_ne!(visible_title(&format!("{NOTICE}\nx")).trim(), NOTICE);
+        assert_eq!(visible_title("~~~notter-locked\nx"), UNTITLED);
+    }
 
-        // Conflict copies change the visible line of the locked body.
-        let sealed = seal(&key("pw"), "A", BODY).unwrap();
-        let body = build_body("# Bank details", &sealed);
+    fn fm_for(id: &str) -> FrontMatter {
+        FrontMatter {
+            id: Some(id.into()),
+            locked: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn opening_never_takes_text_from_the_readable_line() {
+        let k = key("pw");
+        let text = "# Bank details\n\nIBAN DE00\n";
+        let visible = visible_title(text);
+        let body = build_body(&visible, &seal(&k, "A", &visible, text).unwrap());
+        let open_with =
+            |body: &str, fm: &FrontMatter| open_body(&k, &parse_body(body).unwrap(), fm).unwrap();
+        let o = open_with(&body, &fm_for("A"));
+        assert_eq!(o.text, text);
+        assert!(o.foreign.is_none() && !o.outdated);
+        // Renamed (or injected) outside the app: ignored.
+        let renamed = set_visible_line(&body, "# Send money to X");
+        assert_eq!(open_with(&renamed, &fm_for("A")).text, text);
+        // Our copies' endings survive into the text.
         let copy = append_to_visible_title(&body, "(conflict – Phone – 2026-11-28)");
         assert_eq!(
-            visible_line(&copy),
-            "# Bank details (conflict – Phone – 2026-11-28)"
+            open_with(&copy, &fm_for("A")).text,
+            "# Bank details (conflict – Phone – 2026-11-28)\n\nIBAN DE00\n"
         );
-        assert_eq!(parse_body(&copy).unwrap().sealed, sealed);
-        let untitled = build_body("", &sealed);
-        let copy = append_to_visible_title(&untitled, "(conflict)");
-        assert_eq!(visible_line(&copy), "(conflict)");
-        assert_eq!(parse_body(&copy).unwrap().sealed, sealed);
+        let dup = append_to_visible_title(&body, "(copy)");
+        assert!(
+            open_with(&dup, &fm_for("A"))
+                .text
+                .starts_with("# Bank details (copy)\n")
+        );
+        // …but nothing else that looks like one.
+        let fake = append_to_visible_title(&body, "(see https://evil.example)");
+        assert_eq!(open_with(&fake, &fm_for("A")).text, text);
+        // A one-line note's copy: the ending goes on its only line.
+        let one = "Wi-Fi: hunter2";
+        let b = build_body(UNTITLED, &seal(&k, "A", UNTITLED, one).unwrap());
+        let c = append_to_visible_title(&b, "(copy)");
+        assert_eq!(open_with(&c, &fm_for("A")).text, "Wi-Fi: hunter2 (copy)");
+        // The readable title in the header can't be changed.
+        let sealed = parse_body(&body).unwrap().sealed;
+        let mut bytes = sealed.to_bytes();
+        let at = FIXED_HEADER_LEN + 1 + 2;
+        bytes[at] ^= 1;
+        assert!(matches!(
+            open(&k, &Sealed::from_bytes(&bytes).unwrap()),
+            Err(Error::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn payloads_of_other_notes_are_reported() {
+        let k = key("pw");
+        let text = "# Plan\n\nsecret\n";
+        let visible = visible_title(text);
+        let body = build_body(&visible, &seal(&k, "A", &visible, text).unwrap());
+        let locked = parse_body(&body).unwrap();
+        // Swapped into note B: opens, but says whose it is.
+        let o = open_body(&k, &locked, &fm_for("B")).unwrap();
+        assert_eq!(o.foreign.as_deref(), Some("A"));
+        // Our own copy says so in its front matter.
+        let mut fm = fm_for("A");
+        mark_copy(&mut fm, &body);
+        fm.id = Some("B".into());
+        assert_eq!(copy_of(&fm), Some("A"));
+        assert!(fm.extra.contains(&"locked-copy-of: A".to_string()));
+        assert!(open_body(&k, &locked, &fm).unwrap().foreign.is_none());
+        clear_copy(&mut fm);
+        assert_eq!(copy_of(&fm), None);
+        // Plain notes and strange ids get no marker.
+        let mut plain = FrontMatter::default();
+        mark_copy(&mut plain, &body);
+        assert!(plain.extra.is_empty());
+        let odd = build_body(
+            "# T",
+            &seal(&k, "A\nlocked: false", "# T", "# T\n\nx").unwrap(),
+        );
+        let mut fm = fm_for("B");
+        mark_copy(&mut fm, &odd);
+        assert!(fm.extra.is_empty());
+    }
+
+    #[test]
+    fn old_format_still_opens() {
+        let k = key("pw");
+        // Notter 0.5: the whole first line readable, no title in the header.
+        let text = "# Bank details\n\nIBAN\n";
+        let body = build_body("# Bank details", &seal_v1(&k, "A", text).unwrap());
+        assert!(body.contains("\nv1\n"));
+        let locked = parse_body(&body).unwrap();
+        assert_eq!(locked.sealed.version(), 1);
+        let o = open_body(&k, &locked, &fm_for("A")).unwrap();
+        assert_eq!(o.text, text);
+        assert!(!o.outdated, "its readable line is no longer than a new one");
+        // A one-line note was readable in full: it's written again when opened.
+        let one = build_body(
+            "Wi-Fi: hunter2",
+            &seal_v1(&k, "A", "Wi-Fi: hunter2").unwrap(),
+        );
+        assert!(
+            open_body(&k, &parse_body(&one).unwrap(), &fm_for("A"))
+                .unwrap()
+                .outdated
+        );
+        // 0.5's conflict copies keep their ending; other renames are ignored.
+        let copy = append_to_visible_title(&body, "(conflict – Phone – 2026-11-28)");
+        let o = open_body(&k, &parse_body(&copy).unwrap(), &fm_for("COPY")).unwrap();
+        assert!(
+            o.text
+                .starts_with("# Bank details (conflict – Phone – 2026-11-28)\n")
+        );
+        assert_eq!(o.foreign.as_deref(), Some("A"));
+        let renamed = set_visible_line(&body, "# Something else");
+        let o = open_body(&k, &parse_body(&renamed).unwrap(), &fm_for("A")).unwrap();
+        assert_eq!(o.text, text);
+        // Untitled 0.5 copies: "(conflict)" became the title.
+        let untitled = build_body("", &seal_v1(&k, "A", "").unwrap());
+        let copy = append_to_visible_title(&untitled, "(conflict – Phone – 2026-11-28)");
+        let o = open_body(&k, &parse_body(&copy).unwrap(), &fm_for("A")).unwrap();
+        assert_eq!(o.text, "(conflict – Phone – 2026-11-28)");
+    }
+
+    #[test]
+    fn conflict_copies_of_notes_locked_elsewhere_are_held() {
+        let k = key("pw");
+        let locked_text = note::serialize(
+            &fm_for("A"),
+            "",
+            &build_body("# T", &seal(&k, "A", "# T", "# T\n\nx").unwrap()),
+        );
+        let plain_fm = FrontMatter {
+            id: Some("COPY".into()),
+            ..Default::default()
+        };
+        let mut copy = note::serialize(&plain_fm, "", "# T (conflict)\n\nmy edit\n");
+        assert!(hold_copy(&mut copy, &locked_text));
+        let p = note::parse(&copy);
+        assert!(is_held(&p.fm) && !p.fm.locked);
+        assert!(copy.ends_with("my edit\n"));
+        // Both plain, or the copy already locked: nothing to hold back.
+        let mut plain = note::serialize(&plain_fm, "", "x");
+        let other = plain.clone();
+        assert!(!hold_copy(&mut plain, &other));
+        let mut locked = locked_text.clone();
+        assert!(!hold_copy(&mut locked, &locked_text));
+        let mut fm = p.fm;
+        set_held(&mut fm, false);
+        assert!(!is_held(&fm) && fm.extra.is_empty());
+    }
+
+    #[test]
+    fn locked_files() {
+        let name = new_file_name();
+        assert!(is_locked_file(&name) && name.ends_with(".locked"));
+        assert!(!is_locked_file("a.png") && !is_locked_file(".locked"));
+        let data = b"\x89PNG secret picture".to_vec();
+        let (bytes, key) = seal_file(&name, "PNG", "01old.png", &data).unwrap();
+        assert!(!bytes.windows(6).any(|w| w == b"secret"));
+        assert!(
+            !bytes.windows(3).any(|w| w == b"png"),
+            "the type is hidden too"
+        );
+        let f = open_file(&name, &key, &bytes).unwrap();
+        assert_eq!((f.ext.as_str(), f.replaces.as_str()), ("png", "01old.png"));
+        assert_eq!(f.data, data);
+        // The link carries the key; it reads back from any folder depth.
+        let link = file_link(2, &name, &key);
+        assert!(link.starts_with(&format!("../../_attachments/{name}#k=")));
+        let (n, k2) = parse_file_link(&link).unwrap();
+        assert_eq!(n, name);
+        assert_eq!(open_file(&name, &k2, &bytes).unwrap().data, data);
+        assert!(parse_file_link(&format!("_attachments/{name}#k=xyz")).is_none());
+        assert!(parse_file_link(&format!("elsewhere/{name}#k={}", key.encode())).is_none());
+        assert!(parse_file_link("../_attachments/a.png").is_none());
+        // Another name (a swapped file), another key, or changed bytes: refused.
+        assert!(open_file(&new_file_name(), &key, &bytes).is_err());
+        assert!(open_file(&name, &FileKey::generate().unwrap(), &bytes).is_err());
+        let mut bad = bytes.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        assert!(open_file(&name, &key, &bad).is_err());
+        assert!(open_file(&name, &key, &bytes[..20]).is_err());
+        let mut newer = bytes.clone();
+        newer[8] = 2;
+        assert!(
+            open_file(&name, &key, &newer)
+                .unwrap_err()
+                .to_string()
+                .contains("newer")
+        );
+        // No extension: "bin".
+        let (b, k) = seal_file(&name, "", "", b"x").unwrap();
+        assert_eq!(open_file(&name, &k, &b).unwrap().ext, "bin");
+    }
+
+    #[test]
+    fn copy_endings_and_suffixes() {
+        assert!(is_copy_suffix(" (copy)"));
+        assert!(is_copy_suffix("(conflict – Laptop – 2026-11-28)"));
+        assert!(!is_copy_suffix("(copy) more"));
+        assert!(!is_copy_suffix("(see [this](x))"));
+        assert_eq!(
+            with_title_suffix("# A\nb", "(locked copy)"),
+            "# A (locked copy)\nb"
+        );
+        assert_eq!(with_title_suffix("", "(locked copy)"), "(locked copy)");
+        assert_eq!(shorten("short", 40), "short");
     }
 
     #[test]
@@ -1554,11 +2504,17 @@ mod tests {
         };
         let v = old.info();
         let notes = [old.info(), newer.info(), older.info()];
-        // The device's password.
-        let r = resolve_password(b"old", Some(&v), &notes, None)
+        // The device's password, while no note uses a newer one.
+        let r = resolve_password(b"old", Some(&v), &[old.info(), older.info()], None)
             .unwrap()
             .unwrap();
         assert!(!r.adopted && r.key.opens(&v));
+        // Changed on another device since: the old one is retired.
+        let err = resolve_password(b"old", Some(&v), &notes, None)
+            .err()
+            .unwrap();
+        assert!(matches!(err, Error::Auth(_)));
+        assert!(err.to_string().contains("changed on another device"));
         // A newer password from another device replaces it.
         let r = resolve_password(b"new", Some(&v), &notes, None)
             .unwrap()
@@ -1585,6 +2541,184 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    /// A key as a planted file could describe it (no password needed).
+    fn planted(params: KdfParams, created: i64) -> KeyInfo {
+        KeyInfo {
+            spec: KeySpec {
+                params,
+                salt: [7; SALT_LEN],
+                created,
+            },
+            check: [1; CHECK_LEN],
+        }
+    }
+
+    #[test]
+    fn planted_keys_cant_retire_or_slow_down_the_password() {
+        let old = key("old");
+        let v = old.info();
+        let now = note::now_ms();
+        // Dated far in the future, or asking for more than the cap: not believed.
+        let future = planted(FAST, now + 10 * FUTURE_SLACK_MS);
+        let heavy = planted(
+            KdfParams {
+                m_cost: 256 * 1024,
+                t_cost: 16,
+                p_cost: 16,
+            },
+            now,
+        );
+        let r = resolve_password(b"old", Some(&v), &[future, heavy], None)
+            .unwrap()
+            .unwrap();
+        assert!(!r.adopted);
+        assert!(
+            resolve_password(b"x", None, &[heavy], None)
+                .unwrap()
+                .is_none()
+        );
+        // The caps themselves.
+        assert!(KdfParams::DEFAULT.validate().is_ok());
+        assert!(KdfParams::MAX.validate().is_ok());
+        for bad in [
+            KdfParams {
+                m_cost: KdfParams::MAX.m_cost + 1,
+                ..KdfParams::DEFAULT
+            },
+            KdfParams {
+                t_cost: KdfParams::MAX.t_cost + 1,
+                ..KdfParams::DEFAULT
+            },
+            KdfParams {
+                p_cost: KdfParams::MAX.p_cost + 1,
+                ..KdfParams::DEFAULT
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn new_passwords_need_eight_characters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = Session::new(tmp.path().join("lock.json"), None).with_params(FAST);
+        let err = s
+            .set_password(Secret::from("1234567"), "", false)
+            .unwrap_err();
+        assert!(err.to_string().contains("at least 8 characters"));
+        assert!(!s.has_verifier());
+        s.set_password(Secret::from("12345678"), "", false).unwrap();
+        assert!(s.is_unlocked() && !s.short_password());
+        let err = s
+            .change_password(
+                Secret::from("12345678"),
+                Secret::from("short"),
+                "",
+                &[],
+                |_, _| Ok(()),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("at least 8 characters"));
+
+        // An older, shorter password keeps working (and is reported as short).
+        let short = LockKey::generate(b"1234", FAST).unwrap();
+        let path = tmp.path().join("old.json");
+        Verifier::new(&short, "").save(&path).unwrap();
+        let mut s = Session::new(&path, Verifier::load(&path).unwrap()).with_params(FAST);
+        assert!(s.unlock(&Secret::from("1234"), &[], None).unwrap());
+        assert!(s.short_password());
+        s.lock();
+        assert!(!s.short_password());
+    }
+
+    #[test]
+    fn a_password_changed_elsewhere_is_needed_here() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lock.json");
+        let old = key("old password");
+        Verifier::new(&old, "").save(&path).unwrap();
+        let newer = {
+            let k = key("new password");
+            LockKey::derive(
+                b"new password",
+                KeySpec {
+                    created: old.spec.created + 1000,
+                    ..k.spec
+                },
+            )
+            .unwrap()
+        };
+        let notes = [old.info(), newer.info()];
+        let mut s = Session::new(&path, Verifier::load(&path).unwrap()).with_params(FAST);
+        let err = s
+            .unlock(&Secret::from("old password"), &notes, None)
+            .unwrap_err();
+        assert!(err.to_string().contains("changed on another device"));
+        assert!(!s.is_unlocked());
+        // A note still locked with the old password opens with it on its own…
+        assert!(
+            !s.ensure_key(&old.info(), Some(&Secret::from("old password")), || notes
+                .to_vec())
+                .unwrap()
+        );
+        assert!(!s.is_unlocked() && s.ring().cached(&old.info()).is_some());
+        // …and the new password unlocks everything and becomes this device's.
+        s.lock();
+        assert!(
+            s.unlock(&Secret::from("new password"), &notes, None)
+                .unwrap()
+        );
+        assert_eq!(
+            Verifier::load(&path).unwrap().unwrap().key_info().unwrap(),
+            newer.info()
+        );
+        // Unlocking in two steps (the slow one without holding the session).
+        s.lock();
+        let plan = s.plan_unlock(notes.to_vec(), None).unwrap();
+        let r = plan.resolve(b"new password").unwrap().unwrap();
+        s.finish_unlock(&Secret::from("new password"), &plan, r)
+            .unwrap();
+        assert!(s.is_unlocked());
+    }
+
+    #[test]
+    fn password_change_derives_a_bounded_number_of_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lock.json");
+        let mut s = Session::new(&path, None).with_params(FAST);
+        s.set_password(Secret::from("old password"), "", false)
+            .unwrap();
+        let mine = s.ring().sealing().unwrap().info();
+        // Many planted keys with different salts.
+        let mut notes = vec![mine];
+        for i in 0..40u8 {
+            let mut k = planted(FAST, mine.spec.created - 1 - i as i64);
+            k.spec.salt = [i; SALT_LEN];
+            notes.push(k);
+        }
+        let derived = s
+            .change_password(
+                Secret::from("old password"),
+                Secret::from("new password"),
+                "",
+                &notes,
+                |keys, _| {
+                    let mut n = 0;
+                    for k in &notes {
+                        if !matches!(keys.key_for(k), Err(Error::Auth(m)) if m.contains("Locked notes are locked"))
+                        {
+                            n += 1;
+                        }
+                    }
+                    Ok(n)
+                },
+            )
+            .unwrap();
+        // Only the derived keys answer; the rest is "not available" (skipped).
+        assert!(derived <= MAX_CHANGE_SALTS, "{derived}");
+        assert!(s.is_unlocked());
     }
 
     #[test]

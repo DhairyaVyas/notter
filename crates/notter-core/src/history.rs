@@ -1038,16 +1038,17 @@ impl Library {
             return Err(Error::Invalid("This version isn't locked.".into()));
         }
         let target = self.version_target(id, &e);
-        let locked = lock::parse_body(&note::parse(&e.text).body)?;
+        let parsed = note::parse(&e.text);
+        let locked = lock::parse_body(&parsed.body)?;
         let key = keys.key_for(&locked.sealed.key)?;
-        let plain = lock::open(&key, &locked.sealed)?;
+        let plain = lock::open_body(&key, &locked, &parsed.fm)?.text;
         // Links inside the encrypted part are stored as seen from the top level.
         let plain = rewrite_attachment_links(&plain, 0, depth(dir_of(&target)));
         Ok(VersionDoc {
             ts: e.ts,
             reason: e.reason,
             title: e.title,
-            body: lock::apply_visible_title(&plain, &locked.visible),
+            body: plain,
             locked: true,
             dir: self.abs(dir_of(&target)).to_string_lossy().into_owned(),
         })

@@ -498,17 +498,41 @@ mod locked {
         a.sync().await;
         let r = b.sync().await;
         assert_eq!(r.conflicts.len(), 1);
+        a.sync().await;
+        b.sync().await;
+        // The locked version won (it reached the storage first) and the
+        // phone's plain edit was kept as a copy: nothing was mixed. The copy
+        // holds text of a note someone locked, so it stays on the phone, out
+        // of sync, until it can be locked…
+        let copy_title = format!("Plan (conflict – Phone – {})", today());
+        let copy = b.by_title(&copy_title);
+        assert!(!copy.locked && copy.held());
+        assert!(b.body(&copy.id).ends_with("from the phone\n"));
+        assert_eq!(a.l().len(), 1);
+        for (key, bytes) in remote_objects(&store).await {
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(
+                !text.contains("from the phone"),
+                "{key} has the copy's text"
+            );
+        }
+        // …then it syncs like any locked note.
+        assert_eq!(b.l().lock_held(&mut kb).unwrap().len(), 1);
         converge(&[&a, &b]).await;
         for (d, ring) in [(&a, &mut ka), (&b, &mut kb)] {
             assert_eq!(d.l().len(), 2);
-            // The locked version won (it reached the storage first) and the
-            // phone's plain edit was kept as a copy: nothing was mixed.
             assert!(d.meta(&id).locked);
             assert_eq!(d.l().read_locked(&id, ring).unwrap().body, PLAN);
-            let copy = d.by_title(&format!("Plan (conflict – Phone – {})", today()));
-            assert!(!copy.locked);
-            assert!(d.body(&copy.id).ends_with("from the phone\n"));
-            check_files(d, ring, &[]);
+            let copy = d.by_title(&copy_title);
+            assert!(copy.locked && !copy.held());
+            assert!(
+                d.l()
+                    .read_locked(&copy.id, ring)
+                    .unwrap()
+                    .body
+                    .ends_with("from the phone\n")
+            );
+            check_files(d, ring, &["from the phone"]);
         }
 
         // Only a pin change on the other side: the lock is kept, no conflict.

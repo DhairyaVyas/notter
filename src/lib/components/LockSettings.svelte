@@ -18,8 +18,9 @@
 <section>
   <h3>Locked notes</h3>
   <p class="muted">
-    Lock a note from its ••• menu (or {isMac ? '⌘/' : 'Ctrl+/'} → Lock Note). Its text is encrypted on disk and in sync, so
-    other programs, AI apps and anyone with your files see only the title. One password opens all locked notes.
+    Lock a note from its ••• menu (or {isMac ? '⌘/' : 'Ctrl+/'} → Lock Note). Its text, pictures and files are encrypted on
+    disk and in sync, so other programs, AI apps and anyone with your files see only a short title (just “Locked note” for
+    a note of one line). One password opens all locked notes.
   </p>
 
   {#if !st?.hasPassword}
@@ -30,6 +31,12 @@
       {st.unlocked ? 'Unlocked: locked notes open without the password right now.' : 'Locked: the password is needed to open locked notes.'}
     </div>
     <p class="muted">Locked notes lock again by themselves after 15 minutes without use, and when the app closes.</p>
+    {#if st.shortPassword}
+      <p class="suggest" role="note">
+        Your password is shorter than 8 characters, which makes it easier to guess. It keeps working, but a longer one is
+        safer: choose Change Password… below.
+      </p>
+    {/if}
     <div class="row">
       {#if st.unlocked}<button class="secondary small" onclick={() => store.lockNow()}>Lock Now</button>{/if}
       <button class="secondary small" onclick={() => store.changeLockPassword()}>Change Password…</button>
@@ -83,6 +90,15 @@
     flex-wrap: wrap;
     gap: 8px;
     margin-bottom: 12px;
+  }
+
+  .suggest {
+    margin: 0 0 10px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    font-size: 0.85rem;
+    line-height: 1.5;
   }
 
   .warn {

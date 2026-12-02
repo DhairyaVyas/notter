@@ -306,12 +306,22 @@ pub async fn read_note(state: State<'_, AppState>, id: String) -> CmdResult<Note
     with_lib(&state, |l| l.read(&id))
 }
 
+/// Autosave of a plain note. `locked`: the lock state the editor loaded the
+/// note in (`false`). If the note was locked meanwhile (on another device),
+/// the text is saved as a new locked note instead of being refused (or ever
+/// written over the locked one): see `lock::save_as_locked_copy`.
 #[tauri::command]
 pub async fn save_note(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     body: String,
+    locked: Option<bool>,
 ) -> CmdResult<NoteMeta> {
+    let locked_now = with_lib(&state, |l| Ok(l.get(&id).is_some_and(|m| m.locked)))?;
+    if locked_now && locked == Some(false) {
+        return crate::lock::save_as_locked_copy(app, id, body).await;
+    }
     mutate(&state, |l| l.save_body(&id, &body))
 }
 
@@ -423,27 +433,89 @@ pub async fn search(state: State<'_, AppState>, query: String) -> CmdResult<Vec<
     with_lib(&state, |l| l.search(&query))
 }
 
-/// Saves a pasted/dropped image. The image bytes are sent as the raw request
-/// body (fast), with the note id and file extension in headers.
+/// What a `save_attachment` call carries.
+#[derive(Debug, PartialEq)]
+struct Upload<'a> {
+    note_id: String,
+    ext: String,
+    bytes: std::borrow::Cow<'a, [u8]>,
+}
+
+/// Reads a `save_attachment` call. Desktop sends the raw bytes as the request
+/// body (fast) with `x-note-id` and `x-ext` headers. Android's webview can't
+/// send raw bytes to the app, so there the call arrives as JSON: Notter sends
+/// `{ noteId, ext, data }` with `data` in base64; a byte array sent as it is
+/// arrives as an array of numbers (or an object with numbered keys), with
+/// the id and extension in the headers.
+fn upload_of<'a>(
+    body: &'a tauri::ipc::InvokeBody,
+    header: impl Fn(&str) -> Option<String>,
+) -> CmdResult<Upload<'a>> {
+    use base64::Engine;
+    use serde_json::Value;
+    let need = |v: Option<String>, what: &str| {
+        v.filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("missing {what}"))
+    };
+    let bad = || "The file couldn't be read (its data was damaged on the way).".to_string();
+    match body {
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok(Upload {
+            note_id: need(header("x-note-id"), "x-note-id")?,
+            ext: need(header("x-ext"), "x-ext")?,
+            bytes: std::borrow::Cow::Borrowed(bytes),
+        }),
+        tauri::ipc::InvokeBody::Json(v) => {
+            let field = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+            let note_id = need(field("noteId").or_else(|| header("x-note-id")), "note id")?;
+            let ext = need(field("ext").or_else(|| header("x-ext")), "file type")?;
+            let data = v.get("data").unwrap_or(v);
+            let byte = |n: &Value| n.as_u64().filter(|n| *n <= 255).map(|n| n as u8);
+            let bytes = match data {
+                Value::String(s) => base64::engine::general_purpose::STANDARD
+                    .decode(s.as_bytes())
+                    .map_err(|_| bad())?,
+                Value::Array(a) => a
+                    .iter()
+                    .map(byte)
+                    .collect::<Option<Vec<u8>>>()
+                    .ok_or_else(bad)?,
+                Value::Object(m) if !m.contains_key("noteId") => {
+                    let mut out = vec![0u8; m.len()];
+                    for (k, n) in m {
+                        let i: usize = k.parse().map_err(|_| bad())?;
+                        *out.get_mut(i).ok_or_else(bad)? = byte(n).ok_or_else(bad)?;
+                    }
+                    out
+                }
+                _ => return Err("expected the file's bytes".into()),
+            };
+            Ok(Upload {
+                note_id,
+                ext,
+                bytes: std::borrow::Cow::Owned(bytes),
+            })
+        }
+    }
+}
+
+/// Saves a pasted/dropped image or an attached file (see [`upload_of`] for
+/// how it arrives). For a locked note it is stored encrypted.
 #[tauri::command]
 pub async fn save_attachment(
     state: State<'_, AppState>,
     request: tauri::ipc::Request<'_>,
 ) -> CmdResult<String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("expected raw image bytes".into());
-    };
     let header = |name: &str| {
         request
             .headers()
             .get(name)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string)
-            .ok_or_else(|| format!("missing {name}"))
     };
-    let note_id = header("x-note-id")?;
-    let ext = header("x-ext")?;
-    mutate(&state, |l| l.save_attachment(&note_id, bytes, &ext))
+    let up = upload_of(request.body(), header)?;
+    mutate(&state, |l| {
+        l.save_attachment(&up.note_id, &up.bytes, &up.ext)
+    })
 }
 
 /// Opens the notes folder (or a note's file) in the system file manager.
@@ -873,6 +945,20 @@ pub async fn open_attachment(
     href: String,
     name: Option<String>,
 ) -> CmdResult<()> {
+    // A file of a locked note: decrypted into a private folder (emptied
+    // when locked notes lock again), then opened like any other.
+    if let Some(file) = crate::lock::open_locked_link(&app, &id, &href).await? {
+        let shown = std::path::PathBuf::from(format!("attachment.{}", file.ext));
+        let file_name = open_file_name(&shown, name.as_deref());
+        if !openable(&shown) {
+            return Err(format!(
+                "For safety, Notter only opens documents, pictures, audio and video. \u{201c}{file_name}\u{201d} wasn't opened."
+            ));
+        }
+        let copy = crate::lock::open_file_dir(&app)?.join(file_name);
+        std::fs::write(&copy, &file.data).map_err(err)?;
+        return open_path(&app, copy).await;
+    }
     let path = attachment_path(&state, &id, &href)?;
     #[cfg(not(target_os = "android"))]
     if !openable(&path) {
@@ -893,11 +979,25 @@ pub async fn open_attachment(
         remove_old_files(&dir, std::time::Duration::from_secs(24 * 3600));
         let copy = dir.join(open_file_name(&path, name.as_deref()));
         std::fs::copy(&path, &copy).map_err(err)?;
+        open_path(&app, copy).await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = name;
+        open_path(&app, path).await
+    }
+}
+
+/// Opens a file with the app the system uses for its type (Android: through
+/// the FileProvider, so the file must be in the app's cache).
+async fn open_path(app: &AppHandle, path: std::path::PathBuf) -> CmdResult<()> {
+    #[cfg(target_os = "android")]
+    {
         let handle = app
             .state::<crate::mobile::NotterMobile<tauri::Wry>>()
             .0
             .clone();
-        let args = serde_json::json!({ "path": copy.to_string_lossy() });
+        let args = serde_json::json!({ "path": path.to_string_lossy() });
         tauri::async_runtime::spawn_blocking(move || {
             handle.run_mobile_plugin::<()>("openFile", args)
         })
@@ -908,7 +1008,6 @@ pub async fn open_attachment(
     #[cfg(not(target_os = "android"))]
     {
         use tauri_plugin_opener::OpenerExt;
-        let _ = name;
         app.opener()
             .open_path(path.to_string_lossy(), None::<&str>)
             .map_err(err)
@@ -917,7 +1016,6 @@ pub async fn open_attachment(
 
 /// A file name for a copy of `path` handed to another app: the name shown in
 /// the note (made safe), always ending in the file's real extension.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn open_file_name(path: &std::path::Path, name: Option<&str>) -> String {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let safe: String = name
@@ -966,10 +1064,15 @@ fn remove_old_files(dir: &std::path::Path, age: std::time::Duration) {
 /// raw binary rather than JSON, which would be slow for big files.
 #[tauri::command]
 pub async fn read_attachment(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     href: String,
 ) -> CmdResult<tauri::ipc::Response> {
+    // A file of a locked note: decrypted in memory, never written out.
+    if let Some(mut file) = crate::lock::open_locked_link(&app, &id, &href).await? {
+        return Ok(tauri::ipc::Response::new(std::mem::take(&mut file.data)));
+    }
     const MAX: u64 = 200 * 1024 * 1024;
     let path = attachment_path(&state, &id, &href)?;
     let size = std::fs::metadata(&path).map_err(err)?.len();
@@ -1020,6 +1123,48 @@ mod tests {
         assert_eq!(super::open_file_name(p, Some("  ")), "01jabc.pdf");
         assert_eq!(super::open_file_name(p, None), "01jabc.pdf");
         assert_eq!(super::open_file_name(p, Some("..pdf")), "pdf.pdf");
+    }
+
+    #[test]
+    fn uploads_arrive_raw_or_as_json() {
+        use super::upload_of;
+        use tauri::ipc::InvokeBody;
+        let headers = |name: &str| match name {
+            "x-note-id" => Some("01NOTE".to_string()),
+            "x-ext" => Some("png".to_string()),
+            _ => None,
+        };
+        let none = |_: &str| None;
+        // Desktop: raw bytes plus headers.
+        let raw = InvokeBody::Raw(vec![1, 2, 255]);
+        let up = upload_of(&raw, headers).unwrap();
+        assert_eq!((up.note_id.as_str(), up.ext.as_str()), ("01NOTE", "png"));
+        assert_eq!(&*up.bytes, &[1, 2, 255]);
+        assert!(upload_of(&raw, none).unwrap_err().contains("missing"));
+        // Android: what Notter sends, base64 in JSON (no headers needed).
+        let json =
+            InvokeBody::Json(serde_json::json!({ "noteId": "01A", "ext": "jpg", "data": "AQL/" }));
+        let up = upload_of(&json, none).unwrap();
+        assert_eq!((up.note_id.as_str(), up.ext.as_str()), ("01A", "jpg"));
+        assert_eq!(&*up.bytes, &[1, 2, 255]);
+        // A byte array turned into JSON: numbers, or numbered keys, plus headers.
+        let arr = InvokeBody::Json(serde_json::json!([1, 2, 255]));
+        assert_eq!(&*upload_of(&arr, headers).unwrap().bytes, &[1, 2, 255]);
+        let obj = InvokeBody::Json(serde_json::json!({ "0": 1, "2": 255, "1": 2 }));
+        assert_eq!(&*upload_of(&obj, headers).unwrap().bytes, &[1, 2, 255]);
+        // Damaged data is refused, not saved.
+        for bad in [
+            serde_json::json!({ "noteId": "01A", "ext": "png", "data": "%%%" }),
+            serde_json::json!({ "noteId": "01A", "ext": "png", "data": [1, 256] }),
+            serde_json::json!({ "noteId": "01A", "ext": "png", "data": { "0": 1, "5": 2 } }),
+            serde_json::json!({ "noteId": "01A", "ext": "png", "data": true }),
+        ] {
+            assert!(
+                upload_of(&InvokeBody::Json(bad.clone()), none).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(upload_of(&arr, none).unwrap_err().contains("missing"));
     }
 
     #[test]

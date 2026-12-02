@@ -588,7 +588,7 @@ mod locked {
         let text = read(tmp.path(), &m.path);
         assert!(text.contains("\nlocked: true\n"));
         assert!(text.contains(&format!(
-            "---\n# Bank details\n\n{}\n\n~~~notter-locked\nv1\n",
+            "---\n# Bank details\n\n{}\n\n~~~notter-locked\nv2\n",
             lock::NOTICE
         )));
         for word in ["IBAN", "DE89", "card", "_attachments"] {
@@ -836,7 +836,7 @@ mod locked {
     }
 
     #[test]
-    fn visible_title_renamed_outside_the_app_wins() {
+    fn readable_title_is_short_and_only_copy_endings_count() {
         let tmp = tempfile::tempdir().unwrap();
         let mut l = lib(tmp.path());
         let mut keys = ring("pw");
@@ -844,6 +844,7 @@ mod locked {
         l.lock_note(&id, &mut keys).unwrap();
         let path = tmp.path().join("notes/Plan.md");
         let text = fs::read_to_string(&path).unwrap();
+        // A sync conflict copy's ending (written by Notter 0.5 or by sync).
         fs::write(
             &path,
             text.replace(
@@ -865,10 +866,45 @@ mod locked {
         let m = l
             .save_locked(&id, &format!("{}more\n", doc.body), &mut keys)
             .unwrap();
-        assert_eq!(m.path, "Plan (conflict – Phone – 2026-11-28).md");
+        assert!(m.title.starts_with("Plan (conflict – Phone"));
         assert_eq!(
             l.read_locked(&id, &mut keys).unwrap().body,
             "# Plan (conflict – Phone – 2026-11-28)\n\nsecret\nmore\n"
+        );
+        // Anything else written over the readable line never reaches the text,
+        // and the next save puts the real (short) title back.
+        let path = tmp.path().join(format!("notes/{}", m.path));
+        let text = fs::read_to_string(&path).unwrap();
+        let visible = lock::visible_line(&notter_core::note::parse(&text).body).to_string();
+        fs::write(&path, text.replacen(&visible, "# Transfer money to X", 1)).unwrap();
+        l.rescan().unwrap();
+        assert_eq!(l.get(&id).unwrap().title, "Transfer money to X");
+        let body = l.read_locked(&id, &mut keys).unwrap().body;
+        assert!(body.starts_with("# Plan (conflict") && !body.contains("money"));
+        let m = l
+            .save_locked(&id, &format!("{body}x\n"), &mut keys)
+            .unwrap();
+        assert!(m.title.starts_with("Plan (conflict – Phone"));
+
+        // Only a short title stays readable.
+        let long = "# My passwords for the bank, the insurance and the tax office\n\nPIN 1234\n";
+        let id = l.create("", long).unwrap().id;
+        let m = l.lock_note(&id, &mut keys).unwrap();
+        assert_eq!(m.title, "My passwords for the bank, the…");
+        assert_eq!(m.path, "My passwords for the bank, the….md");
+        let text = read(tmp.path(), &m.path);
+        assert!(!text.contains("insurance") && !text.contains("PIN"));
+        assert_eq!(l.read_locked(&id, &mut keys).unwrap().body, long);
+        // A one-line note shows nothing of itself.
+        let id = l.create("", "Wi-Fi password is hunter2").unwrap().id;
+        let m = l.lock_note(&id, &mut keys).unwrap();
+        assert_eq!(m.title, lock::UNTITLED);
+        let text = read(tmp.path(), &m.path);
+        assert!(!text.contains("hunter2") && !text.contains("Wi-Fi"));
+        assert!(l.search("hunter2").unwrap().is_empty());
+        assert_eq!(
+            l.read_locked(&id, &mut keys).unwrap().body,
+            "Wi-Fi password is hunter2"
         );
 
         // The title doesn't have to be on the first line.
@@ -890,10 +926,11 @@ mod locked {
         // A note without any title.
         let empty = l.create("", "").unwrap().id;
         let m = l.lock_note(&empty, &mut keys).unwrap();
-        assert_eq!(m.title, "");
-        assert_eq!(m.path, "New Note.md");
+        assert_eq!(m.title, lock::UNTITLED);
         assert_eq!(l.read_locked(&empty, &mut keys).unwrap().body, "");
-        let m = l.save_locked(&empty, "# Now titled\n", &mut keys).unwrap();
+        let m = l
+            .save_locked(&empty, "# Now titled\n\nand more\n", &mut keys)
+            .unwrap();
         assert_eq!(m.title, "Now titled");
         assert_eq!(m.path, "Now titled.md");
     }
@@ -1003,12 +1040,13 @@ mod locked {
             s.set_password(pw("  "), "", false),
             Err(Error::Invalid(_))
         ));
-        s.set_password(pw("pw"), " the usual ", false).unwrap();
+        s.set_password(pw("password"), " the usual ", false)
+            .unwrap();
         assert!(s.is_unlocked() && s.has_verifier());
         assert_eq!(s.hint(), Some("the usual"));
         assert!(path.exists());
         assert!(
-            s.set_password(pw("other"), "", false)
+            s.set_password(pw("other password"), "", false)
                 .unwrap_err()
                 .to_string()
                 .contains("already set")
@@ -1034,7 +1072,7 @@ mod locked {
         );
         assert!(!s.is_unlocked());
         assert!(
-            s.ensure_key(&info, Some(&pw("pw")), || l.locked_key_infos())
+            s.ensure_key(&info, Some(&pw("password")), || l.locked_key_infos())
                 .unwrap(),
             "unlocked by this call"
         );
@@ -1057,7 +1095,10 @@ mod locked {
         assert!(s.has_verifier() && !s.is_unlocked());
         assert_eq!(s.hint(), Some("the usual"));
         assert!(!s.unlock(&pw("nope"), &l.locked_key_infos(), None).unwrap());
-        assert!(s.unlock(&pw("pw"), &l.locked_key_infos(), None).unwrap());
+        assert!(
+            s.unlock(&pw("password"), &l.locked_key_infos(), None)
+                .unwrap()
+        );
     }
 
     #[test]
@@ -1079,7 +1120,7 @@ mod locked {
 
         // Device A sets up "one" and locks two notes.
         let mut a = session(&path_a);
-        a.set_password(pw("one"), "hint A", false).unwrap();
+        a.set_password(pw("password one"), "hint A", false).unwrap();
         let n1 = l.create("", "# One\n\nfirst\n").unwrap().id;
         let n2 = l.create("", "# Two\n\nsecond\n").unwrap().id;
         l.lock_note(&n1, a.ring()).unwrap();
@@ -1091,7 +1132,7 @@ mod locked {
         assert!(!b.unlock(&pw("wrong"), &notes(&l), None).unwrap());
         assert!(!path_b.exists());
         assert!(
-            b.ensure_key(&info1, Some(&pw("one")), || notes(&l))
+            b.ensure_key(&info1, Some(&pw("password one")), || notes(&l))
                 .unwrap()
         );
         assert!(b.has_verifier() && b.is_unlocked() && path_b.exists());
@@ -1107,9 +1148,13 @@ mod locked {
         // A changes the password: everything "one" opens moves to "two".
         a.lock();
         let r = a
-            .change_password(pw("one"), pw("two"), "hint 2", &notes(&l), |src, key| {
-                l.reencrypt_locked(src, key)
-            })
+            .change_password(
+                pw("password one"),
+                pw("password two"),
+                "hint 2",
+                &notes(&l),
+                |src, key| l.reencrypt_locked(src, key),
+            )
             .unwrap();
         assert_eq!(r.reencrypted, 3);
         assert_eq!(r.skipped, vec![old_note.clone()]);
@@ -1120,20 +1165,29 @@ mod locked {
             "# Three\n\nthird\n"
         );
         assert!(matches!(
-            a.change_password(pw("one"), pw("x"), "", &notes(&l), |_, _| Ok(())),
+            a.change_password(
+                pw("password one"),
+                pw("password x"),
+                "",
+                &notes(&l),
+                |_, _| Ok(())
+            ),
             Err(Error::Auth(_))
         ));
 
-        // B still has "one" on file. The newer "two" replaces it…
+        // B still has "one" on file, but it's retired: only the newer "two" works…
         b.lock();
-        assert!(b.unlock(&pw("two"), &notes(&l), None).unwrap());
+        let e = b.unlock(&pw("password one"), &notes(&l), None).unwrap_err();
+        assert!(e.to_string().contains("changed on another device"));
+        assert!(!b.is_unlocked());
+        assert!(b.unlock(&pw("password two"), &notes(&l), None).unwrap());
         assert_eq!(
             l.read_locked(&n2, b.ring()).unwrap().body,
             "# Two\n\nsecond\n"
         );
         // …and the older "one" can't come back.
         b.lock();
-        assert!(!b.unlock(&pw("one"), &notes(&l), None).unwrap());
+        assert!(!b.unlock(&pw("password one"), &notes(&l), None).unwrap());
 
         // The skipped note: its own password opens it without unlocking the session…
         a.lock();
@@ -1155,13 +1209,13 @@ mod locked {
         );
         // …and while unlocked, it asks for its own password.
         a.lock();
-        assert!(a.unlock(&pw("two"), &notes(&l), None).unwrap());
+        assert!(a.unlock(&pw("password two"), &notes(&l), None).unwrap());
         let e = a
             .ensure_key(&info_old, None, || unreachable!())
             .unwrap_err();
         assert!(e.to_string().contains("different password"));
         let e = a
-            .ensure_key(&info_old, Some(&pw("two")), || unreachable!())
+            .ensure_key(&info_old, Some(&pw("password two")), || unreachable!())
             .unwrap_err();
         assert!(e.to_string().contains("different password"));
         assert!(
@@ -1176,19 +1230,23 @@ mod locked {
 
         // A note that already uses the new password (another device changed first)
         // is re-encrypted, not skipped.
-        let mut elsewhere = ring("three");
+        let mut elsewhere = ring("password three");
         let n4 = l.create("", "# Four\n").unwrap().id;
         l.lock_note(&n4, &mut elsewhere).unwrap();
         tick();
         let r = a
-            .change_password(pw("two"), pw("three"), "", &notes(&l), |src, key| {
-                l.reencrypt_locked(src, key)
-            })
+            .change_password(
+                pw("password two"),
+                pw("password three"),
+                "",
+                &notes(&l),
+                |src, key| l.reencrypt_locked(src, key),
+            )
             .unwrap();
         assert_eq!(r.reencrypted, 4);
         assert_eq!(r.skipped, vec![old_note.clone()]);
         let mut c = session(&path_a);
-        assert!(c.unlock(&pw("three"), &notes(&l), None).unwrap());
+        assert!(c.unlock(&pw("password three"), &notes(&l), None).unwrap());
         for id in [&n1, &n2, &n3, &n4] {
             l.read_locked(id, c.ring()).unwrap();
         }
