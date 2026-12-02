@@ -190,7 +190,7 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setSecure(invoke: Invoke) {
         val args = invoke.parseArgs(SecureArgs::class.java)
-        SecureScreen.set(activity, args.secure)
+        SecureScreen.set(Screen.now(activity), args.secure)
         invoke.resolve()
     }
 
@@ -198,7 +198,7 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setSystemBarsDark(invoke: Invoke) {
         val args = invoke.parseArgs(BarsThemeArgs::class.java)
-        SystemBars.setDark(activity, args.dark)
+        SystemBars.setDark(Screen.now(activity), args.dark)
         invoke.resolve()
     }
 
@@ -280,7 +280,7 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
     /** Back on the top screen: Notter goes to the background (not closed), like other apps. */
     @Command
     fun moveToBack(invoke: Invoke) {
-        activity.moveTaskToBack(true)
+        Screen.now(activity).moveTaskToBack(true)
         invoke.resolve()
     }
 

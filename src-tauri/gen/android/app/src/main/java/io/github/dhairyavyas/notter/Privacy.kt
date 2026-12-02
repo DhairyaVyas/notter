@@ -61,6 +61,29 @@ object BackgroundLock {
  * screenshots, screen recordings and the recent-apps preview (FLAG_SECURE).
  * The app says when (NotterPlugin.setSecure); kept here so a re-created screen gets it too.
  */
+/**
+ * The Notter screen showing now. Android re-creates the screen when the display
+ * size, font size or navigation style changes, but the plugin keeps the
+ * activity it started with: window changes made through it (no screenshots,
+ * the bar icons) would go to the old, closed screen.
+ */
+object Screen {
+    @Volatile
+    private var current: java.lang.ref.WeakReference<Activity>? = null
+
+    fun showing(activity: Activity) {
+        current = java.lang.ref.WeakReference(activity)
+    }
+
+    fun gone(activity: Activity) {
+        if (current?.get() === activity) current = null
+    }
+
+    /** The screen showing now, else `fallback`. */
+    fun now(fallback: Activity): Activity =
+        current?.get()?.takeUnless { it.isFinishing || it.isDestroyed } ?: fallback
+}
+
 object SecureScreen {
     @Volatile
     var wanted = false

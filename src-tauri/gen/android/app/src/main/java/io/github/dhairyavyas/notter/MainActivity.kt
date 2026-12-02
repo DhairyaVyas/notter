@@ -10,6 +10,8 @@ class MainActivity : TauriActivity() {
     Intents.dropBrokenExtras(intent)
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    // Plugin calls that change the window (no screenshots, bar icons) go to this screen.
+    Screen.showing(this)
     // Clear of the status bar, the navigation bar and the keyboard (SystemBars.kt),
     // with their icons matching the app's theme once it has said which.
     SystemBars.watch(this)
@@ -36,6 +38,11 @@ class MainActivity : TauriActivity() {
     super.onStop()
     // Not when Android only rebuilds the screen (e.g. after changing the display size).
     if (!isChangingConfigurations) BackgroundLock.background()
+  }
+
+  override fun onDestroy() {
+    Screen.gone(this)
+    super.onDestroy()
   }
 
   override fun onNewIntent(intent: Intent) {
