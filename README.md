@@ -32,6 +32,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Swipe a note to pin or delete it | 0.1 | — | — | — | ✅ |
 | Automatic updates | 0.1 | ✅ | ✅ | ✅ (AppImage) | — (install the new .apk) |
 | Locked notes (password, encrypted in the file) | 0.2 | ✅ | ✅ | ✅ | ✅ |
+| Locked notes: pictures and files encrypted too, only a short title readable | 0.6 | ✅ | ✅ | ✅ | ✅ |
 | `/` commands (date, time, table, …) and your own snippets | 0.2 | ✅ | ✅ | ✅ | ✅ |
 | Outline of a note's headings | 0.2 | ✅ | ✅ | ✅ | ✅ |
 | Back / Forward between notes | 0.2 | ✅ keys, mouse buttons | ✅ keys | ✅ keys, mouse buttons | ✅ back gesture |
@@ -363,10 +364,22 @@ the tray. (On Linux the tray needs `libayatana-appindicator3`, which most deskto
   Notter), and work offline afterwards. Your notes always keep the plain text, so they stay readable anywhere.
 
 ### Locked notes
-Lock a note from its ••• menu. The first time, you create a password (with an optional hint). Locked notes are
-encrypted in the file, in sync and in exports; the list, search, other programs and AI apps only see the title.
-One password opens all locked notes; they lock again after 15 minutes or when you close the window (or with the
-open-padlock button). **A forgotten password can't be recovered.**
+Lock a note from its ••• menu. The first time, you create a password (at least 8 characters, with an optional hint).
+Locked notes are encrypted in the file, in sync and in exports; the list, search, other programs and AI apps only see
+a short title (at most 40 characters, or just "Locked note" for a note of one line). One password opens all locked
+notes; they lock again after 15 minutes or when you close the window (or with the open-padlock button).
+**A forgotten password can't be recovered.**
+
+- **Pictures and files** in a locked note are encrypted too (since 0.6): in the `_attachments` folder they show up as
+  `….locked` files that no other program can open. Notter shows them only in memory; a PDF or other file you open
+  is unlocked into a private temporary folder that is emptied when locked notes lock again. Removing the lock turns
+  them back into normal files. Notes locked with 0.4 or 0.5 get this the next time you open them.
+- **Changing the password** on one device: other devices then ask for the new one. Older versions in a note's
+  history keep the password they were saved with (Notter asks for it if you open one).
+- **Older Notter versions** (0.5 and before) can't open notes locked or edited with 0.6 (they ask you to update);
+  nothing is lost. Update every device that should open locked notes.
+- If a locked note's lock is removed on another device while you're typing in it, your text is saved as a new locked
+  note instead (never as plain text). A sync conflict with a locked note never leaves a readable copy on other devices.
 
 ### AI connection (optional add-on)
 **Settings → AI → Install** downloads a small add-on (about 3 MB, checked against the app's signing key), then

@@ -264,7 +264,11 @@ pub struct KdfParams {
 
 impl KdfParams {
     /// 19 MiB, 2 passes, 1 lane (OWASP's recommended minimum for Argon2id):
-    /// well under a second even on an older phone.
+    /// well under a second even on an older phone. (Measured in the app's
+    /// release build on a desktop: about 45 ms; 64 MiB × 3 passes takes about
+    /// 220 ms there, which on a mid-range phone would come close to 1–2 s.
+    /// A key made on one device is used on all of them, so the slowest one
+    /// decides. [`KdfParams::MAX`] leaves room to raise this later.)
     pub const DEFAULT: KdfParams = KdfParams {
         m_cost: 19_456,
         t_cost: 2,
