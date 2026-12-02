@@ -103,15 +103,27 @@ fn rel_name(base: &Path, path: &Path) -> String {
 }
 
 /// A folder path from the app ("Work/Projects"), checked to be a real folder
-/// inside the notes folder.
+/// inside the notes folder: no `..`, hidden or Windows drive parts ("C:"
+/// would be the drive's current folder), and not a link to a folder elsewhere.
 fn checked_folder(root: &Path, folder: &str) -> Result<PathBuf> {
     let parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
-    if parts.is_empty() || parts.iter().any(|p| p.starts_with('.') || p.contains('\\')) {
+    if parts.is_empty()
+        || parts
+            .iter()
+            .any(|p| p.starts_with('.') || p.contains(['\\', ':', '\0']))
+    {
         return Err(Error::Invalid("That isn't a folder in your notes.".into()));
     }
     let dir = parts.iter().fold(root.to_path_buf(), |d, p| d.join(p));
     if !dir.is_dir() {
         return Err(Error::NotFound(format!("Folder \"{folder}\"")));
+    }
+    let inside = match (dir.canonicalize(), root.canonicalize()) {
+        (Ok(d), Ok(r)) => d.starts_with(&r) && d != r,
+        _ => false,
+    };
+    if !inside {
+        return Err(Error::Invalid("That isn't a folder in your notes.".into()));
     }
     Ok(dir)
 }
@@ -154,7 +166,7 @@ fn add_linked_attachments(root: &Path, lift: usize, entries: &mut Vec<ZipEntry>)
         if lift > 0 {
             e.relink = Some((in_zip + lift, in_zip));
         }
-        let Ok(body) = fs::read_to_string(src) else {
+        let Ok(body) = crate::library::read_note_text(src) else {
             continue;
         };
         let note_dir = rel_name(root, src.parent().unwrap_or(root));
@@ -167,11 +179,17 @@ fn add_linked_attachments(root: &Path, lift: usize, entries: &mut Vec<ZipEntry>)
             }
         }
     }
+    // Only files really inside the notes folder: a link in `_attachments`
+    // could otherwise pull any file on the computer into the zip.
+    let Ok(real_root) = root.canonicalize() else {
+        return;
+    };
     let files: Vec<ZipEntry> = linked
         .into_iter()
         .filter_map(|target| {
             let path = target.split('/').fold(root.to_path_buf(), |d, p| d.join(p));
-            path.is_file().then(|| file_entry(target, path))
+            let real = path.canonicalize().ok()?;
+            (real.starts_with(&real_root) && real.is_file()).then(|| file_entry(target, real))
         })
         .collect();
     if !files.is_empty() {

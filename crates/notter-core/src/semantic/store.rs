@@ -83,9 +83,12 @@ impl VectorIndex {
         if dim == 0 {
             return Err(Error::Invalid("vector size can't be 0".into()));
         }
+        // secure_delete: the vectors of a note that got locked (they hint at
+        // what it says) are overwritten with zeros when removed.
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;
+             PRAGMA secure_delete=ON;
              CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
         let get = |k: &str| -> Result<Option<String>> {

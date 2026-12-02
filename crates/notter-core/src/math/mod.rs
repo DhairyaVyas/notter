@@ -61,6 +61,11 @@ const MAX_EXPR_CHARS: usize = 256;
 /// (..." takes ~50 ms at depth 5 and seconds at depth 8, release build). At
 /// depth 4 the worst case found is ~20 ms within [`MAX_EXPR_CHARS`].
 const MAX_PAREN_DEPTH: usize = 4;
+/// Nesting limit for the expression as rewritten for fend: every "+ N%" term
+/// wraps what came before in another pair of parentheses ("1+1%+1%+…" of 256
+/// characters would be about 85 levels deep). Leaves room for a depth-4 line
+/// with twelve percentages.
+const MAX_PREPARED_DEPTH: usize = 16;
 /// Stack for the evaluation thread. Only reserved address space; pages are
 /// committed when used. Generous so that debug builds are safe as well.
 const EVAL_STACK_SIZE: usize = 64 * 1024 * 1024;
@@ -160,7 +165,9 @@ impl MathEngine {
                 continue;
             }
             let prepared = preprocess::prepare(parsed.expr, &vars, codes);
-            if !prepared.plausible {
+            // Rewriting adds parentheses ("80 + 15%" is "(80) * (1 + 0.15)"),
+            // so the depth is checked again on what fend will parse.
+            if !prepared.plausible || preprocess::paren_depth(&prepared.text) > MAX_PREPARED_DEPTH {
                 continue;
             }
             let target = parsed.name.map(|name| (name, vars.id_for(name)));

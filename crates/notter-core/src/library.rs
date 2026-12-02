@@ -245,6 +245,58 @@ fn index_text(root: &Path, path: &str, fm: &FrontMatter, body: &str) -> (String,
     }
 }
 
+/// The error for a note file over [`MAX_NOTE_BYTES`].
+pub(crate) fn too_big() -> Error {
+    Error::Invalid(
+        "This note is bigger than 10 MB, so Notter doesn't open or change it. Open it with another app."
+            .into(),
+    )
+}
+
+/// Opens `path` only if it is a regular file (not a symbolic link or anything
+/// else), returning the open file and its metadata. On Linux, macOS and
+/// Android the file opened is checked to be the one looked at, so a link
+/// swapped in between can't be followed.
+pub(crate) fn open_regular(path: &Path) -> std::io::Result<(fs::File, fs::Metadata)> {
+    let not_regular =
+        || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file");
+    let before = fs::symlink_metadata(path)?;
+    if !before.file_type().is_file() {
+        return Err(not_regular());
+    }
+    let file = fs::File::open(path)?;
+    let md = file.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (md.dev(), md.ino()) != (before.dev(), before.ino()) {
+            return Err(not_regular());
+        }
+    }
+    if !md.is_file() {
+        return Err(not_regular());
+    }
+    Ok((file, md))
+}
+
+/// Reads a note file, refusing one bigger than [`MAX_NOTE_BYTES`] (it isn't a
+/// note, and reading it whole could use up the memory).
+pub(crate) fn read_note_text(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let file = fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    if len > MAX_NOTE_BYTES {
+        return Err(too_big());
+    }
+    let mut text = String::with_capacity(len as usize);
+    file.take(MAX_NOTE_BYTES + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_NOTE_BYTES {
+        // It grew while being read.
+        return Err(too_big());
+    }
+    Ok(text)
+}
+
 /// Writes a file atomically (temp file + rename), retrying briefly if another
 /// program (antivirus, indexer) has it locked.
 pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -452,17 +504,26 @@ fn copy_title(body: &str) -> String {
     format!("{}{line} (copy){}", &body[..line_start], &body[line_end..])
 }
 
-/// Reads one note file (stat taken from the open file, so it matches the text).
-fn read_note_file(root: &Path, rel: String) -> Option<ScannedFile> {
+/// Reads one note file at `path`, which must be a regular file (never a link)
+/// of at most [`MAX_NOTE_BYTES`] and valid UTF-8 (otherwise it isn't a note we
+/// can edit safely). The stat is taken from the open file, so it matches the text.
+fn read_regular_note(path: &Path) -> Option<(String, fs::Metadata)> {
     use std::io::Read;
-    let mut file = fs::File::open(root.join(&rel)).ok()?;
-    let md = file.metadata().ok()?;
-    if !md.is_file() || md.len() > MAX_NOTE_BYTES {
+    let (file, md) = open_regular(path).ok()?;
+    if md.len() > MAX_NOTE_BYTES {
         return None;
     }
     let mut text = String::with_capacity(md.len() as usize);
-    // Not valid UTF-8 -> not a note we can edit safely; skip it.
-    file.read_to_string(&mut text).ok()?;
+    file.take(MAX_NOTE_BYTES + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() as u64 <= MAX_NOTE_BYTES).then_some((text, md))
+}
+
+/// Reads one note file for a scan. The scan only lists regular files, but one
+/// could have been swapped for a link since: links are never followed.
+fn read_note_file(root: &Path, rel: String) -> Option<ScannedFile> {
+    let (text, md) = read_regular_note(&root.join(&rel))?;
     Some(ScannedFile {
         path: rel,
         mtime: mtime_ms(&md),
@@ -548,29 +609,52 @@ pub fn scan_paths(root: &Path, paths: &[PathBuf], known: &StatSnapshot) -> Optio
         let is_md = name
             .rsplit_once('.')
             .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("md"));
-        match fs::metadata(abs) {
+        // Links are never followed (the full scan doesn't follow them either):
+        // a link named like a note could point anywhere, such as at a file
+        // with passwords, which would then be indexed, rewritten and synced.
+        match fs::symlink_metadata(abs) {
             Ok(md) if md.is_dir() => return None,
             Ok(md) if md.is_file() && is_md => {
                 if in_trash && parts.len() != 2 {
                     continue;
                 }
                 if md.len() > MAX_NOTE_BYTES {
+                    // Too big to be a note now: forget it, as a full scan
+                    // does, rather than keep showing its old text.
+                    if known.contains_key(&rel) {
+                        result.missing.as_mut().expect("partial").insert(rel);
+                    }
                     continue;
                 }
-                let stat = (mtime_ms(&md), md.len());
-                if known.get(&rel) == Some(&stat) {
+                if known.get(&rel) == Some(&(mtime_ms(&md), md.len())) {
                     continue;
                 }
-                if let Ok(text) = fs::read_to_string(abs) {
-                    result.files.push(ScannedFile {
+                match read_regular_note(abs) {
+                    Some((text, md)) => result.files.push(ScannedFile {
                         path: rel,
-                        mtime: stat.0,
-                        size: stat.1,
+                        mtime: mtime_ms(&md),
+                        size: md.len(),
                         text,
-                    });
+                    }),
+                    None => {
+                        // Gone, grown past the limit or replaced by a link since
+                        // it was looked at. (Not valid UTF-8: not a note we can
+                        // edit safely, so it is left as it was.)
+                        let gone = fs::symlink_metadata(abs)
+                            .map_or(true, |md| !md.is_file() || md.len() > MAX_NOTE_BYTES);
+                        if gone && known.contains_key(&rel) {
+                            result.missing.as_mut().expect("partial").insert(rel);
+                        }
+                    }
                 }
             }
-            Ok(_) => {}
+            Ok(_) => {
+                // A link (or something else that isn't a regular file) where a
+                // note was: the note is gone as far as Notter is concerned.
+                if is_md && known.contains_key(&rel) {
+                    result.missing.as_mut().expect("partial").insert(rel);
+                }
+            }
             Err(_) => {
                 if is_md {
                     result.missing.as_mut().expect("partial").insert(rel);
@@ -720,7 +804,7 @@ impl Library {
     /// Reads a note for the editor.
     pub fn read(&self, id: &str) -> Result<NoteDoc> {
         let meta = self.meta(id)?.clone();
-        let text = fs::read_to_string(self.abs(&meta.path))?;
+        let text = read_note_text(&self.abs(&meta.path))?;
         let parsed = note::parse(&text);
         Ok(NoteDoc {
             dir: self.abs(dir_of(&meta.path)).to_string_lossy().into_owned(),
@@ -732,7 +816,7 @@ impl Library {
     /// The whole file text (front matter + body), e.g. for sync.
     pub fn read_raw(&self, id: &str) -> Result<String> {
         let meta = self.meta(id)?;
-        Ok(fs::read_to_string(self.abs(&meta.path))?)
+        read_note_text(&self.abs(&meta.path))
     }
 
     // -- scanning ------------------------------------------------------------
@@ -887,8 +971,9 @@ impl Library {
             let abs = self.abs(&f.path);
             // Only rewrite if the file is still exactly what we read; otherwise
             // something else just changed it and a later scan will pick that up.
-            let unchanged_since_read = fs::metadata(&abs)
-                .map(|md| (mtime_ms(&md), md.len()) == (f.mtime, f.size))
+            // (Never through a link: that would replace the link with a file.)
+            let unchanged_since_read = fs::symlink_metadata(&abs)
+                .map(|md| md.is_file() && (mtime_ms(&md), md.len()) == (f.mtime, f.size))
                 .unwrap_or(false);
             if !unchanged_since_read {
                 claimed.remove(&id);
@@ -948,7 +1033,7 @@ impl Library {
                     continue;
                 };
                 // Changed since it was indexed: the next scan indexes it anyway.
-                let Ok(text) = fs::read_to_string(self.abs(&meta.path)) else {
+                let Ok(text) = read_note_text(&self.abs(&meta.path)) else {
                     continue;
                 };
                 if content_hash(&text) != meta.hash {
@@ -1026,6 +1111,16 @@ impl Library {
         text: &str,
     ) -> Result<NoteMeta> {
         let abs = self.abs(path);
+        // Bigger files aren't notes (scans skip them): never write one, and
+        // never replace one (it was never read, so its text would be lost).
+        if text.len() as u64 > MAX_NOTE_BYTES {
+            return Err(Error::Invalid(
+                "This note is too big to save: notes can be up to 10 MB.".into(),
+            ));
+        }
+        if fs::symlink_metadata(&abs).is_ok_and(|md| md.len() > MAX_NOTE_BYTES) {
+            return Err(too_big());
+        }
         atomic_write(&abs, text.as_bytes())?;
         let md = fs::metadata(&abs)?;
         let meta = self.build_meta(id, path, fm, body, text, mtime_ms(&md), md.len());
@@ -1038,13 +1133,41 @@ impl Library {
         Ok(meta)
     }
 
-    /// Is `rel` already used by a file (case-insensitively), other than
-    /// `except`? `notes`: the paths of all notes, lowercased.
+    /// Is `rel` already used by a file (case-insensitively, as on Windows and
+    /// macOS), other than the note's own file `except`? `notes`: the paths of
+    /// all notes, lowercased.
     fn path_taken(&self, rel: &str, except: Option<&str>, notes: &HashSet<String>) -> bool {
-        if except.is_some_and(|e| e.eq_ignore_ascii_case(rel)) {
+        match except {
+            Some(e) if e == rel => false,
+            // Only the case changes ("todo" -> "Todo"): free unless another note
+            // has that name, or another file has exactly that name (a
+            // case-sensitive drive can hold both "todo.md" and "Todo.md").
+            Some(e) if e.to_lowercase() == rel.to_lowercase() => {
+                let lower = rel.to_lowercase();
+                self.notes
+                    .values()
+                    .any(|m| m.path != e && m.path.to_lowercase() == lower)
+                    || self.exact_name_exists(rel)
+            }
+            _ => notes.contains(&rel.to_lowercase()) || fs::symlink_metadata(self.abs(rel)).is_ok(),
+        }
+    }
+
+    /// Is there a file or folder named exactly `rel` (same case)? On a
+    /// case-insensitive drive, looking up "Todo.md" also finds "todo.md", so
+    /// this compares with the names actually in the folder.
+    fn exact_name_exists(&self, rel: &str) -> bool {
+        let abs = self.abs(rel);
+        if fs::symlink_metadata(&abs).is_err() {
             return false;
         }
-        notes.contains(&rel.to_lowercase()) || self.abs(rel).exists()
+        let (Some(dir), Some(name)) = (abs.parent(), abs.file_name()) else {
+            return true;
+        };
+        match fs::read_dir(dir) {
+            Ok(entries) => entries.flatten().any(|e| e.file_name() == name),
+            Err(_) => true,
+        }
     }
 
     /// Chooses the file path for a note with `title` in `dir`, keeping the
@@ -1067,10 +1190,25 @@ impl Library {
         join(dir, &name)
     }
 
+    /// Renames a note's file. Never replaces another file: when `to` was taken
+    /// in the meantime (or a case-sensitive drive has a file with that exact
+    /// name), it fails instead.
     pub(crate) fn move_file(&self, from: &str, to: &str) -> Result<()> {
-        if from != to {
-            rename_with_retry(&self.abs(from), &self.abs(to))?;
+        if from == to {
+            return Ok(());
         }
+        let taken = if from.to_lowercase() == to.to_lowercase() {
+            self.exact_name_exists(to)
+        } else {
+            fs::symlink_metadata(self.abs(to)).is_ok()
+        };
+        if taken {
+            return Err(Error::Invalid(format!(
+                "Couldn't rename the note's file: \u{201c}{}\u{201d} is already there.",
+                file_name_of(to)
+            )));
+        }
+        rename_with_retry(&self.abs(from), &self.abs(to))?;
         Ok(())
     }
 
@@ -1091,37 +1229,49 @@ impl Library {
         Ok(())
     }
 
-    /// Reads and parses the note's file, or rebuilds front matter from the index if it vanished.
-    fn load_parsed(&self, meta: &NoteMeta) -> note::ParsedNote {
-        match fs::read_to_string(self.abs(&meta.path)) {
-            Ok(text) => note::parse(&text),
-            Err(_) => note::ParsedNote {
-                fm: FrontMatter {
-                    id: Some(meta.id.clone()),
-                    created: Some(meta.created),
-                    updated: Some(meta.updated),
-                    pinned: meta.pinned,
-                    deleted: meta.deleted,
-                    folder: meta.deleted.map(|_| meta.folder.clone()),
-                    math: meta.math,
-                    locked: false,
-                    extra: Vec::new(),
-                },
-                has_front_matter: true,
-                lead: String::new(),
-                body: String::new(),
+    /// An empty note with the front matter rebuilt from the index (its file vanished).
+    fn rebuilt(meta: &NoteMeta) -> note::ParsedNote {
+        note::ParsedNote {
+            fm: FrontMatter {
+                id: Some(meta.id.clone()),
+                created: Some(meta.created),
+                updated: Some(meta.updated),
+                pinned: meta.pinned,
+                deleted: meta.deleted,
+                folder: meta.deleted.map(|_| meta.folder.clone()),
+                math: meta.math,
+                locked: false,
+                extra: Vec::new(),
             },
+            has_front_matter: true,
+            lead: String::new(),
+            body: String::new(),
         }
     }
 
-    /// [`Library::load_parsed`], plus the file text (`None` if the file vanished).
+    /// Reads and parses the note's file, or rebuilds front matter from the
+    /// index if it vanished. Fails when the file is there but can't be read
+    /// (for example it grew past 10 MB): writing the rebuilt note would lose its text.
+    fn load_parsed(&self, meta: &NoteMeta) -> Result<note::ParsedNote> {
+        match read_note_text(&self.abs(&meta.path)) {
+            Ok(text) => Ok(note::parse(&text)),
+            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok(Self::rebuilt(meta))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The note's file text and its parts (`None` and the front matter rebuilt
+    /// from the index if the file vanished or can't be read; a file over 10 MB
+    /// is never read, and [`Library::write_text`] then refuses to replace it).
     pub(crate) fn load_with_text(&self, meta: &NoteMeta) -> (Option<String>, note::ParsedNote) {
-        match fs::read_to_string(self.abs(&meta.path)) {
+        match read_note_text(&self.abs(&meta.path)) {
             Ok(text) => {
                 let parsed = note::parse(&text);
                 (Some(text), parsed)
             }
-            Err(_) => (None, self.load_parsed(meta)),
+            Err(_) => (None, Self::rebuilt(meta)),
         }
     }
 
@@ -1150,7 +1300,7 @@ impl Library {
                 "Restore the note before duplicating it.".into(),
             ));
         }
-        let parsed = self.load_parsed(&meta);
+        let parsed = self.load_parsed(&meta)?;
         let body = copy_title(&parsed.body);
         let now = now_secs_ms();
         let new_id = ulid::Ulid::generate().to_string();
@@ -1215,7 +1365,7 @@ impl Library {
         f: impl FnOnce(&mut FrontMatter),
     ) -> Result<NoteMeta> {
         let meta = self.meta(id)?.clone();
-        let parsed = self.load_parsed(&meta);
+        let parsed = self.load_parsed(&meta)?;
         let mut fm = parsed.fm;
         fm.id = Some(id.to_string());
         f(&mut fm);
@@ -1253,7 +1403,7 @@ impl Library {
         dir: &str,
         f: impl FnOnce(&mut FrontMatter),
     ) -> Result<NoteMeta> {
-        let parsed = self.load_parsed(meta);
+        let parsed = self.load_parsed(meta)?;
         let mut fm = parsed.fm;
         fm.id = Some(meta.id.clone());
         f(&mut fm);
@@ -1444,8 +1594,8 @@ impl Library {
                     folder: new_folder,
                     ..m.clone()
                 };
-                if depth_change {
-                    let parsed = self.load_parsed(&moved);
+                // (A file that can't be read keeps its links as they are.)
+                if depth_change && let Ok(parsed) = self.load_parsed(&moved) {
                     let body = rewrite_attachment_links(
                         &parsed.body,
                         depth(&m.folder),
@@ -1597,7 +1747,7 @@ impl Library {
         let cur_path = current.as_ref().map(|m| m.path.as_str());
         if let Some(cur) = cur_path {
             // Sync is about to replace this text: keep it in history.
-            let old = fs::read_to_string(self.abs(cur)).ok();
+            let old = read_note_text(&self.abs(cur)).ok();
             self.history_before(&id, cur, old.as_deref(), Some(text), Reason::Sync);
         }
         let path = self.choose_path(&dir, &title, cur_path);
@@ -1816,21 +1966,7 @@ fn inside_part(part: &str) -> std::borrow::Cow<'_, str> {
 
 /// An attachment name from sync or the app: a plain file name in `_attachments`.
 fn safe_attachment_name(name: &str) -> Result<String> {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end()
-        .to_ascii_uppercase();
-    let device = matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-        && stem.chars().count() == 4
-        && stem
-            .chars()
-            .last()
-            .is_some_and(|c| c.is_ascii_digit() || "¹²³".contains(c)));
+    let device = crate::names::is_windows_device_name(name);
     // On Windows a ":" makes a drive ("C:evil.dll" is written outside the notes
     // folder) or a hidden stream, and names like "nul" are devices.
     let windows_ok =
@@ -1848,16 +1984,27 @@ fn safe_attachment_name(name: &str) -> Result<String> {
     }
 }
 
-/// Removes `dir` and its subfolders if they contain no files.
+/// A real folder: not a symbolic link or (Windows) a junction to somewhere else.
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|md| md.is_dir() && !md.file_type().is_symlink())
+}
+
+/// Removes `dir` and its subfolders if they contain no files. Never follows a
+/// link (symbolic link, Windows junction) to another folder: a link counts as
+/// a file, so the folder holding it stays.
 fn remove_empty_dirs(dir: &Path) -> bool {
+    if !is_real_dir(dir) {
+        return false;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
     };
     let mut empty = true;
     for e in entries.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            empty &= remove_empty_dirs(&p);
+        // `file_type` doesn't follow links (a junction is a link on Windows).
+        let real_dir = e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink());
+        if real_dir {
+            empty &= remove_empty_dirs(&e.path());
         } else {
             empty = false;
         }

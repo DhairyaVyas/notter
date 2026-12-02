@@ -203,10 +203,12 @@ impl WordPiece {
         let first_max = first.keys().map(|k| k.len()).max().unwrap_or(0);
         let cont_max = cont.keys().map(|k| k.len()).max().unwrap_or(0);
 
+        // Only added tokens with an id inside the vocabulary: the model has a
+        // vector for those ids (checked when it loads), not for any others.
         let mut added: Vec<(Box<str>, u32)> = tj
             .added_tokens
             .into_iter()
-            .filter(|t| !t.content.is_empty())
+            .filter(|t| !t.content.is_empty() && (t.id as usize) < vocab_len)
             .map(|t| (t.content.into_boxed_str(), t.id))
             .collect();
         added.sort_by_key(|(t, _)| std::cmp::Reverse(t.len()));
@@ -564,6 +566,23 @@ pub(crate) mod tests {
         assert_eq!(ids(&t, "the[MASK]cafe [UNK]"), vec![11, 4, 12, 1]);
         // Matching is case-sensitive: "[mask]" is "[", "mask", "]" (all unknown here).
         assert_eq!(ids(&t, "[mask]"), vec![1, 1, 1]);
+    }
+
+    #[test]
+    fn added_tokens_outside_the_vocabulary_are_ignored() {
+        // "[MASK]" claims id 4000000000, far past the 35 pieces: the model has no
+        // vector for it, so it must never come out of the tokenizer.
+        let json = tiny_tokenizer_json()
+            .replace("\"id\": 4, \"content\"", "\"id\": 4000000000, \"content\"");
+        let t = WordPiece::from_json(json.as_bytes()).unwrap();
+        let out = ids(&t, "the[MASK]cafe");
+        assert!(
+            out.iter().all(|&id| (id as usize) < t.vocab_len()),
+            "{out:?}"
+        );
+        assert_eq!(out, vec![11, 1, 1, 1, 12]);
+        // In range, it still works.
+        assert_eq!(ids(&tok(), "the[MASK]cafe"), vec![11, 4, 12]);
     }
 
     #[test]

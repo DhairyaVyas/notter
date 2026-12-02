@@ -129,9 +129,15 @@ impl<R: Read + Seek> SafeTensors<R> {
     fn read_raw(&mut self, name: &str, elem: usize, mut f: impl FnMut(&[u8])) -> Result<()> {
         let info = &self.tensors[name];
         let [start, end] = info.data_offsets;
-        let count: usize = info.shape.iter().product();
-        let expected = (count as u64).checked_mul(elem as u64);
-        if start > end || Some(end - start) != expected || self.base + end > self.len {
+        // Checked: a crafted header could make these overflow (wrapping around
+        // in release builds, a panic in debug builds).
+        let expected = info
+            .shape
+            .iter()
+            .try_fold(1u64, |n, &d| n.checked_mul(d as u64))
+            .and_then(|count| count.checked_mul(elem as u64));
+        let fits = self.base.checked_add(end).is_some_and(|e| e <= self.len);
+        if start > end || Some(end - start) != expected || !fits {
             return Err(bad(format!("{name}: size doesn't match its shape")));
         }
         self.reader.seek(SeekFrom::Start(self.base + start))?;
@@ -245,5 +251,37 @@ pub(crate) mod tests {
         let file = write(&[("a", "F32", vec![2, 2], f32_bytes(&[1.0, 2.0, 3.0]))]);
         let mut st = SafeTensors::open(Cursor::new(file)).unwrap();
         assert!(st.read_f32("a").is_err());
+    }
+
+    /// A file with a hand-made header (any numbers) and `data` after it.
+    fn raw(header: serde_json::Value, data: &[u8]) -> Vec<u8> {
+        let header = serde_json::to_vec(&header).unwrap();
+        let mut out = (header.len() as u64).to_le_bytes().to_vec();
+        out.extend_from_slice(&header);
+        out.extend_from_slice(data);
+        out
+    }
+
+    #[test]
+    fn rejects_headers_whose_numbers_overflow() {
+        let data = f32_bytes(&[1.0, 2.0, 3.0, 4.0]);
+        let cases = [
+            // The element count overflows (it would wrap to a small number).
+            serde_json::json!({"a": {"dtype": "F32", "shape": [u64::MAX, 2, 2], "data_offsets": [0, 16]}}),
+            serde_json::json!({"a": {"dtype": "F32", "shape": [1u64 << 62, 4], "data_offsets": [0, 16]}}),
+            // Count * element size overflows.
+            serde_json::json!({"a": {"dtype": "F64", "shape": [1u64 << 61], "data_offsets": [0, 16]}}),
+            // The data's end overflows when added to the header size.
+            serde_json::json!({"a": {"dtype": "F32", "shape": [4], "data_offsets": [u64::MAX - 15, u64::MAX]}}),
+        ];
+        for header in cases {
+            let mut st = SafeTensors::open(Cursor::new(raw(header.clone(), &data))).unwrap();
+            assert!(st.read_f32("a").is_err(), "{header}");
+        }
+        // The same header with sane numbers reads fine.
+        let ok =
+            serde_json::json!({"a": {"dtype": "F32", "shape": [2, 2], "data_offsets": [0, 16]}});
+        let mut st = SafeTensors::open(Cursor::new(raw(ok, &data))).unwrap();
+        assert_eq!(st.read_f32("a").unwrap(), vec![1.0, 2.0, 3.0, 4.0]);
     }
 }
