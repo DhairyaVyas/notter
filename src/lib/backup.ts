@@ -28,26 +28,23 @@ let busy = false
 
 async function makeZip(name: string, folder: string | undefined, verb: string, done: (r: ZipSummary) => string): Promise<void> {
   if (busy) return store.notify('Still making the last zip file…')
-  const android = store.info?.platform === 'android'
-  let path: string | null = null
-  try {
-    if (isTauri && !android) {
-      const { save } = await import('@tauri-apps/plugin-dialog')
-      path = await save({ defaultPath: `${name}.zip`, filters: [{ name: 'Zip', extensions: ['zip'] }] })
-      if (!path) return
-    }
-  } catch (e) {
-    return store.showError(e)
-  }
+  // On a computer the app asks where to save the zip (its own save dialog:
+  // this page never names a path); on Android it goes to the share sheet.
+  const share = !isTauri || store.info?.platform === 'android'
   busy = true
   let unlisten: (() => void) | undefined
   try {
     await store.flushEditor?.()
-    store.notify(`${verb}…`)
+    if (share) store.notify(`${verb}…`)
+    let started = share
     unlisten = await listen<ZipProgress>('backup-progress', (p) => {
+      // The first progress comes once a place was chosen.
+      if (!started) store.notify(`${verb}…`)
+      started = true
       if (p.total >= 20 && p.done < p.total) store.notify(`${verb}… ${Math.floor((100 * p.done) / p.total)}%`)
     })
-    const r = path ? await api.exportZip(path, folder) : await api.exportZipShare(name, folder)
+    const r = share ? await api.exportZipShare(name, folder) : await api.exportZip(name, folder)
+    if (!r) return // cancelled in the save dialog
     store.notify(done(r))
   } catch (e) {
     store.showError(e)

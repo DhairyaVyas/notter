@@ -122,21 +122,132 @@ pub async fn frontend_ready(app: AppHandle, window: tauri::WebviewWindow) -> Cmd
     Ok(elapsed)
 }
 
+// ---- choosing files and folders ---------------------------------------------------
+//
+// Paths never come from the page: Rust shows the system's file or folder picker
+// and uses what the user picked there. A page that was tricked into running
+// someone else's script can then at most open a picker, not name a folder.
+
+/// Desktop: the system's folder picker, attached to `window`. `None` if cancelled.
+#[cfg(desktop)]
+async fn ask_folder(
+    window: &tauri::WebviewWindow,
+    title: &str,
+    start: Option<PathBuf>,
+) -> CmdResult<Option<PathBuf>> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    {
+        let dialog = window.dialog().file().set_title(title);
+        // Attached to the window (as the page's own dialogs were) where that works.
+        #[cfg(any(windows, target_os = "macos"))]
+        let dialog = dialog.set_parent(window);
+        let mut dialog = dialog;
+        if let Some(dir) = start.filter(|d| d.is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog.pick_folder(move |p| {
+            let _ = tx.send(p);
+        });
+    }
+    let picked = rx.await.map_err(err)?;
+    picked.map(|p| p.into_path().map_err(err)).transpose()
+}
+
+/// Desktop: the system's save dialog for a file named `file_name`. `None` if cancelled.
+#[cfg(desktop)]
+async fn ask_save(
+    window: &tauri::WebviewWindow,
+    file_name: &str,
+    kind: &str,
+    ext: &str,
+) -> CmdResult<Option<PathBuf>> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    {
+        let dialog = window
+            .dialog()
+            .file()
+            .set_file_name(file_name)
+            .add_filter(kind, &[ext]);
+        #[cfg(any(windows, target_os = "macos"))]
+        let dialog = dialog.set_parent(window);
+        dialog.save_file(move |p| {
+            let _ = tx.send(p);
+        });
+    }
+    let picked = rx.await.map_err(err)?;
+    picked.map(|p| p.into_path().map_err(err)).transpose()
+}
+
+/// "Change…" (Settings, first start): the user chooses the notes folder in
+/// the system's folder picker. Remembered for `set_notes_folder`, and
+/// returned so the page can show it; `None` if cancelled.
+#[tauri::command]
+pub async fn pick_notes_folder(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Option<String>> {
+    #[cfg(desktop)]
+    {
+        let start = state
+            .settings()
+            .notes_folder
+            .map(PathBuf::from)
+            .unwrap_or_else(|| default_notes_folder(&app));
+        // The suggested folder may not exist yet: start in its parent then.
+        let start = if start.is_dir() {
+            start
+        } else {
+            start.parent().map(PathBuf::from).unwrap_or(start)
+        };
+        let picked = ask_folder(&window, "Choose the Notes Folder", Some(start)).await?;
+        *state.picked_folder.lock().map_err(err)? = picked.clone();
+        Ok(picked.map(|p| p.to_string_lossy().into_owned()))
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, window, state);
+        Err("The notes folder can't be changed on this device.".into())
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderOpened {
+    #[serde(flatten)]
+    snapshot: Snapshot,
+    notes_folder: String,
+    /// Pictures in it show only after a restart (it was open before in this
+    /// session; see `AppState::allow_pictures`).
+    pictures_after_restart: bool,
+}
+
+/// Opens the notes folder the user just picked (`pick_notes_folder`), or, when
+/// no notes folder is open yet and none was picked (first start, Android), the
+/// suggested one.
 #[tauri::command]
 pub async fn set_notes_folder(
     app: AppHandle,
     state: State<'_, AppState>,
-    path: String,
-) -> CmdResult<Snapshot> {
-    let folder = PathBuf::from(path.trim());
-    if folder.as_os_str().is_empty() {
-        return Err("Please choose a folder.".into());
-    }
-    state.open_library(&app, &folder)?;
+) -> CmdResult<FolderOpened> {
+    let picked = state.picked_folder.lock().map_err(err)?.take();
+    let folder = match picked {
+        Some(p) => p,
+        None if !state.has_library() => default_notes_folder(&app),
+        None => return Err("Please choose a folder.".into()),
+    };
+    let pictures = state.open_library(&app, &folder)?;
+    let notes_folder = folder.to_string_lossy().into_owned();
     let mut s = state.settings();
-    s.notes_folder = Some(folder.to_string_lossy().into_owned());
+    s.notes_folder = Some(notes_folder.clone());
     state.set_settings(s)?;
-    snapshot(&state)
+    Ok(FolderOpened {
+        snapshot: snapshot(&state)?,
+        notes_folder,
+        pictures_after_restart: !pictures,
+    })
 }
 
 #[tauri::command]
@@ -395,24 +506,62 @@ async fn write_zip(
     .map_err(err)
 }
 
-/// "Back Up All Notes…" (no `folder`) and "Export Folder as Zip…": writes the
-/// .zip file chosen in the save dialog.
+/// "Back Up All Notes…" (no `folder`) and "Export Folder as Zip…" (desktop):
+/// asks where to save the .zip (suggesting `name`.zip), then writes it.
+/// `None` if the user cancelled.
 #[tauri::command]
 pub async fn export_zip(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
-    path: String,
+    name: String,
     folder: Option<String>,
-) -> CmdResult<notter_core::archive::ZipSummary> {
-    write_zip(&app, &state, folder, PathBuf::from(path)).await
+) -> CmdResult<Option<notter_core::archive::ZipSummary>> {
+    #[cfg(desktop)]
+    {
+        let name = notter_core::names::safe_name(&name);
+        let Some(dest) = ask_save(&window, &format!("{name}.zip"), "Zip", "zip").await? else {
+            return Ok(None);
+        };
+        write_zip(&app, &state, folder, dest).await.map(Some)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, window, state, name, folder);
+        Err("Use Share on this device.".into())
+    }
 }
 
-/// Copies a folder of Markdown files into the notes folder. Returns the number of notes.
+/// "Import Folder…" (desktop): asks for a folder, then copies its Markdown
+/// files (and pictures) into the notes folder. Returns the number of notes,
+/// or `None` if the user cancelled.
 #[tauri::command]
-pub async fn import_folder(state: State<'_, AppState>, path: String) -> CmdResult<usize> {
-    mutate(&state, |l| {
-        notter_core::archive::import_folder(l, std::path::Path::new(&path))
-    })
+pub async fn import_folder(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> CmdResult<Option<usize>> {
+    #[cfg(desktop)]
+    {
+        let Some(src) = ask_folder(&window, "Import a Folder of Notes", None).await? else {
+            return Ok(None);
+        };
+        mutate(&state, |l| notter_core::archive::import_folder(l, &src)).map(Some)
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (window, state);
+        Err("Only available on computers".into())
+    }
+}
+
+/// A note in its own window opens Settings in the main window (note windows
+/// can't change settings themselves). `tab`: the Settings page to show.
+#[tauri::command]
+pub async fn open_settings(app: AppHandle, tab: Option<String>) -> CmdResult<()> {
+    use tauri::Emitter;
+    #[cfg(desktop)]
+    crate::background::show_main(&app);
+    app.emit("open-settings", tab).map_err(err)
 }
 
 /// Is this the development flavour ("… Dev")? It never updates itself.

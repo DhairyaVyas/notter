@@ -287,7 +287,7 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
                 continue;
             }
             let (base, name) = f.url.rsplit_once('/').ok_or("bad model URL")?;
-            let bytes = notter_core::sync::http_get_bytes(base, name)
+            let bytes = notter_core::sync::http_get_bytes(base, name, f.size)
                 .await
                 .map_err(|e| format!("Couldn't download the smart search model: {e}"))?;
             f.verify(&bytes).map_err(|e| e.to_string())?;

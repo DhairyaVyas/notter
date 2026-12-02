@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { NOTE_FONTS, NOTE_FONT_GROUPS } from '../fonts'
-  import { api, call, pickFolder, type Settings, type Snippet, type SyncSettings } from '../api'
+  import { api, call, type Settings, type Snippet, type SyncSettings } from '../api'
   import { DATE_PRESETS, TIME_PRESETS, formatDate } from '../editor'
   import { store, type SettingsTab } from '../store.svelte'
   import AddonSettings from './AddonSettings.svelte'
@@ -87,13 +87,14 @@
   }
 
   async function changeFolder() {
-    const p = await pickFolder(s.notesFolder ?? store.defaultFolder)
-    if (!p) return
-    await store.flushEditor?.()
     try {
-      await store.chooseFolder(p)
+      // The system's folder picker, shown by the app (not this page).
+      const p = await api.pickNotesFolder()
+      if (!p) return
+      await store.flushEditor?.()
+      const later = await store.chooseFolder()
       store.selectedId = null
-      store.notify('Notes folder changed')
+      store.notify(later ? 'Notes folder changed. Its pictures show again after you restart Notter.' : 'Notes folder changed')
     } catch (e) {
       store.showError(e)
     }
@@ -144,9 +145,10 @@
       if (store.info?.platform === 'android') {
         n = await call<number>('import_folder_android')
       } else {
-        const path = await pickFolder()
-        if (!path) return
-        n = await call<number>('import_folder', { path })
+        // The app asks for the folder itself.
+        const imported = await api.importFolder()
+        if (imported === null) return
+        n = imported
       }
       store.applySnapshot(await api.listNotes())
       store.notify(`Imported ${n} note${n === 1 ? '' : 's'}`)

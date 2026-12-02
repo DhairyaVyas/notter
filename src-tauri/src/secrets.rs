@@ -44,6 +44,62 @@ fn init_store() -> bool {
     })
 }
 
+/// Writes `data` to `path` atomically (a temporary file next to it, then
+/// renamed over it), like `notter_core::library::atomic_write`. With `mode`
+/// (Linux, macOS, Android) the temporary file has those permissions from the
+/// moment it is created, so the contents are never readable by others, not
+/// even briefly. Windows: files get the folder's permissions (your profile).
+pub fn write_with_mode(path: &Path, data: &[u8], mode: Option<u32>) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let dir = path.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = dir.join(format!(".notter-{}-{nanos}.tmp", std::process::id()));
+        let result = (|| {
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(mode & 0o777)
+                .open(&tmp)?;
+            // The umask may have taken bits away; set exactly what was asked.
+            f.set_permissions(std::fs::Permissions::from_mode(mode & 0o777))?;
+            f.write_all(data)?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, path)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        return result;
+    }
+    let _ = mode;
+    notter_core::library::atomic_write(path, data)
+}
+
+/// Makes the app's data folder private to this user (Linux, macOS): it holds
+/// the settings, version history, search indexes and, without a keychain,
+/// the sync password file. Only takes rights away, never adds any.
+pub fn make_private_dir(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(md) = std::fs::metadata(dir) {
+            let mode = md.permissions().mode();
+            if mode & 0o077 != 0 {
+                let _ =
+                    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & !0o077));
+            }
+        }
+    }
+    let _ = dir;
+}
+
 pub struct Secrets {
     service: String,
     fallback: PathBuf,
@@ -73,15 +129,9 @@ impl Secrets {
 
     fn write_file(&self, map: &HashMap<String, String>) -> Result<(), String> {
         let json = serde_json::to_string(map).map_err(|e| e.to_string())?;
-        notter_core::library::atomic_write(&self.fallback, json.as_bytes())
-            .map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ =
-                std::fs::set_permissions(&self.fallback, std::fs::Permissions::from_mode(0o600));
-        }
-        Ok(())
+        // Readable only by you from the moment it exists (not made private
+        // after it was written).
+        write_with_mode(&self.fallback, json.as_bytes(), Some(0o600)).map_err(|e| e.to_string())
     }
 
     pub fn get(&self, key: &str) -> Option<String> {
@@ -117,5 +167,60 @@ impl Secrets {
         if map.remove(key).is_some() {
             let _ = self.write_file(&map);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("notter-secrets-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_files_are_private_from_the_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = temp_dir("mode");
+        let p = dir.join("secrets.json");
+        write_with_mode(&p, b"{\"k\":\"v\"}", Some(0o600)).unwrap();
+        assert_eq!(mode(&p), 0o600);
+        assert_eq!(std::fs::read(&p).unwrap(), b"{\"k\":\"v\"}");
+        // Replacing keeps it private, and no temporary file is left behind.
+        write_with_mode(&p, b"{}", Some(0o600)).unwrap();
+        assert_eq!(mode(&p), 0o600);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        // Another mode is kept exactly (the umask can't take bits away).
+        let q = dir.join("config.json");
+        write_with_mode(&q, b"{}", Some(0o664)).unwrap();
+        assert_eq!(mode(&q), 0o664);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn data_folder_becomes_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        make_private_dir(&dir);
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn without_a_mode_it_is_a_normal_atomic_write() {
+        let dir = temp_dir("plain");
+        let p = dir.join("x.json");
+        write_with_mode(&p, b"1", None).unwrap();
+        write_with_mode(&p, b"2", None).unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"2");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

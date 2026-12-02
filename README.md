@@ -85,6 +85,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Home-screen widgets: a notes list (pinned, recent or one folder) and quick buttons | 0.5 | — | — | — | ✅ |
 | Close the note: press Esc twice | 0.5 | ✅ | ✅ | ✅ | ✅ with a keyboard |
 | Safety check: links open only documents, pictures, audio and video; notes, old versions and saved web pages can't run anything | 0.5 | ✅ | ✅ | ✅ | ✅ |
+| More safety: folders and save places are picked only in Notter's own dialogs, each window can do only what it needs, shortcuts (links) inside the notes folder are never followed, notes over 10 MB are left alone, and deleted text is wiped from Notter's own files | 0.6 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -298,7 +299,8 @@ Download the file for your system from the **Releases** page of this repository.
 ### Version history
 Every note keeps earlier versions: ••• → **Version History…** shows them with a preview; **Restore** puts one back
 (and keeps today's text too). Versions are saved about every 10 minutes of editing and before sync, AI edits,
-restores and deletes, and kept for up to 90 days. Notes deleted permanently can be recovered from
+restores and deletes, and kept for up to 90 days (at most 50 MB of versions per note: for a very big note the
+oldest go first). Notes deleted permanently can be recovered from
 **Recently Deleted → Recover notes deleted permanently…**
 
 ### Quick capture
@@ -369,13 +371,16 @@ One password opens all locked notes; they lock again after 15 minutes or when yo
 open-padlock button). **A forgotten password can't be recovered.**
 
 ### AI connection (optional add-on)
-**Settings → AI → Install** downloads a small add-on (about 3 MB, checked against the app's signing key), then
+**Settings → AI → Install** downloads a small add-on (about 3 MB, checked against the app's signing key and made
+for this version of Notter), then
 **Connect to Claude** sets up the Claude desktop app. For Claude Code, copy the command shown there into a
 terminal. Claude can then search and read your notes (and, if you allow it, create and edit them, never delete).
 
 ### Where your notes are
 - **Desktop:** the folder you chose on first start (default: `Documents/Notter`).
-  Use **Settings → Show Notes Folder** to open it. You can change it anytime.
+  Use **Settings → Show Notes Folder** to open it. You can change it anytime (**Settings → General → Change…**).
+  If you go back to a folder you already used since Notter started, its pictures show again after you restart
+  Notter. A note in its own window opens Settings in the main window.
 - **Android:** inside the app's private storage. Use **Settings → General → Back Up All Notes…**
   to save or share a copy.
 
@@ -398,6 +403,8 @@ pinned: false
   width after a `|` in its description: `![Cat|300](../_attachments/cat.png)`.
 - Deleted notes are moved to the hidden `.trash` folder.
 - If another program (a text editor, an AI tool) changes or adds files, Notter notices within a second.
+- Notter never follows shortcuts (symbolic links, junctions) inside the notes folder, and leaves notes bigger than
+  10 MB alone: it doesn't show, change or sync them.
 - The search index and settings are kept separately in the app's own data folder and are rebuilt automatically.
 
 ---

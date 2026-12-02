@@ -411,6 +411,8 @@ type Args = Record<string, unknown>
 
 const attachments = new Map<string, Uint8Array>()
 let attachmentSeq = 0
+/** The folder chosen with pick_notes_folder, for set_notes_folder. */
+let mockPickedFolder: string | null = null
 
 function sampleCsv(): Uint8Array {
   const regions = ['North', 'South', 'East', 'West']
@@ -443,7 +445,17 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
     library: snapshot(),
   }),
   frontend_ready: () => undefined,
-  set_notes_folder: () => snapshot(),
+  // The folder picker is shown by Rust in the app; the browser preview asks for a path.
+  pick_notes_folder: () => {
+    mockPickedFolder = (typeof window !== 'undefined' && window.prompt?.('Folder path', '/mock/Notes')) || null
+    return mockPickedFolder
+  },
+  set_notes_folder: () => {
+    const notesFolder = mockPickedFolder ?? '/mock/Notes'
+    mockPickedFolder = null
+    return { ...snapshot(), notesFolder, picturesAfterRestart: false }
+  },
+  open_settings: () => undefined,
   update_settings: (a) => {
     mergePatch(settings as unknown as Record<string, unknown>, a.patch as Record<string, unknown>)
     // Like the Rust side: opening at sign-in needs "keep running".
@@ -737,9 +749,10 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
       })
       .sort((x, y) => y.deleted - x.deleted),
   check_for_update: () => 'Updates are checked in the installed app.',
+  // The save dialog and the folder picker are shown by Rust in the app.
   export_zip: (a) => mockZip(a.folder as string | null),
   export_zip_share: (a) => mockZip(a.folder as string | null),
-  import_folder: () => 0,
+  import_folder: () => null,
   capture_status: (): CaptureStatus => captureStatus(),
   capture_reregister: (a): CaptureStatus => ({ ...captureStatus(), ...(a.pause ? { registered: false } : {}) }),
   // In the browser the Quick Note "window" is a pop-up of the same page.

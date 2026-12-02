@@ -134,6 +134,13 @@ export interface Snapshot {
   folders: string[]
 }
 
+/** The notes folder just opened (`setNotesFolder`). */
+export interface FolderOpened extends Snapshot {
+  notesFolder: string
+  /** It was open earlier in this session: its pictures show again after Notter restarts. */
+  picturesAfterRestart: boolean
+}
+
 export interface Bootstrap {
   info: AppInfo
   settings: Settings
@@ -403,7 +410,13 @@ export async function fileUrl(path: string): Promise<string> {
 export const api = {
   bootstrap: () => call<Bootstrap>('bootstrap'),
   frontendReady: () => call<number>('frontend_ready'),
-  setNotesFolder: (path: string) => call<Snapshot>('set_notes_folder', { path }),
+  /** Desktop: the system's folder picker for the notes folder (shown by Rust: the page never
+   *  sends a path). The choice is remembered for `setNotesFolder`; null if cancelled. */
+  pickNotesFolder: () => call<string | null>('pick_notes_folder'),
+  /** Opens the folder just picked with `pickNotesFolder` (first start: the suggested one). */
+  setNotesFolder: () => call<FolderOpened>('set_notes_folder'),
+  /** A note in its own window: opens Settings (at `tab`) in the main window. */
+  openSettings: (tab?: string) => call<void>('open_settings', { tab: tab ?? null }),
   updateSettings: (patch: Partial<Settings> | Record<string, unknown>) =>
     call<Settings>('update_settings', { patch }),
   listNotes: () => call<Snapshot>('list_notes'),
@@ -444,8 +457,11 @@ export const api = {
   readAttachment: (noteId: string, href: string) =>
     call<ArrayBuffer | number[]>('read_attachment', { id: noteId, href }).then((b) => new Uint8Array(b)),
   showNotesFolder: (id?: string) => call<void>('show_notes_folder', { id }),
-  /** Writes a .zip of all notes (no `folder`) or of one folder (with its subfolders and linked attachments) at `path` (desktop). Progress: `backup-progress` events. */
-  exportZip: (path: string, folder?: string) => call<ZipSummary>('export_zip', { path, folder: folder ?? null }),
+  /** Desktop: asks where to save `name`.zip (save dialog), then writes a .zip of all notes (no `folder`)
+   *  or of one folder (with its subfolders and linked attachments). Null if cancelled. Progress: `backup-progress` events. */
+  exportZip: (name: string, folder?: string) => call<ZipSummary | null>('export_zip', { name, folder: folder ?? null }),
+  /** Desktop: asks for a folder, then copies its Markdown files into the notes. Number of notes, null if cancelled. */
+  importFolder: () => call<number | null>('import_folder'),
   /** Android: the same zip, handed to the share sheet. `name`: file name without ".zip". */
   exportZipShare: (name: string, folder?: string) => call<ZipSummary>('export_zip_share', { name, folder: folder ?? null }),
 
@@ -534,14 +550,6 @@ export const api = {
   /** After the main window was asked to close and the open note is saved: quits,
    *  or (Notter keeps running in the tray) locks the locked notes. */
   closeMainWindow: () => call<void>('close_main_window'),
-}
-
-/** Lets the user pick a folder (desktop). Returns null if cancelled. */
-export async function pickFolder(defaultPath?: string): Promise<string | null> {
-  if (!isTauri) return window.prompt('Folder path', defaultPath ?? '') || null
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const r = await open({ directory: true, multiple: false, defaultPath })
-  return typeof r === 'string' ? r : null
 }
 
 export async function openExternal(url: string): Promise<void> {

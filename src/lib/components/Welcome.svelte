@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { pickFolder } from '../api'
+  import { api } from '../api'
   import { store } from '../store.svelte'
 
   let folder = $state(store.defaultFolder)
@@ -7,15 +7,20 @@
   let error = $state<string | null>(null)
 
   async function choose() {
-    const picked = await pickFolder(folder)
-    if (picked) folder = picked
+    try {
+      // The folder picker remembers the choice for "Start Writing".
+      const picked = await api.pickNotesFolder()
+      if (picked) folder = picked
+    } catch (e) {
+      error = String(e)
+    }
   }
 
   async function start() {
     busy = true
     error = null
     try {
-      await store.chooseFolder(folder)
+      await store.chooseFolder()
     } catch (e) {
       error = String(e)
     } finally {

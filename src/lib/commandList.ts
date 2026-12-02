@@ -98,7 +98,7 @@ export function buildCommands(): Command[] {
     { id: 'all', group: 'Go', label: 'Go to All Notes', run: () => void store.selectView({ kind: 'all' }) },
     { id: 'recover', group: 'Go', label: 'Recover Notes Deleted Permanently…', keywords: 'undelete history restore', run: () => (store.history = { kind: 'deleted' }) },
     { id: 'trash', group: 'Go', label: 'Go to Recently Deleted', keywords: 'trash bin', run: () => void store.selectView({ kind: 'trash' }) },
-    { id: 'settings', group: 'Go', label: 'Settings', keys: 'Mod+,', keywords: 'preferences options', run: () => (store.settingsOpen = true) },
+    { id: 'settings', group: 'Go', label: 'Settings', keys: 'Mod+,', keywords: 'preferences options', run: () => store.openSettings() },
     // View
     { id: 'outline', group: 'View', label: s?.outlineVisible ? 'Hide Outline' : 'Show Outline', keys: 'Mod+Shift+O', keywords: 'headings index contents toc', run: () => void store.updateSettings({ outlineVisible: !s?.outlineVisible }) },
     { id: 'sidebar', group: 'View', label: s?.sidebarCollapsed ? 'Show Folders' : 'Hide Folders', keywords: 'sidebar', run: () => void store.updateSettings({ sidebarCollapsed: !s?.sidebarCollapsed }) },
@@ -159,8 +159,11 @@ export function buildCommands(): Command[] {
     ...(store.info?.canChooseFolder
       ? [
           { id: 'show-folder', group: 'App', label: 'Show Notes Folder', keywords: 'explorer finder files', run: () => void api.showNotesFolder(store.selectedId ?? undefined).catch((e) => store.showError(e)) },
-          { id: 'updates', group: 'App', label: 'Check for Updates', run: () => void call<string>('check_for_update').then((m) => store.notify(m)).catch((e) => store.showError(e)) },
         ]
+      : []),
+    // Updates are installed from the main window (a note's own window can't).
+    ...(store.info?.canChooseFolder && !store.solo
+      ? [{ id: 'updates', group: 'App', label: 'Check for Updates', run: () => void call<string>('check_for_update').then((m) => store.notify(m)).catch((e) => store.showError(e)) }]
       : []),
     { id: 'palette', group: 'App', label: 'Show All Commands and Shortcuts', keys: 'Mod+/', keywords: 'help keyboard' },
     ...slashRows(),

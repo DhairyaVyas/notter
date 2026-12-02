@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "note-windows",
+  "description": "Permissions for notes opened in their own windows (desktop): what the editor uses (the note-window set in src/window_commands.rs), not Settings, sync setup or add-on installs",
+  "windows": [
+    "note-*"
+  ],
+  "platforms": [
+    "windows",
+    "macOS",
+    "linux"
+  ],
+  "permissions": [
+    "core:default",
+    "opener:allow-open-url",
+    "opener:allow-default-urls",
+    "core:window:allow-destroy",
+    "core:window:allow-close",
+    "core:window:allow-set-title",
+    "core:webview:allow-set-webview-zoom",
+    "note-window"
+  ]
+}
