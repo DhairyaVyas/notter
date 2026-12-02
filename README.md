@@ -383,6 +383,9 @@ notes; they lock again after 15 minutes or when you close the window (or with th
   `….locked` files that no other program can open. Notter shows them only in memory; a PDF or other file you open
   is unlocked into a private temporary folder that is emptied when locked notes lock again. Removing the lock turns
   them back into normal files. Notes locked with 0.4 or 0.5 get this the next time you open them.
+  If a picture had already synced to your other devices before you locked its note, they keep their normal copy
+  until you open the locked note there once (Notter then removes it). For private pictures, lock the note first,
+  then add them.
 - **Changing the password** on one device: other devices then ask for the new one. Older versions in a note's
   history keep the password they were saved with (Notter asks for it if you open one).
 - **Older Notter versions** (0.5 and before) can't open notes locked or edited with 0.6 (they ask you to update);

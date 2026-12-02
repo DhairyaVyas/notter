@@ -50,8 +50,8 @@ export function passphraseStrength(p: string): Strength {
     return {
       level: 3,
       label: 'Strong',
-      hint: 'Strong. Keep it somewhere safe: without it the synced copy can’t be read.',
+      hint: 'Keep it somewhere safe: without it the synced copy can’t be read.',
     }
   }
-  return { level: 2, label: 'Good', hint: 'Good. Longer is even better (four or more words).' }
+  return { level: 2, label: 'Good', hint: 'Longer is even better (four or more words).' }
 }
