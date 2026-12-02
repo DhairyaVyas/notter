@@ -7,6 +7,8 @@
 //!   --create "<markdown>"             create a note
 //!   --append "<title>" "<text>"       append a line to the note with that title
 //!   --trash "<title>"                 move a note to Recently Deleted
+//!
+//! With end-to-end encryption: NOTTER_PASSPHRASE=… before the command.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -50,7 +52,8 @@ async fn main() {
         SyncConfig {
             backend,
             device_name: "CLI".into(),
-            passphrase: None,
+            // End-to-end encryption: set NOTTER_PASSPHRASE.
+            passphrase: std::env::var("NOTTER_PASSPHRASE").ok(),
         },
         state,
     )
