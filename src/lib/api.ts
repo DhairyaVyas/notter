@@ -3,6 +3,7 @@
 // the UI can be developed and tested quickly.
 
 import type { InvokeArgs, InvokeOptions } from '@tauri-apps/api/core'
+import { toBase64 } from './locked'
 
 export interface AppInfo {
   name: string
@@ -127,6 +128,8 @@ export interface NoteMeta {
 export interface NoteDoc extends NoteMeta {
   body: string
   dir: string
+  /** Locked notes: something to show when it opens (its encrypted part was made for another note). */
+  warning?: string
 }
 
 export interface Snapshot {
@@ -194,6 +197,8 @@ export interface LockStatus {
   /** Locked notes open without asking for the password. */
   unlocked: boolean
   hint: string | null
+  /** Unlocked with a password shorter than 8 characters (set before that rule): suggest changing it. */
+  shortPassword?: boolean
 }
 
 export interface Reencrypted {
@@ -378,6 +383,11 @@ function getInvoke(): Promise<Invoke> {
   return invokeImpl
 }
 
+/** Android's webview (raw request bodies don't reach the app there). */
+export function isAndroid(): boolean {
+  return /Android/i.test(globalThis.navigator?.userAgent ?? '')
+}
+
 export async function call<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
   const invoke = await getInvoke()
   return invoke<T>(cmd, args, options)
@@ -408,7 +418,9 @@ export const api = {
     call<Settings>('update_settings', { patch }),
   listNotes: () => call<Snapshot>('list_notes'),
   readNote: (id: string) => call<NoteDoc>('read_note', { id }),
-  saveNote: (id: string, body: string) => call<NoteMeta>('save_note', { id, body }),
+  /** Autosave of a note the editor opened as a plain note. If it was locked meanwhile (on another
+   *  device), the text is saved as a new locked note, which is returned (its id differs). */
+  saveNote: (id: string, body: string) => call<NoteMeta>('save_note', { id, body, locked: false }),
   createNote: (folder: string, body?: string) => call<NoteMeta>('create_note', { folder, body }),
   duplicateNote: (id: string) => call<NoteMeta>('duplicate_note', { id }),
   smartStatus: () => call<SmartStatus>('smart_status'),
@@ -438,9 +450,18 @@ export const api = {
   moveFolder: (path: string, parent: string) => call<Snapshot>('move_folder', { path, parent }),
   deleteFolder: (path: string) => call<Snapshot>('delete_folder', { path }),
   search: (query: string) => call<SearchHit[]>('search', { query }),
+  /** Saves a picture or file into `_attachments` (encrypted for a locked note) and returns the link
+   *  to put in the note. Desktop sends the raw bytes (fast); Android's webview can't, so there they go
+   *  as base64 in JSON. */
   saveAttachment: (noteId: string, bytes: Uint8Array, ext: string) =>
-    call<string>('save_attachment', bytes, { headers: { 'x-note-id': noteId, 'x-ext': ext } }),
-  /** The bytes of a file linked from note `noteId` (`href` as in the note), up to 200 MB. */
+    isAndroid()
+      ? call<string>('save_attachment', { noteId, ext, data: toBase64(bytes) })
+      : call<string>('save_attachment', bytes, { headers: { 'x-note-id': noteId, 'x-ext': ext } }),
+  /** A plain copy, for plain note `noteId`, of an encrypted file from a locked note (`href` with its
+   *  key, e.g. pasted): returns the link to use instead. Needs the session to be unlocked. */
+  unlockedFileCopy: (noteId: string, href: string) => call<string>('unlocked_file_copy', { id: noteId, href }),
+  /** The bytes of a file linked from note `noteId` (`href` as in the note), up to 200 MB. A file of a
+   *  locked note is decrypted in memory (the session must be unlocked). */
   readAttachment: (noteId: string, href: string) =>
     call<ArrayBuffer | number[]>('read_attachment', { id: noteId, href }).then((b) => new Uint8Array(b)),
   showNotesFolder: (id?: string) => call<void>('show_notes_folder', { id }),
@@ -463,6 +484,8 @@ export const api = {
    *  the error said the note uses a different password. */
   readLockedNote: (id: string, password?: string) =>
     call<NoteDoc>('read_locked_note', { id, password }),
+  /** If the note isn't locked any more (unlocked on another device meanwhile), the text goes into a
+   *  new locked note, which is returned (its id differs). */
   saveLockedNote: (id: string, body: string) => call<NoteMeta>('save_locked_note', { id, body }),
   removeNoteLock: (id: string, password?: string) =>
     call<NoteMeta>('remove_note_lock', { id, password }),

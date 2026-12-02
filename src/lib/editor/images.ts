@@ -1,5 +1,7 @@
 // Pictures in a note (also sketches, which are SVG pictures): shown through
 // `resolveImage` (the file keeps its own src), and resized by dragging.
+// `resolveImage` may answer later (a promise): pictures of locked notes are
+// decrypted in memory first.
 //
 // - Hovering or selecting a picture shows a handle at its bottom corners.
 //   Dragging one changes the width live (the height follows), between 48 px
@@ -33,7 +35,10 @@ const TAP_SLOP = 3
 
 type Side = 'left' | 'right'
 
-export const NotterImage = Image.extend<ImageOptions & { resolveImage: (src: string) => string }>({
+/** The address to show a picture from: right away, or once it's ready ('' = nothing to show). */
+export type ResolveImage = (src: string) => string | Promise<string>
+
+export const NotterImage = Image.extend<ImageOptions & { resolveImage: ResolveImage }>({
   addOptions() {
     return { ...this.parent!(), resolveImage: (src: string) => src }
   },
@@ -94,10 +99,26 @@ export const NotterImage = Image.extend<ImageOptions & { resolveImage: (src: str
       wrap.append(img)
 
       let current = initial
+      /** The src the picture shows (or waits for), as written in the note. */
+      let shown: string | null = null
+      const show = (src: string) => {
+        if (img.getAttribute('src') !== src) img.setAttribute('src', src)
+      }
       const apply = (node: PMNode) => {
         current = node
-        const src = resolve(String(node.attrs.src ?? ''))
-        if (img.getAttribute('src') !== src) img.setAttribute('src', src)
+        const raw = String(node.attrs.src ?? '')
+        const src = resolve(raw)
+        if (typeof src === 'string') {
+          shown = raw
+          show(src)
+        } else if (raw !== shown) {
+          shown = raw
+          img.removeAttribute('src')
+          void src.then(
+            (url) => shown === raw && show(url),
+            () => shown === raw && img.removeAttribute('src'),
+          )
+        }
         for (const name of ['alt', 'title'] as const) {
           if (node.attrs[name]) img.setAttribute(name, String(node.attrs[name]))
           else img.removeAttribute(name)

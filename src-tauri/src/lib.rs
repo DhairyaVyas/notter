@@ -222,6 +222,7 @@ pub fn run() {
             lock::save_locked_note,
             lock::remove_note_lock,
             lock::change_lock_password,
+            lock::unlocked_file_copy,
             history::list_versions,
             history::read_version,
             history::read_locked_version,

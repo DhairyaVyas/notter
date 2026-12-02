@@ -8,6 +8,7 @@
   import { copyAsMarkdown, selectedMarkdown, shareMenu } from '../share'
   import { fold } from '../text'
   import { imageUrl, rootPartsOf } from '../safehtml'
+  import { imageType, isLockedFileHref, lockedFileHrefs } from '../locked'
   import { store, type MenuItem } from '../store.svelte'
   import Icon from './Icon.svelte'
   import Outline from './Outline.svelte'
@@ -26,6 +27,9 @@
   let loadingId: string | null = null
   let lastSaved = ''
   let dirty = false
+  /** The open note was loaded locked: its text is only ever saved encrypted, whatever
+   *  happens to the note meanwhile (sync can unlock it underneath the editor). */
+  let loadedLocked = false
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let saving: Promise<void> = Promise.resolve()
   let unsubSelection: (() => void) | null = null
@@ -99,6 +103,7 @@
     }
     if (loadingId !== id || !host) return
     doc = d
+    loadedLocked = isLocked
     lastSaved = d.body
     dirty = false
     await tick()
@@ -189,7 +194,7 @@
   $effect(() => {
     const unlocked = store.lockStatus?.unlocked
     untrack(() => {
-      if (unlocked === false && doc && store.notes.get(doc.id)?.locked) {
+      if (unlocked === false && doc && (loadedLocked || store.notes.get(doc.id)?.locked)) {
         const id = doc.id
         clearTimeout(saveTimer)
         dirty = false
@@ -202,6 +207,7 @@
   })
 
   function destroyEditor() {
+    forgetPictures()
     clearTimeout(saveTimer)
     unsubSelection?.()
     unsubSelection = null
@@ -228,19 +234,47 @@
     const body = editor.getMarkdown()
     if (body === lastSaved) return saving
     lastSaved = body
+    const wasLocked = loadedLocked
     saving = saving.then(async () => {
       try {
+        const text = wasLocked ? body : await unlockedCopies(id, body)
         const before = store.notes.get(id)?.title ?? ''
-        const m = store.notes.get(id)?.locked ? await api.saveLockedNote(id, body) : await api.saveNote(id, body)
+        const m = wasLocked ? await api.saveLockedNote(id, text) : await api.saveNote(id, text)
         store.upsert(m)
+        if (m.id !== id) {
+          // The lock changed on another device while this was being edited: the
+          // text went into a new locked note instead (never saved as plain text).
+          store.notify(
+            `This note was ${wasLocked ? 'unlocked' : 'locked'} on another device, so your changes were saved in a new locked note: “${m.title}”.`,
+          )
+          if (doc?.id === id) void store.selectNote(m.id)
+          return
+        }
         if (before !== m.title) titleSaved(id, before, m.title)
-        if (doc?.id === id) doc = { ...doc, ...m, body }
+        if (doc?.id === id) doc = { ...doc, ...m, body: text }
       } catch (e) {
         dirty = true
         store.showError(`Couldn't save: ${e}`)
       }
     })
     return saving
+  }
+
+  /** A picture or file copied from a locked note into a plain one gets a plain copy
+   *  of its own, so its key never ends up in plain text. */
+  async function unlockedCopies(id: string, body: string): Promise<string> {
+    const hrefs = lockedFileHrefs(body)
+    if (!hrefs.length) return body
+    const map = new Map<string, string>()
+    for (const href of hrefs) {
+      // Without the session the key is dropped: a missing picture, never a readable key.
+      map.set(href, await api.unlockedFileCopy(id, href).catch(() => href.replace(/#k=.*$/, '')))
+    }
+    if (doc?.id !== id || !editor) return body
+    editor.relinkFiles(map)
+    const next = editor.getMarkdown()
+    lastSaved = next
+    return next
   }
 
   store.flushEditor = flush
@@ -260,9 +294,12 @@
   function reloadIfChanged(ids: Set<string>) {
     if (!doc || !editor || !ids.has(doc.id) || dirty) return
     const id = doc.id
-    void (store.notes.get(id)?.locked ? api.readLockedNote(id) : api.readNote(id))
+    const locked = !!store.notes.get(id)?.locked
+    // Locked or unlocked meanwhile: open it afresh (the unlock screen if needed).
+    if (locked !== loadedLocked) return void reopen(id)
+    void (locked ? api.readLockedNote(id) : api.readNote(id))
       .then((d) => {
-        if (doc?.id !== id || !editor || dirty) return
+        if (doc?.id !== id || !editor || dirty || locked !== loadedLocked) return
         if (d.body !== lastSaved) {
           editor.setMarkdown(d.body)
           lastSaved = d.body
@@ -271,6 +308,17 @@
       })
       .catch(() => {})
   }
+
+  /** Opens the note again from scratch (after it was locked or unlocked). */
+  async function reopen(id: string) {
+    if (doc?.id !== id) return
+    await flush()
+    if (doc?.id !== id) return
+    destroyEditor()
+    doc = null
+    await load(id)
+  }
+  store.reopenNote = (id) => void reopen(id)
 
   // Math on/off.
   $effect(() => {
@@ -367,8 +415,31 @@
 
   // ---- images & links -----------------------------------------------------------
 
-  function resolveImage(src: string): string {
+  /** Pictures of locked notes, decrypted in memory: src -> blob: address. */
+  let lockedPictures = new Map<string, Promise<string>>()
+
+  function forgetPictures() {
+    const old = lockedPictures
+    lockedPictures = new Map()
+    for (const p of old.values()) void p.then((url) => url && URL.revokeObjectURL(url), () => {})
+  }
+
+  function resolveImage(src: string): string | Promise<string> {
     if (!doc) return ''
+    if (isLockedFileHref(src)) {
+      const id = doc.id
+      let url = lockedPictures.get(src)
+      if (!url) {
+        url = api.readAttachment(id, src).then((bytes) => {
+          const type = imageType(bytes)
+          return URL.createObjectURL(new Blob([bytes as BlobPart], type ? { type } : {}))
+        })
+        // A failed one is tried again next time (e.g. once sync brought the file).
+        url.catch(() => lockedPictures.get(src) === url && lockedPictures.delete(src))
+        lockedPictures.set(src, url)
+      }
+      return url
+    }
     return imageUrl(src, doc.dir, rootPartsOf(doc.dir, doc.path), isTauri ? convertFileSrc : null)
   }
 
@@ -388,7 +459,8 @@
   async function openLink(href: string, name?: string) {
     try {
       if (/^[a-z][a-z0-9+.-]*:/i.test(href)) await openExternal(href)
-      else if (doc && isCsvName(href)) store.csv = { noteId: doc.id, href, name }
+      else if (doc && (isCsvName(href) || (isLockedFileHref(href) && !!name && isCsvName(name))))
+        store.csv = { noteId: doc.id, href, name }
       else if (doc) await call('open_attachment', { id: doc.id, href, name: name ?? null })
     } catch (e) {
       store.showError(e)
@@ -932,6 +1004,9 @@
         {/if}
       </form>
     {/if}
+    {#if meta && doc?.warning && doc.id === meta.id && lockedId !== meta.id}
+      <p class="lock-warning" role="note"><Icon name="lock" size={14} /> {doc.warning}</p>
+    {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="host" class:hidden={!meta || lockedId === meta.id} bind:this={host} oncontextmenu={editorMenu}></div>
     {#if meta && backlinks.length && lockedId !== meta.id}
@@ -1263,6 +1338,18 @@
 
   .lock-hint {
     font-style: italic;
+  }
+
+  .lock-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0 0 12px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--accent-soft);
+    font-size: 0.85rem;
+    line-height: 1.45;
   }
 
   .bottom-bar {

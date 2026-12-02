@@ -10,17 +10,23 @@ describe('mock backend: locked notes', () => {
     const events: LockStatus[] = []
     mockListen('lock-status', (s) => events.push(s as LockStatus))
 
-    expect(await call<LockStatus>('lock_status')).toEqual({ hasPassword: false, unlocked: false, hint: null })
+    expect(await call<LockStatus>('lock_status')).toEqual({
+      hasPassword: false,
+      unlocked: false,
+      hint: null,
+      shortPassword: false,
+    })
     const note = await call<NoteMeta>('create_note', { folder: '', body: '# Vault\n\nsecret words\n' })
     await expect(call('lock_note', { id: note.id })).rejects.toThrow('Enter the password')
     await expect(call('lock_note', { id: note.id, password: 'x' })).rejects.toThrow('No password')
     await expect(call('unlock_session', { password: 'x' })).rejects.toThrow('No password')
 
-    // Setup unlocks the session.
-    const s = await call<LockStatus>('set_lock_password', { password: 'pw', hint: ' a hint ' })
-    expect(s).toEqual({ hasPassword: true, unlocked: true, hint: 'a hint' })
+    // Setup unlocks the session. New passwords need 8 characters.
+    await expect(call('set_lock_password', { password: 'pw', hint: '' })).rejects.toThrow('at least 8 characters')
+    const s = await call<LockStatus>('set_lock_password', { password: 'password 1', hint: ' a hint ' })
+    expect(s).toEqual({ hasPassword: true, unlocked: true, hint: 'a hint', shortPassword: false })
     expect(events.at(-1)).toEqual(s)
-    await expect(call('set_lock_password', { password: 'other', hint: '' })).rejects.toThrow('already set')
+    await expect(call('set_lock_password', { password: 'other password', hint: '' })).rejects.toThrow('already set')
 
     const locked = await call<NoteMeta>('lock_note', { id: note.id })
     expect(locked.locked).toBe(true)
@@ -43,7 +49,7 @@ describe('mock backend: locked notes', () => {
     await expect(call('read_locked_note', { id: note.id })).rejects.toThrow('Enter the password')
     await expect(call('save_locked_note', { id: note.id, body: 'x' })).rejects.toThrow('Enter the password')
     await expect(call('read_locked_note', { id: note.id, password: 'nope' })).rejects.toThrow('Wrong password.')
-    expect((await call<NoteDoc>('read_locked_note', { id: note.id, password: 'pw' })).body).toBe('# Safe\n\nmore secrets\n')
+    expect((await call<NoteDoc>('read_locked_note', { id: note.id, password: 'password 1' })).body).toBe('# Safe\n\nmore secrets\n')
     expect(events.at(-1)?.unlocked).toBe(true)
 
     // A wrong password doesn't lock an unlocked session.
@@ -51,14 +57,36 @@ describe('mock backend: locked notes', () => {
     expect((await call<LockStatus>('lock_status')).unlocked).toBe(true)
 
     // Password change.
-    await expect(call('change_lock_password', { oldPassword: 'x', newPassword: 'new', hint: '' })).rejects.toThrow(
-      'current password is wrong',
-    )
-    const r = await call<Reencrypted>('change_lock_password', { oldPassword: 'pw', newPassword: 'new', hint: '' })
+    await expect(
+      call('change_lock_password', { oldPassword: 'x', newPassword: 'password 2', hint: '' }),
+    ).rejects.toThrow('current password is wrong')
+    await expect(
+      call('change_lock_password', { oldPassword: 'password 1', newPassword: 'short', hint: '' }),
+    ).rejects.toThrow('at least 8 characters')
+    const r = await call<Reencrypted>('change_lock_password', {
+      oldPassword: 'password 1',
+      newPassword: 'password 2',
+      hint: '',
+    })
     expect(r).toEqual({ reencrypted: 1, skipped: [] })
     await call('lock_session')
-    await expect(call('unlock_session', { password: 'pw' })).rejects.toThrow('Wrong password.')
-    expect((await call<LockStatus>('unlock_session', { password: 'new' })).unlocked).toBe(true)
+    await expect(call('unlock_session', { password: 'password 1' })).rejects.toThrow('Wrong password.')
+    expect((await call<LockStatus>('unlock_session', { password: 'password 2' })).unlocked).toBe(true)
+
+    // Files added to a locked note get links like encrypted ones; a copy for a plain note is plain.
+    const link = await mockInvoke<string>('save_attachment', new Uint8Array([1, 2, 3]), {
+      headers: { 'x-note-id': note.id, 'x-ext': 'pdf' },
+    })
+    expect(link).toMatch(/^\.\.\/_attachments\/mock\d+\.locked#k=/)
+    const other = await call<NoteMeta>('create_note', { folder: '', body: '# Other\n' })
+    const copy = await call<string>('unlocked_file_copy', { id: other.id, href: link })
+    // Android sends the bytes as base64 in JSON.
+    const viaJson = await call<string>('save_attachment', { noteId: other.id, ext: 'pdf', data: 'AQID' })
+    expect(viaJson).toMatch(/^\.\.\/_attachments\/mock\d+\.pdf$/)
+    expect(copy).toMatch(/^\.\.\/_attachments\/mock\d+\.bin$/)
+    expect(new Uint8Array(await call<ArrayBuffer>('read_attachment', { id: other.id, href: copy }))).toEqual(
+      new Uint8Array([1, 2, 3]),
+    )
 
     // Remove the lock: a normal note again.
     const plain = await call<NoteMeta>('remove_note_lock', { id: note.id })

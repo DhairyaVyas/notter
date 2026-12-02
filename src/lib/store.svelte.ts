@@ -245,6 +245,8 @@ class Store {
   focusSearch: (() => void) | null = null
   /** Set by the editor pane: saves pending edits now. */
   flushEditor: (() => Promise<void>) | null = null
+  /** Opens the note in the editor again (it was just locked or unlocked). */
+  reopenNote: ((id: string) => void) | null = null
   /** Set by the editor pane: lets the user pick a file to attach to the open note. */
   attachFile: (() => void) | null = null
   /** Set by the editor pane: "Import CSV…" into the open note. */
@@ -1151,6 +1153,8 @@ class Store {
       const meta = await api.lockNote(id, password)
       this.upsert(meta)
       this.lockStatus = await api.lockStatus()
+      // Its pictures and files are encrypted now: the editor loads the new links.
+      this.reopenNote?.(id)
     }
     let ok = true
     if (!st.hasPassword) {
@@ -1184,7 +1188,10 @@ class Store {
   async removeLock(id: string): Promise<void> {
     await this.flushEditor?.()
     const st = this.lockStatus
-    const remove = async (password?: string) => this.upsert(await api.removeNoteLock(id, password))
+    const remove = async (password?: string) => {
+      this.upsert(await api.removeNoteLock(id, password))
+      this.reopenNote?.(id)
+    }
     if (st?.unlocked) {
       const err = await this.attempt(() => remove())
       if (!err) return this.notify('Lock removed')
