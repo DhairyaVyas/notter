@@ -512,7 +512,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 2px 10px calc(8px + env(safe-area-inset-bottom)) 14px;
+    padding: 2px 10px calc(8px + max(env(safe-area-inset-bottom), var(--notter-inset-bottom, 0px))) 14px;
   }
 
   @media (pointer: coarse) {

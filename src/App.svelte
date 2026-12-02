@@ -9,6 +9,8 @@
   import { copyAsMarkdown } from './lib/share'
   import { watchReminderTaps } from './lib/reminderTaps'
   import { watchWidgets } from './lib/widgets.svelte'
+  import { watchSystemBars } from './lib/systemBars'
+  import { watchBarTheme, watchSecureScreen } from './lib/androidScreen.svelte'
   import CommandPalette from './lib/components/CommandPalette.svelte'
   import HistoryPanel from './lib/components/HistoryPanel.svelte'
   import CsvViewer from './lib/components/CsvViewer.svelte'
@@ -33,6 +35,12 @@
     setNarrow()
     mq.addEventListener('change', setNarrow)
 
+    // Android: room for the status bar, navigation bar and camera cut-out (from the start).
+    const unwatchBars = watchSystemBars()
+    // Android: no screenshots or recent-apps preview while a locked note is open,
+    // and status bar icons that match the app's theme.
+    let unwatchSecure: (() => void) | undefined
+    let unwatchBarTheme: (() => void) | undefined
     // Android: text shared to Notter from other apps becomes a note.
     let unwatchShares: (() => void) | undefined
     // A clicked reminder notification opens its note.
@@ -47,6 +55,8 @@
         unwatchShares = watchShares()
         unwatchTaps = watchReminderTaps()
         unwatchWidgets = watchWidgets()
+        unwatchSecure = watchSecureScreen()
+        unwatchBarTheme = watchBarTheme()
       })
       .catch((e) => (failed = String(e)))
       .finally(async () => {
@@ -95,6 +105,9 @@
       unwatchShares?.()
       unwatchTaps?.()
       unwatchWidgets?.()
+      unwatchSecure?.()
+      unwatchBarTheme?.()
+      unwatchBars()
     }
   })
 
@@ -456,7 +469,13 @@
     position: relative;
     display: grid;
     grid-template-columns: var(--sidebar-w) var(--list-w) minmax(0, 1fr);
-    height: 100%;
+    /* A phone on its side: clear of the status bar, a side navigation bar and
+       the camera cut-out (0 on computers). Margins, not padding, so the column
+       edges (ColumnResizer) stay where the columns are. */
+    margin: max(env(safe-area-inset-top), var(--notter-inset-top, 0px))
+      max(env(safe-area-inset-right), var(--notter-inset-right, 0px)) 0
+      max(env(safe-area-inset-left), var(--notter-inset-left, 0px));
+    height: calc(100% - max(env(safe-area-inset-top), var(--notter-inset-top, 0px)));
     transition: grid-template-columns 220ms ease;
   }
 
@@ -514,7 +533,9 @@
       transform 280ms cubic-bezier(0.2, 0.8, 0.2, 1),
       visibility 280ms;
     visibility: hidden;
-    padding-top: env(safe-area-inset-top);
+    padding-top: max(env(safe-area-inset-top), var(--notter-inset-top, 0px));
+    padding-right: max(env(safe-area-inset-right), var(--notter-inset-right, 0px));
+    padding-left: max(env(safe-area-inset-left), var(--notter-inset-left, 0px));
     background: var(--bg);
   }
 

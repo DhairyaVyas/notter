@@ -28,10 +28,19 @@ object ShareInbox {
     fun offer(intent: Intent?) {
         if (intent == null || intent.action != Intent.ACTION_SEND) return
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""
-        val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
+        // (A broken extra reads as missing instead of crashing Notter.)
+        val text = Intents.text(intent, Intent.EXTRA_TEXT) ?: ""
+        val subject = Intents.text(intent, Intent.EXTRA_SUBJECT)
         // A shared .txt file instead of text: read later, off the UI thread.
-        val file = if (text.isBlank()) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) else null
+        val file = if (text.isBlank()) {
+            try {
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            } catch (e: Exception) {
+                null
+            }
+        } else {
+            null
+        }
         if (text.isBlank() && subject.isNullOrBlank() && file == null) return
         synchronized(pending) { pending.add(Shared(text, subject, file)) }
     }

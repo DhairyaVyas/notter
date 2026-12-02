@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: what Google backup and "copy to a new phone" take along.
+     Only the notes folder (notes, attachments and Recently Deleted; locked
+     notes stay encrypted). Everything else stays on this phone: settings.json
+     (sync settings), lock.json (the locked-notes password check and hint), the
+     version history, search indexes, sync state, add-ons, logs, the widget,
+     reminder, tap-token and saved-password preferences, and the web view's
+     storage. A restored Notter starts with default settings and asks for the
+     locked-notes password once (see README, Android).
+     Google backup only when it's end-to-end encrypted (the phone has a screen lock). -->
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="root" path="notes/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="root" path="notes/" />
+    </device-transfer>
+</data-extraction-rules>

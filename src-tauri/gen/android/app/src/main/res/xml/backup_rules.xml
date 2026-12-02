@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: the same as data_extraction_rules.xml. Only the
+     notes folder, and only to an end-to-end encrypted Google backup (the phone
+     has a screen lock) or when copying to a new phone. (Android 7 and 8 don't
+     know requireFlags and back the notes folder up either way.) -->
+<full-backup-content>
+    <include domain="root" path="notes/" requireFlags="clientSideEncryption" />
+    <include domain="root" path="notes/" requireFlags="deviceToDeviceTransfer" />
+</full-backup-content>

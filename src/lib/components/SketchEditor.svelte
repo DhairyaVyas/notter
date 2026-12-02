@@ -491,7 +491,7 @@
     height: auto;
     border: 0;
     border-radius: 0;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: max(env(safe-area-inset-top), var(--notter-inset-top, 0px)) max(env(safe-area-inset-right), var(--notter-inset-right, 0px)) max(env(safe-area-inset-bottom), var(--notter-inset-bottom, 0px)) max(env(safe-area-inset-left), var(--notter-inset-left, 0px));
   }
 
   header {
@@ -598,7 +598,7 @@
   .confirm {
     position: absolute;
     left: 50%;
-    bottom: calc(16px + env(safe-area-inset-bottom));
+    bottom: calc(16px + max(env(safe-area-inset-bottom), var(--notter-inset-bottom, 0px)));
     transform: translateX(-50%);
     display: flex;
     align-items: center;

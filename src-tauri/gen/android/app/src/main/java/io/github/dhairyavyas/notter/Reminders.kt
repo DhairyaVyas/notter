@@ -9,10 +9,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.text.format.DateFormat
+import android.text.format.DateUtils
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Date
 
 /**
  * Reminder notifications (the "⏰ 2026-12-01 09:00" lines in notes).
@@ -73,11 +76,15 @@ object ReminderAlarms {
         for (at in future.map { it.at }.toSet()) arm(context, at)
     }
 
-    /** Keeps the note of a tapped notification (ignores other intents and Android replaying one). */
-    fun offer(intent: Intent?) {
+    /**
+     * Keeps the note of a tapped notification. Ignores other intents, Android
+     * replaying one, and the same action sent by another app (it doesn't know TapToken).
+     */
+    fun offer(context: Context, intent: Intent?) {
         if (intent == null || intent.action != ACTION_OPEN) return
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val note = intent.getStringExtra(EXTRA_NOTE) ?: return
+        if (!TapToken.matches(context, intent)) return
+        val note = Intents.string(intent, EXTRA_NOTE) ?: return
         synchronized(this) { tapped = note }
     }
 
@@ -166,6 +173,7 @@ object ReminderAlarms {
         val open = Intent(context, MainActivity::class.java).apply {
             action = ACTION_OPEN
             putExtra(EXTRA_NOTE, a.note)
+            putExtra(TapToken.EXTRA, TapToken.get(context))
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val tap = PendingIntent.getActivity(
@@ -174,6 +182,16 @@ object ReminderAlarms {
             open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        // What a locked phone shows when Android hides notification contents
+        // there: "Reminder" and the time, not the note's title or lines.
+        val onLockScreen = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_reminder)
+            .setContentTitle(context.getString(R.string.reminder_public_title))
+            .setContentText(publicTime(context, a.at))
+            .setWhen(a.at)
+            .setShowWhen(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .build()
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_reminder)
             .setContentTitle(a.title)
@@ -183,6 +201,8 @@ object ReminderAlarms {
             .setShowWhen(true)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(onLockScreen)
             .setAutoCancel(true)
             .setContentIntent(tap)
             .build()
@@ -192,16 +212,37 @@ object ReminderAlarms {
             // Notifications were just turned off.
         }
     }
+
+    /** "9:00 AM" today, else with the day ("Dec 1, 9:00 AM"), in the phone's format. */
+    private fun publicTime(context: Context, at: Long): String =
+        if (DateUtils.isToday(at)) {
+            DateFormat.getTimeFormat(context).format(Date(at))
+        } else {
+            DateUtils.formatDateTime(context, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)
+        }
 }
 
-/** Alarms going off, and re-arming them after a restart or an app update. */
+/**
+ * Alarms going off, and re-arming them after a restart or an app update.
+ * After an update the home-screen widgets are drawn again too (NotterWidgets.refreshAll).
+ */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
         when (intent.action) {
-            ReminderAlarms.ACTION_FIRE -> ReminderAlarms.fire(app, intent.getLongExtra(ReminderAlarms.EXTRA_AT, 0L))
+            ReminderAlarms.ACTION_FIRE -> {
+                val at = try { intent.getLongExtra(ReminderAlarms.EXTRA_AT, 0L) } catch (e: Exception) { 0L }
+                ReminderAlarms.fire(app, at)
+            }
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                ReminderAlarms.restore(app)
+                try {
+                    NotterWidgets.refreshAll(app)
+                } catch (e: Exception) {
+                    // No widgets service on this device.
+                }
+            }
             Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_MY_PACKAGE_REPLACED,
             "android.intent.action.QUICKBOOT_POWERON",
             "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" -> ReminderAlarms.restore(app)
         }

@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The only folders Notter hands to other apps (one file at a time, read-only):
+     cache/backup (a backup zip for the share sheet), cache/share (one note
+     exported for the share sheet), cache/open (an attachment opened in another
+     app), and Pictures in Notter's own external folder (a photo taken with the
+     camera from the web view's file picker, used by wry's RustWebChromeClient). -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-  <external-path name="my_images" path="." />
-  <cache-path name="my_cache_images" path="." />
+  <cache-path name="backup" path="backup/" />
+  <cache-path name="share" path="share/" />
+  <cache-path name="open" path="open/" />
+  <external-files-path name="camera" path="Pictures/" />
 </paths>

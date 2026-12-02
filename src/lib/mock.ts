@@ -814,6 +814,10 @@ const reminderHandlers: Record<string, (a: Args) => unknown> = {
   widgets_update: () => undefined,
   widget_sources: () => ({ lists: false, folders: [] }),
   take_widget_action: () => null,
+  // Android system bars and private screen: nothing to do in the browser.
+  system_insets: () => null,
+  set_secure_screen: () => undefined,
+  set_system_bars_dark: () => undefined,
 }
 Object.assign(handlers, reminderHandlers)
 

@@ -325,6 +325,17 @@ export interface WidgetAction {
   folder?: string | null
 }
 
+/** Android: the status bar, navigation bar or keyboard changed; the payload is the new `SystemInsets`. */
+export const SYSTEM_INSETS_EVENT = 'system-insets'
+
+/** Android: room to leave for the status bar, navigation bar and camera cut-out, in CSS pixels. */
+export interface SystemInsets {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
 /** The Quick Note shortcut (desktop), for Settings. */
 export interface CaptureStatus {
   /** This device has system-wide shortcuts (false on Android). */
@@ -529,6 +540,12 @@ export const api = {
   widgetSources: () => call<WidgetSources>('widget_sources'),
   /** Android: the widget tap since the last call, if any. */
   takeWidgetAction: () => call<WidgetAction | null>('take_widget_action'),
+  /** Android: room to leave for the system bars (null elsewhere, or not known yet). */
+  systemInsets: () => call<SystemInsets | null>('system_insets'),
+  /** Android: a locked note is open: no screenshots or recent-apps preview while `secure`. */
+  setSecureScreen: (secure: boolean) => call<void>('set_secure_screen', { secure }),
+  /** Android: the app's theme, so the status and navigation bar icons stay readable. */
+  setSystemBarsDark: (dark: boolean) => call<void>('set_system_bars_dark', { dark }),
   // Keep running in the tray (desktop).
   backgroundStatus: () => call<BackgroundStatus>('background_status'),
   /** After the main window was asked to close and the open note is saved: quits,

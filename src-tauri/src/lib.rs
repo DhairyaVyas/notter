@@ -250,6 +250,9 @@ pub fn run() {
             widgets::widgets_update,
             widgets::widget_sources,
             widgets::take_widget_action,
+            mobile::system_insets,
+            mobile::set_secure_screen,
+            mobile::set_system_bars_dark,
         ])
         .build(tauri::generate_context!())
         .expect("error while starting the app")

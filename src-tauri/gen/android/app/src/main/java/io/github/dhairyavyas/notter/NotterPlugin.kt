@@ -67,12 +67,23 @@ class NotificationPermissionArgs {
     var request: Boolean = false
 }
 
+@InvokeArg
+class SecureArgs {
+    var secure: Boolean = false
+}
+
+@InvokeArg
+class BarsThemeArgs {
+    var dark: Boolean = false
+}
+
 private const val NOTIFICATIONS = "notifications"
 
 /**
  * Android-only helpers: the share sheet (for exports), picking a folder to
- * import, text shared to Notter from other apps (see ShareInbox), and
- * reminder notifications (see ReminderAlarms).
+ * import, text shared to Notter from other apps (see ShareInbox), reminder
+ * notifications (see ReminderAlarms), room for the system bars and keyboard
+ * (see SystemBars), and keeping locked notes private (see Privacy.kt).
  */
 @TauriPlugin(
     permissions = [Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = NOTIFICATIONS)],
@@ -155,6 +166,40 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
     override fun load(webView: android.webkit.WebView) {
         // A notes list widget was set to show another folder while Notter runs: ask for its notes.
         NotterWidgets.onSourcesChanged = { trigger("widgets", JSObject()) }
+        // The status bar, navigation bar or keyboard changed: the page makes room (SystemBars.kt).
+        SystemBars.onChange = { SystemBars.current?.let { trigger("insets", it.toJson()) } }
+        // A minute in the background: lock the locked notes (BackgroundLock in Privacy.kt).
+        BackgroundLock.onLock = { trigger("backgroundLock", JSObject()) }
+        // Widgets placed by an older Notter get taps that carry TapToken.
+        Thread {
+            try {
+                NotterWidgets.refreshAll(activity.applicationContext)
+            } catch (e: Exception) {
+                // No widgets service on this device.
+            }
+        }.start()
+    }
+
+    /** `{ top, right, bottom, left }` in CSS pixels: room the page leaves for the system bars (none known yet: `{}`). */
+    @Command
+    fun systemInsets(invoke: Invoke) {
+        invoke.resolve(SystemBars.current?.toJson() ?: JSObject())
+    }
+
+    /** `{ secure }`: a locked note is open, keep the screen out of screenshots and the recent-apps preview. */
+    @Command
+    fun setSecure(invoke: Invoke) {
+        val args = invoke.parseArgs(SecureArgs::class.java)
+        SecureScreen.set(activity, args.secure)
+        invoke.resolve()
+    }
+
+    /** `{ dark }`: the app's theme now, so the status and navigation bar icons stay readable. */
+    @Command
+    fun setSystemBarsDark(invoke: Invoke) {
+        val args = invoke.parseArgs(BarsThemeArgs::class.java)
+        SystemBars.setDark(activity, args.dark)
+        invoke.resolve()
     }
 
     /** What the notes list widgets show (JSON from the app, see Widgets.kt). */
@@ -267,31 +312,37 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 var count = 0
                 val images = listOf(".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
-                fun copyDir(dir: DocumentFile, target: File) {
+                val root = File(dest).canonicalFile
+                // The names come from the app behind the picked folder: only plain
+                // names, and only files that end up inside the import folder.
+                fun copyDir(dir: DocumentFile, target: File, depth: Int) {
+                    if (depth > FolderImport.MAX_DEPTH) return
                     for (child in dir.listFiles()) {
                         val name = child.name ?: continue
-                        if (name.startsWith(".")) continue
+                        if (name.startsWith(".") || !FolderImport.isPlainName(name)) continue
                         if (child.isDirectory) {
-                            copyDir(child, File(target, name))
+                            val sub = File(target, name)
+                            if (FolderImport.isInside(root, sub)) copyDir(child, sub, depth + 1)
                             continue
                         }
                         val lower = name.lowercase()
                         val isNote = lower.endsWith(".md") || lower.endsWith(".markdown")
                         if (!isNote && images.none { lower.endsWith(it) }) continue
-                        target.mkdirs()
                         var out = File(target, name)
                         var n = 2
                         while (out.exists()) {
                             out = File(target, name.substringBeforeLast('.') + " $n." + name.substringAfterLast('.'))
                             n++
                         }
+                        if (!FolderImport.isInside(root, out)) continue
+                        target.mkdirs()
                         activity.contentResolver.openInputStream(child.uri)?.use { input ->
                             out.outputStream().use { input.copyTo(it) }
                         }
                         if (isNote) count++
                     }
                 }
-                DocumentFile.fromTreeUri(activity, tree)?.let { copyDir(it, File(dest)) }
+                DocumentFile.fromTreeUri(activity, tree)?.let { copyDir(it, root, 0) }
                 val ret = JSObject()
                 ret.put("count", count)
                 invoke.resolve(ret)

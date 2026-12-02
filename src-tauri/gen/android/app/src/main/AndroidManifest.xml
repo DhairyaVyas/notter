@@ -14,14 +14,26 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- Backups (Google backup, copying to a new phone): only the notes folder,
+         never the settings, the locked-notes password check, the version history
+         or the preferences (res/xml/data_extraction_rules.xml, backup_rules.xml). -->
     <application
         android:icon="${appIcon}"
         android:label="${appName}"
         android:theme="@style/Theme.notter"
-        android:usesCleartextTraffic="${usesCleartextTraffic}">
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:usesCleartextTraffic="${usesCleartextTraffic}"
+        tools:targetApi="31">
+        <!-- taskAffinity "": other apps can't slip their screens into Notter's task.
+             adjustResize: the keyboard is reported to SystemBars.kt, which keeps the
+             app above it (the window itself is never panned). -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize"
             android:label="${appName}"
             android:name=".MainActivity"
             android:exported="true">

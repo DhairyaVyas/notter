@@ -1267,7 +1267,7 @@
 
   .bottom-bar {
     display: flex;
-    padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+    padding: 4px 6px calc(4px + max(env(safe-area-inset-bottom), var(--notter-inset-bottom, 0px)));
     border-top: 1px solid var(--border);
     background: var(--editor-bg);
   }

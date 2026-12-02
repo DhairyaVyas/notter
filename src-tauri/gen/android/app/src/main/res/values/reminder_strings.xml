@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A reminder notification on a locked phone that hides notification contents (Reminders.kt). -->
+    <string name="reminder_public_title">Reminder</string>
+</resources>

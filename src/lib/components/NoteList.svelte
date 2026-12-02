@@ -687,7 +687,7 @@
   .fab {
     position: absolute;
     right: 20px;
-    bottom: calc(24px + env(safe-area-inset-bottom));
+    bottom: calc(24px + max(env(safe-area-inset-bottom), var(--notter-inset-bottom, 0px)));
     width: 56px;
     height: 56px;
     border-radius: 50%;

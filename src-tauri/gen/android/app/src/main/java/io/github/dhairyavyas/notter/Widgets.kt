@@ -32,7 +32,8 @@ import java.util.Locale
  * The app hands over what the lists show whenever the notes change
  * (src/lib/widgets.svelte.ts -> updateWidgets); it's kept in SharedPreferences,
  * so the widgets work while Notter is closed. A tap opens Notter with an
- * action (MainActivity -> offer), which the app takes with takeWidgetAction.
+ * action and TapToken (MainActivity -> offer), which the app takes with
+ * takeWidgetAction.
  */
 object NotterWidgets {
     class Action(val what: String, val note: String?, val folder: String?)
@@ -57,13 +58,17 @@ object NotterWidgets {
 
     // ---- taps ------------------------------------------------------------------------
 
-    /** Keeps the action of a widget tap (ignores other intents and Android replaying one). */
-    fun offer(intent: Intent?) {
+    /**
+     * Keeps the action of a widget tap. Ignores other intents, Android replaying
+     * one, and the same action sent by another app (it doesn't know TapToken).
+     */
+    fun offer(context: Context, intent: Intent?) {
         if (intent == null || intent.action != ACTION_DO) return
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val what = intent.getStringExtra(EXTRA_DO) ?: return
+        if (!TapToken.matches(context, intent)) return
+        val what = Intents.string(intent, EXTRA_DO) ?: return
         synchronized(this) {
-            pending = Action(what, intent.getStringExtra(EXTRA_NOTE), intent.getStringExtra(EXTRA_FOLDER))
+            pending = Action(what, Intents.string(intent, EXTRA_NOTE), Intents.string(intent, EXTRA_FOLDER))
         }
     }
 
@@ -80,6 +85,7 @@ object NotterWidgets {
         val i = Intent(context, MainActivity::class.java)
             .setAction(ACTION_DO)
             .putExtra(EXTRA_DO, what)
+            .putExtra(TapToken.EXTRA, TapToken.get(context))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (folder != null) i.putExtra(EXTRA_FOLDER, folder)
         // Different data keeps each button's PendingIntent apart.
@@ -123,6 +129,17 @@ object NotterWidgets {
             .map { it.removePrefix(FOLDER) }
             .distinct()
         return Pair(ids.isNotEmpty(), folders)
+    }
+
+    /**
+     * Draws every widget again (after an update of Notter, and when it starts),
+     * so widgets placed by an older version get taps that carry TapToken.
+     */
+    fun refreshAll(context: Context) {
+        val manager = AppWidgetManager.getInstance(context)
+        val quick = manager.getAppWidgetIds(ComponentName(context, QuickWidget::class.java))
+        if (quick.isNotEmpty()) QuickWidget.update(context, manager, quick)
+        refreshLists(context)
     }
 
     fun refreshLists(context: Context) {
@@ -215,6 +232,7 @@ class NotesListWidget : AppWidgetProvider() {
             val template = Intent(context, MainActivity::class.java)
                 .setAction(NotterWidgets.ACTION_DO)
                 .putExtra(NotterWidgets.EXTRA_DO, "open")
+                .putExtra(TapToken.EXTRA, TapToken.get(context))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             template.data = Uri.parse("notter-widget://open/$id")
             val mutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
@@ -294,13 +312,19 @@ class NotesListFactory(private val context: Context, private val id: Int) : Remo
 /** The quick buttons widget. */
 class QuickWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        for (id in ids) {
-            val views = RemoteViews(context.packageName, R.layout.widget_quick)
-            views.setOnClickPendingIntent(R.id.widget_quick_new, NotterWidgets.intentFor(context, "new", 1))
-            views.setOnClickPendingIntent(R.id.widget_quick_today, NotterWidgets.intentFor(context, "today", 2))
-            views.setOnClickPendingIntent(R.id.widget_quick_last, NotterWidgets.intentFor(context, "last", 3))
-            views.setOnClickPendingIntent(R.id.widget_quick_search, NotterWidgets.intentFor(context, "search", 4))
-            manager.updateAppWidget(id, views)
+        update(context, manager, ids)
+    }
+
+    companion object {
+        fun update(context: Context, manager: AppWidgetManager, ids: IntArray) {
+            for (id in ids) {
+                val views = RemoteViews(context.packageName, R.layout.widget_quick)
+                views.setOnClickPendingIntent(R.id.widget_quick_new, NotterWidgets.intentFor(context, "new", 1))
+                views.setOnClickPendingIntent(R.id.widget_quick_today, NotterWidgets.intentFor(context, "today", 2))
+                views.setOnClickPendingIntent(R.id.widget_quick_last, NotterWidgets.intentFor(context, "last", 3))
+                views.setOnClickPendingIntent(R.id.widget_quick_search, NotterWidgets.intentFor(context, "search", 4))
+                manager.updateAppWidget(id, views)
+            }
         }
     }
 }
@@ -312,8 +336,12 @@ class QuickWidget : AppWidgetProvider() {
 class WidgetConfigActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val id = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-            ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        // (Exported for the launcher: a broken intent from another app reads as no widget.)
+        val id = try {
+            intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        } catch (e: Exception) {
+            null
+        } ?: AppWidgetManager.INVALID_APPWIDGET_ID
         // Backing out of the first choice doesn't add the widget.
         setResult(RESULT_CANCELED, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID) {

@@ -315,7 +315,7 @@
     position: fixed;
     z-index: 50;
     left: 50%;
-    bottom: calc(24px + env(safe-area-inset-bottom));
+    bottom: calc(24px + max(env(safe-area-inset-bottom), var(--notter-inset-bottom, 0px)));
     transform: translate(-50%, 16px);
     max-width: calc(100vw - 32px);
     padding: 9px 16px;

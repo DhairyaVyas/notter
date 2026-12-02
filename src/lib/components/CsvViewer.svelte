@@ -683,7 +683,7 @@
       height: 100%;
       border: 0;
       border-radius: 0;
-      padding-top: env(safe-area-inset-top);
+      padding-top: max(env(safe-area-inset-top), var(--notter-inset-top, 0px));
     }
 
     .meta {
@@ -704,7 +704,7 @@
       flex-direction: column;
       align-items: stretch;
       gap: 8px;
-      padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+      padding: 10px 14px calc(12px + max(env(safe-area-inset-bottom), var(--notter-inset-bottom, 0px)));
     }
 
     footer > span:empty {
