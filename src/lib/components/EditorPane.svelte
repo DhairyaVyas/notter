@@ -251,7 +251,8 @@
           return
         }
         if (before !== m.title) titleSaved(id, before, m.title)
-        if (doc?.id === id) doc = { ...doc, ...m, body: text }
+        // (A save binds a locked note's text to it: no notice about another note any more.)
+        if (doc?.id === id) doc = { ...doc, ...m, body: text, warning: undefined }
       } catch (e) {
         dirty = true
         store.showError(`Couldn't save: ${e}`)
