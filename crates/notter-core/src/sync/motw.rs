@@ -18,11 +18,13 @@ pub(crate) fn zone_identifier() -> &'static str {
 /// Marks `path` as downloaded from the internet (Windows only, best effort).
 pub(crate) fn mark_from_internet(path: &Path) {
     #[cfg(windows)]
-    if path.is_file() {
+    {
         // (Writing the stream of a missing file would create an empty file.)
-        let mut stream = path.as_os_str().to_owned();
-        stream.push(":Zone.Identifier");
-        let _ = std::fs::write(std::path::PathBuf::from(stream), zone_identifier());
+        if path.is_file() {
+            let mut stream = path.as_os_str().to_owned();
+            stream.push(":Zone.Identifier");
+            let _ = std::fs::write(std::path::PathBuf::from(stream), zone_identifier());
+        }
     }
     #[cfg(not(windows))]
     let _ = path;

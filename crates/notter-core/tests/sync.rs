@@ -218,6 +218,18 @@ impl fmt::Display for TestStore {
     }
 }
 
+/// Takes one from a counter that is above zero.
+fn take_one(n: &AtomicUsize) -> bool {
+    let mut cur = n.load(Ordering::SeqCst);
+    while cur > 0 {
+        match n.compare_exchange(cur, cur - 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(now) => cur = now,
+        }
+    }
+    false
+}
+
 fn injected(path: &Path) -> object_store::Error {
     object_store::Error::Generic {
         store: "TestStore",
@@ -242,12 +254,7 @@ impl ObjectStore for TestStore {
         if n >= self.fail_after.load(Ordering::SeqCst) {
             return Err(injected(location));
         }
-        if location.as_ref().starts_with(".notter/e/")
-            && self
-                .locked_puts
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-                .is_ok()
-        {
+        if location.as_ref().starts_with(".notter/e/") && take_one(&self.locked_puts) {
             return Err(object_store::Error::Generic {
                 store: "HTTP",
                 source: format!("Error performing MKCOL http://10.0.2.2:8091/notes/{location} - Server returned non-2xx status code: 423 Locked: Locked").into(),

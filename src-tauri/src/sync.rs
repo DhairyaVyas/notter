@@ -5,9 +5,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use notter_core::sync::{BackendConfig, SyncConfig, SyncEngine, SyncReport};
+use notter_core::sync::{BackendConfig, DeleteQuestion, SyncConfig, SyncEngine, SyncReport};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Notify;
 
 use crate::secrets::Secrets;
@@ -19,14 +19,21 @@ pub const PASSPHRASE_KEY: &str = "sync-passphrase";
 const SYNC_STATUS: &str = "sync-status";
 const EVERY: Duration = Duration::from_secs(60);
 const AFTER_EDIT: Duration = Duration::from_secs(4);
+/// No passphrase shorter than this was ever accepted (new encrypted storage
+/// needs `notter_core::sync::MIN_NEW_PASSPHRASE_CHARS`, checked when saving).
+const MIN_PASSPHRASE_CHARS: usize = 8;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatus {
-    /// "off", "idle", "syncing", "offline" or "error".
+    /// "off", "idle", "syncing", "offline", "error", or "waiting" (for the
+    /// user's answer to `question`; everything else keeps syncing meanwhile).
     pub state: &'static str,
     pub message: Option<String>,
     pub last_sync: Option<i64>,
+    /// "Sync wants to delete N notes": those deletions wait for the answer
+    /// (`sync_answer`). Kept while a later sync fails (say, offline).
+    pub question: Option<DeleteQuestion>,
 }
 
 pub struct SyncManager {
@@ -45,6 +52,7 @@ impl Default for SyncManager {
                 state: "off",
                 message: None,
                 last_sync: None,
+                question: None,
             }),
             wake: Notify::new(),
             edited: Notify::new(),
@@ -95,8 +103,8 @@ pub fn build_config(
     };
     let passphrase = if s.encryption {
         let p = passphrase.unwrap_or_default();
-        if p.chars().count() < 8 {
-            return Err("Please enter an encryption passphrase of at least 8 characters.".into());
+        if p.chars().count() < MIN_PASSPHRASE_CHARS {
+            return Err("Please enter an encryption passphrase of at least 12 characters.".into());
         }
         Some(p)
     } else {
@@ -184,9 +192,24 @@ fn describe(e: &notter_core::Error) -> (&'static str, String) {
     }
 }
 
+/// The text shown while sync waits for an answer.
+fn waiting_message(q: &DeleteQuestion) -> String {
+    let notes = if q.count == 1 {
+        "1 note".to_string()
+    } else {
+        format!("{} notes", q.count)
+    };
+    format!("Sync is waiting for you: it wants to delete {notes}. Click to answer.")
+}
+
+/// Locks a mutex even if a panic poisoned it (the data is still usable here).
+fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl SyncManager {
     pub fn status(&self) -> SyncStatus {
-        self.status.lock().expect("sync status").clone()
+        guard(&self.status).clone()
     }
 
     fn set_status(
@@ -196,13 +219,19 @@ impl SyncManager {
         message: Option<String>,
         synced_now: bool,
     ) {
-        let status = {
-            let mut s = self.status.lock().expect("sync status");
+        self.update_status(app, |s| {
             s.state = state;
             s.message = message;
             if synced_now {
                 s.last_sync = Some(now_ms());
             }
+        });
+    }
+
+    fn update_status(&self, app: &AppHandle, f: impl FnOnce(&mut SyncStatus)) {
+        let status = {
+            let mut s = guard(&self.status);
+            f(&mut s);
             s.clone()
         };
         let _ = app.emit(SYNC_STATUS, status);
@@ -219,19 +248,21 @@ impl SyncManager {
             secrets.get(SECRET_KEY),
             secrets.get(PASSPHRASE_KEY),
         );
+        // A new engine asks its own questions.
+        guard(&self.status).question = None;
         let engine = match config {
             Ok(Some(cfg)) => Some(Arc::new(
                 SyncEngine::new(cfg, state.data_dir.join("sync")).map_err(|e| e.to_string())?,
             )),
             Ok(None) => None,
             Err(e) => {
-                *self.engine.lock().expect("engine") = None;
+                *guard(&self.engine) = None;
                 self.set_status(app, "error", Some(e.clone()), false);
                 return Err(e);
             }
         };
         let on = engine.is_some();
-        *self.engine.lock().expect("engine") = engine;
+        *guard(&self.engine) = engine;
         if on {
             self.set_status(app, "idle", None, false);
             self.wake.notify_one();
@@ -251,18 +282,39 @@ impl SyncManager {
         self.edited.notify_one();
     }
 
+    /// The user's answer to "Sync wants to delete N notes" (`delete`: "Delete
+    /// them", otherwise "Keep my notes"). Syncs right away to apply it.
+    pub fn answer(&self, app: &AppHandle, token: &str, delete: bool) -> bool {
+        let Some(engine) = guard(&self.engine).clone() else {
+            return false;
+        };
+        let taken = engine.answer_deletions(token, delete);
+        if taken {
+            self.update_status(app, |s| {
+                s.question = None;
+                if s.state == "waiting" {
+                    s.state = "idle";
+                    s.message = None;
+                }
+            });
+        }
+        // Applies the answer, or (a stale question) asks the current one.
+        self.kick();
+        taken
+    }
+
     /// Runs one sync now and waits for it.
     pub async fn run_once(&self, app: &AppHandle) -> Result<Option<SyncReport>, String> {
-        let Some(engine) = self.engine.lock().expect("engine").clone() else {
+        let Some(engine) = guard(&self.engine).clone() else {
             return Ok(None);
         };
         let Ok(lib) = app.state::<AppState>().library() else {
             return Ok(None);
         };
         let _one_at_a_time = self.running.lock().await;
-        let last = self.status().last_sync;
-        let _ = last;
         self.set_status(app, "syncing", None, false);
+        // (`sync` never panics; a failure comes back as an error below, so the
+        // background loop keeps running.)
         match engine.sync(&lib).await {
             Ok(report) => {
                 let message = if report.conflicts.is_empty() {
@@ -273,7 +325,23 @@ impl SyncManager {
                         report.conflicts.join(", ")
                     ))
                 };
-                self.set_status(app, "idle", message, true);
+                // Waiting for an answer isn't an error, and it doesn't make the
+                // loop sync any more often: it asks again on the next round.
+                let question = report.question.clone();
+                self.update_status(app, |s| {
+                    match &question {
+                        Some(q) => {
+                            s.state = "waiting";
+                            s.message = Some(waiting_message(q));
+                        }
+                        None => {
+                            s.state = "idle";
+                            s.message = message;
+                        }
+                    }
+                    s.question = question;
+                    s.last_sync = Some(now_ms());
+                });
                 if !report.changes.is_empty() {
                     let _ = app.emit(LIBRARY_CHANGED, report.changes.clone());
                 }
@@ -286,6 +354,58 @@ impl SyncManager {
                 Err(message)
             }
         }
+    }
+}
+
+/// "Sync wants to delete N notes": the user's answer (`delete`: "Delete them",
+/// otherwise "Keep my notes"). `false` if that question isn't current any
+/// more (a new one comes with the next sync, which starts right away).
+#[tauri::command]
+pub async fn sync_answer(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    token: String,
+    delete: bool,
+) -> Result<bool, String> {
+    Ok(state.sync.answer(&app, &token, delete))
+}
+
+/// New encrypted storage needs a passphrase of at least 12 characters, while a
+/// shorter one keeps working for storage already set up with it (by an older
+/// version, whose minimum was 8). Checked when the settings are saved, so the
+/// rule shows up right there; when the storage can't be reached now, sync
+/// itself refuses to set up new storage with it.
+pub async fn check_new_passphrase(
+    app: &AppHandle,
+    config: &SyncSettings,
+    secret: Option<String>,
+    passphrase: Option<String>,
+) -> Result<(), String> {
+    let Some(p) = passphrase.filter(|p| !p.is_empty()) else {
+        return Ok(()); // keeps the saved one
+    };
+    if !config.encryption || p.chars().count() >= notter_core::sync::MIN_NEW_PASSPHRASE_CHARS {
+        return Ok(());
+    }
+    let state = app.state::<AppState>();
+    // The saved password only for the saved server (as in "Test Connection").
+    let same = same_server(config, &state.settings().sync);
+    let secret = secret
+        .filter(|s| !s.is_empty())
+        .or_else(|| same.then(|| secrets_of(app).get(SECRET_KEY)).flatten());
+    // Other problems with the settings are reported when they're saved.
+    let Ok(Some(cfg)) = build_config(config, "check", secret, Some(p)) else {
+        return Ok(());
+    };
+    let dir = state.data_dir.join("sync-check");
+    let Ok(engine) = SyncEngine::new(cfg, dir.clone()) else {
+        return Ok(());
+    };
+    let result = engine.check_new_passphrase().await;
+    let _ = std::fs::remove_dir_all(&dir);
+    match result {
+        Err(notter_core::Error::Invalid(m)) => Err(m),
+        _ => Ok(()),
     }
 }
 
@@ -402,8 +522,44 @@ pub fn save_settings(
 
 #[cfg(test)]
 mod tests {
-    use super::{same_server, secure_address};
+    use super::{build_config, same_server, secure_address, waiting_message};
     use crate::settings::SyncSettings;
+    use notter_core::sync::DeleteQuestion;
+
+    #[test]
+    fn waiting_for_an_answer_says_so_plainly() {
+        let q = DeleteQuestion {
+            count: 143,
+            ..Default::default()
+        };
+        assert_eq!(
+            waiting_message(&q),
+            "Sync is waiting for you: it wants to delete 143 notes. Click to answer."
+        );
+        let one = DeleteQuestion {
+            count: 1,
+            ..Default::default()
+        };
+        assert!(waiting_message(&one).contains("delete 1 note."));
+    }
+
+    #[test]
+    fn existing_passphrases_of_8_characters_still_load() {
+        let s = SyncSettings {
+            provider: "webdav".into(),
+            webdav_url: "https://dav.example.com/notes".into(),
+            encryption: true,
+            ..Default::default()
+        };
+        // Set up with an older version (minimum 8): still accepted here; only
+        // new encrypted storage needs 12 (checked when saving, and by sync).
+        let cfg = build_config(&s, "Laptop", None, Some("eight ch".into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(cfg.passphrase.as_deref(), Some("eight ch"));
+        let e = build_config(&s, "Laptop", None, Some("seven c".into())).unwrap_err();
+        assert!(e.contains("12 characters"), "{e}");
+    }
 
     #[test]
     fn plain_http_only_on_the_home_network() {

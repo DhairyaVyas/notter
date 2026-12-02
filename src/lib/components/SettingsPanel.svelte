@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { NOTE_FONTS, NOTE_FONT_GROUPS } from '../fonts'
   import { api, call, pickFolder, type Settings, type Snippet, type SyncSettings } from '../api'
+  import { MIN_NEW_PASSPHRASE, passphraseStrength } from '../passphrase'
   import { DATE_PRESETS, TIME_PRESETS, formatDate } from '../editor'
   import { store, type SettingsTab } from '../store.svelte'
   import AddonSettings from './AddonSettings.svelte'
@@ -54,6 +55,7 @@
   let deviceName = $state((store.settings as Settings).deviceName)
   let saved = $state<{ secret: boolean; passphrase: boolean }>({ secret: false, passphrase: false })
   let syncMsg = $state<{ ok: boolean; text: string } | null>(null)
+  const strength = $derived(passphraseStrength(passphrase))
   let busy = $state(false)
   let showHelp = $state(false)
   let showAdvanced = $state(false)
@@ -465,7 +467,13 @@
                 every device, can read them. If you forget the passphrase, the synced copy can't be recovered (your local
                 notes are not affected).
               </p>
-              <label class="form-line"><span>Passphrase</span><input type="password" bind:value={passphrase} placeholder={saved.passphrase ? 'Saved securely — leave empty to keep' : 'At least 8 characters'} autocomplete="new-password" /></label>
+              <label class="form-line"><span>Passphrase</span><input type="password" bind:value={passphrase} placeholder={saved.passphrase ? 'Saved securely — leave empty to keep' : `At least ${MIN_NEW_PASSPHRASE} characters`} autocomplete="new-password" aria-describedby="passphrase-strength" /></label>
+              {#if passphrase}
+                <p id="passphrase-strength" class="strength s{strength.level}" role="status">
+                  <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <b>{strength.label}.</b> {strength.hint}
+                </p>
+              {/if}
             {/if}
             <label class="form-line"><span>This device's name</span><input type="text" bind:value={deviceName} placeholder="Laptop" /></label>
           {/if}
@@ -879,6 +887,43 @@
     background: var(--accent-soft);
     font-size: 0.83rem;
     line-height: 1.5;
+  }
+
+  /* Passphrase strength: three bars, coloured by level, then a short hint. */
+  .strength {
+    margin: -2px 0 8px;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--text-muted);
+  }
+
+  .strength .bars {
+    display: inline-flex;
+    gap: 3px;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+
+  .strength .bars i {
+    width: 18px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border);
+  }
+
+  .strength.s0 b,
+  .strength.s1 b {
+    color: var(--danger);
+  }
+
+  .strength.s1 .bars i:nth-child(1),
+  .strength.s0 .bars i:nth-child(1) {
+    background: var(--danger);
+  }
+
+  .strength.s2 .bars i:nth-child(-n + 2),
+  .strength.s3 .bars i {
+    background: var(--accent);
   }
 
   .ok,

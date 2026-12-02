@@ -760,11 +760,10 @@ mod tests {
             opts: PutOptions,
         ) -> object_store::Result<PutResult> {
             self.puts.fetch_add(1, Ordering::SeqCst);
-            if self
-                .busy
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-                .is_ok()
-            {
+            let busy = self.busy.load(Ordering::SeqCst);
+            if busy > 0 {
+                // (One upload at a time in these tests.)
+                self.busy.store(busy - 1, Ordering::SeqCst);
                 return Err(object_store::Error::Generic {
                     store: "HTTP",
                     source: self.error.into(),

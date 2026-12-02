@@ -670,6 +670,7 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
   sync_secrets_saved: () => ({ secret: false, passphrase: false }),
   sync_test: () => 'Connected (browser preview: nothing was really checked).',
   sync_configure: (a) => Object.assign(settings, { sync: a.config }),
+  sync_answer: () => false,
   list_versions: (a): NoteVersion[] => {
     const id = a.id as string
     const current = notes.has(id) ? bodies.get(id) : undefined

@@ -85,6 +85,8 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Home-screen widgets: a notes list (pinned, recent or one folder) and quick buttons | 0.5 | — | — | — | ✅ |
 | Close the note: press Esc twice | 0.5 | ✅ | ✅ | ✅ | ✅ with a keyboard |
 | Safety check: links open only documents, pictures, audio and video; notes, old versions and saved web pages can't run anything | 0.5 | ✅ | ✅ | ✅ | ✅ |
+| Sync asks before deleting many notes ("Sync wants to delete 143 notes: Delete them / Keep my notes") | 0.6 | ✅ | ✅ | ✅ | ✅ |
+| Sync safety: encrypted sync refuses old copies of notes, a note deleted for good elsewhere goes to Recently Deleted here, 12-character passphrases for new encrypted storage | 0.6 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -434,7 +436,17 @@ notes unprotected over the internet.
 - Works fully offline: changes wait and sync later.
 - If the same note was edited on two devices, the changes are merged. If they can't be merged,
   you get both: the original and a copy named "Title (conflict – Device – date)". Text is never silently lost.
-- Deleting a note on one device moves it to Recently Deleted everywhere.
+- Deleting a note on one device moves it to Recently Deleted everywhere. If a note is deleted for good
+  on one device while another device was still using it, the other device moves it to its Recently
+  Deleted instead of erasing it, so there's always a way back.
+- **Safety stop:** if one sync would delete more than 10 of your notes (and more than a quarter of
+  them, or more than 100), it deletes nothing and asks first: *"Sync wants to delete 143 notes"*.
+  **Keep my notes** keeps them, and your other devices get them back; **Delete them** moves them to
+  Recently Deleted. Everything else keeps syncing while it waits; the status at the bottom of the
+  sidebar says *Needs your answer* until you choose. This also catches notes whose files vanished
+  from the notes folder on one device (say, a cloud drive that came back empty).
+- Pictures and files that sync brings to a Windows PC are marked as downloaded from the internet,
+  so Office opens them in Protected View, as it does for email attachments.
 - Passwords and keys are stored in your system's secure keychain (Android Keystore on phones). A saved
   password is only used for the server it was saved for: change the address or account and you type it again.
 
@@ -443,6 +455,15 @@ With encryption on, everything in your bucket is scrambled with your passphrase 
 device. Nobody, including you, can read the notes straight from the bucket any more: only Notter with
 the same passphrase can. **If you forget the passphrase, the synced copy can't be recovered** (your
 notes on each device are unaffected).
+
+- New encrypted storage needs a passphrase of **at least 12 characters** (a few unrelated words work
+  well); Settings shows how strong it is as you type. Storage set up earlier with a shorter one keeps
+  working with it.
+- The storage can't read or change your notes, and since 0.6 it can't slip in an old copy of a note
+  either: Notter only takes a copy that is the newest it knows of.
+- **Update all your devices to 0.6 together:** after the first sync from 0.6, devices still on 0.5
+  stop syncing with "written by a newer version of Notter, update the app" (nothing is lost; they
+  sync again once updated). Storage without encryption works with 0.5 and 0.6 side by side.
 
 ---
 

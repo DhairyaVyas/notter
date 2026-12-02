@@ -1109,5 +1109,6 @@ pub async fn sync_configure(
     passphrase: Option<String>,
     device_name: Option<String>,
 ) -> CmdResult<Settings> {
+    crate::sync::check_new_passphrase(&app, &config, secret.clone(), passphrase.clone()).await?;
     crate::sync::save_settings(&app, config, secret, passphrase, device_name)
 }

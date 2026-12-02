@@ -240,13 +240,10 @@ impl StateStore {
                     })
                 })
                 .collect();
-            jobs.into_iter()
-                .map(|j| {
-                    j.join().unwrap_or_else(|_| {
-                        Err(Error::Other("saving the sync state failed".into()))
-                    })
-                })
-                .collect::<Result<()>>()
+            jobs.into_iter().try_for_each(|j| {
+                j.join()
+                    .unwrap_or_else(|_| Err(Error::Other("saving the sync state failed".into())))
+            })
         })
     }
 
@@ -257,6 +254,61 @@ impl StateStore {
             if valid_hash(h) && !used.contains(h.as_str()) {
                 let _ = fs::remove_file(self.base_path(h));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync::content_hash;
+
+    #[test]
+    fn base_files_are_checked_and_never_named_by_strange_values() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = StateStore::new(tmp.path().to_path_buf());
+        let text = "---\nid: X\n---\n# Hi\n";
+        let h = content_hash(text);
+        s.write_base(&h, text).unwrap();
+        assert_eq!(s.read_base(&h).as_deref(), Some(text));
+        // No temporary files left behind.
+        assert_eq!(fs::read_dir(tmp.path().join(BASE_DIR)).unwrap().count(), 1);
+
+        // Damaged on disk: treated as missing.
+        fs::write(tmp.path().join(BASE_DIR).join(&h), "damaged").unwrap();
+        assert_eq!(s.read_base(&h), None);
+
+        // A hash that isn't one never becomes a path.
+        fs::write(tmp.path().join("outside"), "keep").unwrap();
+        for bad in [
+            "../outside",
+            "..",
+            "",
+            "ABCDEF0123456789ABCDEF0123456789",
+            "g123",
+        ] {
+            assert!(!valid_hash(bad));
+            assert_eq!(s.read_base(bad), None);
+            assert!(s.write_base(bad, "x").is_err());
+        }
+        let st = SyncState::default();
+        s.remove_unreferenced(&st, &["../../outside".to_string()].into());
+        assert!(tmp.path().join("outside").exists());
+    }
+
+    #[test]
+    fn many_base_files_are_written_together() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = StateStore::new(tmp.path().to_path_buf());
+        let items: Vec<(String, String)> = (0..100)
+            .map(|i| {
+                let t = format!("note {i}\n");
+                (content_hash(&t), t)
+            })
+            .collect();
+        s.write_bases(&items).unwrap();
+        for (h, t) in &items {
+            assert_eq!(s.read_base(h).as_deref(), Some(t.as_str()));
         }
     }
 }

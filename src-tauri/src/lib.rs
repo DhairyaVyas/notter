@@ -213,6 +213,7 @@ pub fn run() {
             commands::sync_secrets_saved,
             commands::sync_test,
             commands::sync_configure,
+            sync::sync_answer,
             lock::lock_status,
             lock::set_lock_password,
             lock::unlock_session,
