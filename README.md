@@ -85,6 +85,9 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Home-screen widgets: a notes list (pinned, recent or one folder) and quick buttons | 0.5 | — | — | — | ✅ |
 | Close the note: press Esc twice | 0.5 | ✅ | ✅ | ✅ | ✅ with a keyboard |
 | Safety check: links open only documents, pictures, audio and video; notes, old versions and saved web pages can't run anything | 0.5 | ✅ | ✅ | ✅ | ✅ |
+| Stays clear of the status bar, the navigation bar or buttons and the keyboard (also on its side); their icons stay readable in light and dark mode | 0.6 | — | — | — | ✅ |
+| Locked notes: no screenshots or recent-apps preview while one is open; they lock again after a minute away | 0.6 | — | — | — | ✅ |
+| Phone backups take only your notes, not settings, passwords or history | 0.6 | — | — | — | ✅ |
 
 ---
 
@@ -288,6 +291,8 @@ Download the file for your system from the **Releases** page of this repository.
     Click the notification to open the note. Mac: if none appear, allow Notter in System Settings → Notifications.
   - Android: the phone shows them on time, also when Notter is closed or the phone is asleep, and again after a
     restart. The first time you set a reminder, Android asks to allow notifications. Tap one to open its note.
+    If your phone hides notification contents on the lock screen (Android Settings → Notifications), a locked
+    phone shows only **Reminder** and the time, not the note's title or text.
   - Each device notifies on its own (a reminder synced to your phone and your PC pops up on both). Turn them off in
     Settings → General → Reminders. Locked notes never notify (their text is encrypted).
 - **Reminders list:** **Reminders** in the sidebar lists the notes with reminders, soonest first (overdue ones at
@@ -367,6 +372,9 @@ Lock a note from its ••• menu. The first time, you create a password (with
 encrypted in the file, in sync and in exports; the list, search, other programs and AI apps only see the title.
 One password opens all locked notes; they lock again after 15 minutes or when you close the window (or with the
 open-padlock button). **A forgotten password can't be recovered.**
+On Android they also lock once Notter has been in the background for a minute (Home, another app, or the screen
+turned off; a quick trip to pick a photo or share something keeps them open), and while a locked note is open
+the screen can't be captured and the recent-apps screen shows it blank.
 
 ### AI connection (optional add-on)
 **Settings → AI → Install** downloads a small add-on (about 3 MB, checked against the app's signing key), then
@@ -377,7 +385,10 @@ terminal. Claude can then search and read your notes (and, if you allow it, crea
 - **Desktop:** the folder you chose on first start (default: `Documents/Notter`).
   Use **Settings → Show Notes Folder** to open it. You can change it anytime.
 - **Android:** inside the app's private storage. Use **Settings → General → Back Up All Notes…**
-  to save or share a copy.
+  to save or share a copy. The phone's own backup (Google backup, copying to a new phone) takes along only the
+  notes (locked ones stay encrypted), and Google backup only when it's end-to-end encrypted (the phone has a
+  screen lock). Settings, sync passwords, the locked-notes password check and version history stay on the old
+  phone: after a restore, set up sync again, and enter the locked-notes password once (the hint isn't kept).
 
 Each note looks like this on disk. Only the few lines at the top are added by the app:
 
