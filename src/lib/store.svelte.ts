@@ -201,6 +201,8 @@ class Store {
   dialog = $state<DialogRequest | null>(null)
   /** Note(s) the "Move to…" picker is open for. */
   moveTarget = $state<string | string[] | null>(null)
+  /** A folder being moved with "Move to…" (the folder picker). */
+  folderMoveTarget = $state<string | null>(null)
   /** Several notes picked with Ctrl/Cmd-click or Shift-click (2 or more = bulk actions). */
   multi = $state.raw<Set<string>>(new Set())
   private anchor: string | null = null
@@ -1420,8 +1422,14 @@ class Store {
     if (!snap) return
     const depth = (parent ? parent.split('/').length : 0) + 1
     const moved = snap.folders.find((f) => !before.has(f) && f.split('/').length === depth)
+    const v = this.view
     this.applyLocal(snap)
-    if (moved) this.moveFolderSettings(path, moved)
+    if (moved) {
+      this.moveFolderSettings(path, moved)
+      // Viewing the moved folder (or one inside it): keep showing it.
+      if (v.kind === 'folder' && (v.path === path || v.path.startsWith(path + '/')))
+        this.view = { kind: 'folder', path: moved + v.path.slice(path.length) }
+    }
   }
 
   async deleteFolder(path: string): Promise<void> {

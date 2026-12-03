@@ -100,10 +100,21 @@
   <button class="icon-btn" onclick={onimage} aria-label="Insert image" title="Image"><Icon name="image" /></button>
   {#if !compact}
     <span class="sep"></span>
-    <button class="icon-btn" disabled={!active?.canUndo} onclick={run((ed) => ed.undo())} aria-label="Undo" title="Undo ({mod}Z)"><Icon name="undo" /></button>
-    <button class="icon-btn" disabled={!active?.canRedo} onclick={run((ed) => ed.redo())} aria-label="Redo" title="Redo"><Icon name="redo" /></button>
+    {@render history()}
   {/if}
 </div>
+{#if compact}
+  <!-- Phones: always in reach at the right end, outside the part that scrolls. -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="history" role="group" aria-label="Undo and redo" onmousedown={(e) => e.preventDefault()}>
+    {@render history()}
+  </div>
+{/if}
+
+{#snippet history()}
+  <button class="icon-btn" disabled={!active?.canUndo} onclick={run((ed) => ed.undo())} aria-label="Undo" title="Undo ({mod}Z)"><Icon name="undo" /></button>
+  <button class="icon-btn" disabled={!active?.canRedo} onclick={run((ed) => ed.redo())} aria-label="Redo" title="Redo"><Icon name="redo" /></button>
+{/snippet}
 
 <style>
   .toolbar {
@@ -136,6 +147,15 @@
     letter-spacing: -0.02em;
   }
 
+  .history {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 2px;
+    margin-left: 4px;
+    padding-left: 4px;
+    border-left: 1px solid var(--border);
+  }
   .sep {
     width: 1px;
     height: 18px;

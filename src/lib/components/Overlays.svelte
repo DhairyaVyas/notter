@@ -1,7 +1,7 @@
 <script lang="ts">
   // Context menu, dialogs, the "Move to" picker and toasts. One instance lives in App.
   import { tick } from 'svelte'
-  import { store, type FolderNode } from '../store.svelte'
+  import { store, folderName, type FolderNode } from '../store.svelte'
   import Icon from './Icon.svelte'
 
   // ---- context menu -------------------------------------------------------
@@ -80,6 +80,20 @@
     if (ids.length) void store.moveNotes(ids, folder)
   }
 
+  // ---- folder move picker ----------------------------------------------------------
+  const folderMoving = $derived(store.folderMoveTarget)
+  const folderParent = $derived(folderMoving?.includes('/') ? folderMoving.slice(0, folderMoving.lastIndexOf('/')) : '')
+  /** Folders it can go into: not itself or anything inside it. */
+  const folderTargets = $derived(
+    folderMoving ? flat(store.tree).filter((f) => f.path !== folderMoving && !f.path.startsWith(folderMoving + '/')) : [],
+  )
+
+  function moveFolderTo(parent: string) {
+    const path = store.folderMoveTarget
+    store.folderMoveTarget = null
+    if (path && parent !== folderParent) void store.moveFolder(path, parent)
+  }
+
   // ---- toast --------------------------------------------------------------------
   let toastVisible = $state(false)
   let toastTimer: ReturnType<typeof setTimeout> | undefined
@@ -97,6 +111,7 @@
     if (e.key === 'Escape') {
       if (store.dialog) finish(false)
       else if (store.moveTarget) store.moveTarget = null
+      else if (store.folderMoveTarget) store.folderMoveTarget = null
     }
   }}
 />
@@ -167,6 +182,27 @@
     <div class="actions">
       <button class="secondary" onclick={() => store.newFolder('')}>New Folder…</button>
       <button class="primary" onclick={() => (store.moveTarget = null)}>Done</button>
+    </div>
+  </div>
+{/if}
+
+{#if folderMoving}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="scrim" onclick={() => (store.folderMoveTarget = null)}></div>
+  <div class="dialog picker" role="dialog" aria-modal="true" aria-labelledby="move-folder-title">
+    <h3 id="move-folder-title">Move “{folderName(folderMoving)}” to…</h3>
+    <div class="folders">
+      <button class:current={folderParent === ''} onclick={() => moveFolderTo('')}>
+        <Icon name="notes" /> <span>Top level</span>
+      </button>
+      {#each folderTargets as f (f.path)}
+        <button class:current={folderParent === f.path} style:padding-left="{12 + f.depth * 16}px" onclick={() => moveFolderTo(f.path)}>
+          <Icon name="folder" /> <span>{f.name}</span>
+        </button>
+      {/each}
+    </div>
+    <div class="actions">
+      <button class="secondary" onclick={() => (store.folderMoveTarget = null)}>Cancel</button>
     </div>
   </div>
 {/if}

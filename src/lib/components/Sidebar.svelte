@@ -54,9 +54,7 @@
           icon: 'star',
           action: () => store.toggleFavorite(path),
         },
-        ...(path.includes('/')
-          ? [{ label: 'Move to Top Level', icon: 'move', action: () => void store.moveFolder(path, '') }]
-          : []),
+        { label: 'Move to…', icon: 'move', action: () => (store.folderMoveTarget = path) },
         { label: 'Template for New Notes…', icon: 'notes', action: () => folderTemplateMenu(path, e.clientX, e.clientY) },
         { label: 'Export Folder as Zip…', icon: 'download', action: () => void exportFolderZip(path) },
         ...(canPrint() ? [{ label: 'Print Folder or Save as PDF…', icon: 'print', action: () => void printFolder(path) }] : []),
