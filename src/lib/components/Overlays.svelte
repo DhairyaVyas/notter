@@ -92,9 +92,11 @@
   )
 
   function moveFolderTo(parent: string) {
+    // Read before the picker closes: closing it empties `folderParent`.
     const path = store.folderMoveTarget
+    const from = folderParent
     store.folderMoveTarget = null
-    if (path && parent !== folderParent) void store.moveFolder(path, parent)
+    if (path && parent !== from) void store.moveFolder(path, parent)
   }
 
   // ---- toast --------------------------------------------------------------------
