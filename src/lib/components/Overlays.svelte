@@ -78,6 +78,8 @@
     const ids = movingIds
     store.moveTarget = null
     if (ids.length) void store.moveNotes(ids, folder)
+    // Phones: the ticked notes have gone where they were sent.
+    if (store.selecting) store.clearMulti()
   }
 
   // ---- folder move picker ----------------------------------------------------------

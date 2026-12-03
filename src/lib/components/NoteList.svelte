@@ -82,14 +82,18 @@
       store.menu = { x, y, items: bulkItems(ids) }
       return
     }
-    void store.selectNote(id)
+    // Phones: the menu opens over the list (the note itself stays closed).
+    if (!store.narrow) void store.selectNote(id)
+    const select: MenuItem[] = store.narrow && !store.selecting ? [{ label: 'Select', icon: 'check', action: () => store.startSelecting(id) }] : []
     const items: MenuItem[] =
       m.deleted != null
         ? [
+            ...select,
             { label: 'Restore', icon: 'restore', action: () => void store.restoreNote(id) },
             { label: 'Delete Permanently', icon: 'trash', danger: true, action: () => void store.deleteNote(id) },
           ]
         : [
+            ...select,
             { label: m.pinned ? 'Unpin Note' : 'Pin Note', icon: m.pinned ? 'unpin' : 'pin', action: () => void store.togglePin(id) },
             { label: 'Move to…', icon: 'move', action: () => (store.moveTarget = id) },
             { label: 'Duplicate', icon: 'copy', action: () => void store.duplicateNote(id) },
@@ -111,6 +115,21 @@
             { label: 'Delete', icon: 'trash', danger: true, action: () => void store.deleteNote(id) },
           ]
     store.menu = { x, y, items }
+  }
+
+  // ---- phones: ticking notes ("Select") ----
+  const ticked = $derived([...store.multi])
+  const tickedInTrash = $derived(ticked.length > 0 && ticked.every((i) => store.notes.get(i)?.deleted != null))
+  const tickedPinned = $derived(ticked.length > 0 && ticked.every((i) => store.notes.get(i)?.pinned))
+  const allTicked = $derived(store.orderedIds.length > 0 && store.orderedIds.every((i) => store.multi.has(i)))
+
+  /** Runs a bulk action on the ticked notes; selecting ends if it did anything (not on Cancel). */
+  async function onTicked(fn: (ids: string[]) => Promise<void>) {
+    const ids = [...store.multi]
+    if (!ids.length) return
+    const before = ids.map((i) => store.notes.get(i))
+    await fn(ids)
+    if (ids.some((i, k) => store.notes.get(i) !== before[k])) store.clearMulti()
   }
 
   function bulkItems(ids: string[]): MenuItem[] {
@@ -222,7 +241,13 @@
 
 <section class="notes" aria-label="Notes">
   <header class="bar">
-    {#if store.narrow}
+    {#if store.narrow && store.selecting}
+      <button class="link-btn select-btn" onclick={() => store.clearMulti()}>Cancel</button>
+      <div class="heading">
+        <h2>{ticked.length ? `${ticked.length} selected` : 'Select notes'}</h2>
+      </div>
+      <button class="link-btn select-btn" onclick={() => store.selectAllShown()}>{allTicked ? 'Select None' : 'Select All'}</button>
+    {:else if store.narrow}
       <button class="icon-btn back" onclick={() => (store.pane = 'folders')} aria-label="Folders">
         <Icon name="chevron-left" size={22} /><span>Folders</span>
       </button>
@@ -231,11 +256,13 @@
         <Icon name="sidebar" />
       </button>
     {/if}
+    {#if !(store.narrow && store.selecting)}
     <div class="heading">
       <h2>{viewTitle(store.view)}</h2>
       <span class="count">{noteCount} {noteCount === 1 ? 'note' : 'notes'}</span>
     </div>
-    {#if store.view.kind !== 'trash' && store.view.kind !== 'reminders'}
+    {/if}
+    {#if store.view.kind !== 'trash' && store.view.kind !== 'reminders' && !(store.narrow && store.selecting)}
       <button class="icon-btn" onclick={sortMenu} aria-label="Sort notes" title="Sort: {sortLabels[store.settings?.sortBy ?? 'updated']}">
         <Icon name="sort" />
       </button>
@@ -380,13 +407,16 @@
             <NoteRow
               note={item.note}
               snippet={item.snippet}
-              selected={store.multi.size > 1 ? store.multi.has(item.note.id) : item.note.id === store.selectedId}
+              selected={store.selecting || store.multi.size > 1 ? store.multi.has(item.note.id) : item.note.id === store.selectedId}
               {terms}
-              swipeable={store.narrow}
+              swipeable={store.narrow && !store.selecting}
+              checkbox={store.narrow && store.selecting}
               showFolder={showFolders}
               when={item.when}
               onselect={(e) =>
-                store.narrow
+                store.narrow && store.selecting
+                  ? store.toggleSelected(item.note.id)
+                  : store.narrow
                   ? store.selectNote(item.note.id)
                   : store.clickNote(item.note.id, !!(e && (e.ctrlKey || e.metaKey)), !!e?.shiftKey)}
               onmenu={(x, y) => noteMenu(item.note.id, x, y)}
@@ -400,7 +430,18 @@
     {/if}
   </div>
 
-  {#if store.narrow && store.view.kind !== 'trash'}
+  {#if store.narrow && store.selecting}
+    <div class="select-bar" role="toolbar" aria-label="Selected notes">
+      {#if tickedInTrash}
+        <button class="secondary" disabled={!ticked.length} onclick={() => onTicked((ids) => store.restoreNotes(ids))}><Icon name="restore" size={16} /> Restore</button>
+        <button class="secondary danger-text" disabled={!ticked.length} onclick={() => onTicked((ids) => store.deleteNotes(ids))}><Icon name="trash" size={16} /> Delete</button>
+      {:else}
+        <button class="secondary" disabled={!ticked.length} onclick={() => (store.moveTarget = [...store.multi])}><Icon name="move" size={16} /> Move</button>
+        <button class="secondary" disabled={!ticked.length} onclick={() => onTicked((ids) => store.pinNotes(ids, !tickedPinned))}><Icon name={tickedPinned ? 'unpin' : 'pin'} size={16} /> {tickedPinned ? 'Unpin' : 'Pin'}</button>
+        <button class="secondary danger-text" disabled={!ticked.length} onclick={() => onTicked((ids) => store.deleteNotes(ids))}><Icon name="trash" size={16} /> Delete</button>
+      {/if}
+    </div>
+  {:else if store.narrow && store.view.kind !== 'trash'}
     <!-- A long press (or right-click) offers the templates. -->
     <button
       class="fab"
@@ -703,6 +744,29 @@
 
   .fab:active {
     transform: scale(0.94);
+  }
+
+  .select-btn {
+    padding: 6px 4px;
+    font-size: 0.95rem;
+    white-space: nowrap;
+  }
+
+  /* Phones, while ticking notes: what to do with them, at the bottom. */
+  .select-bar {
+    display: flex;
+    gap: 8px;
+    padding: 8px 12px calc(8px + max(env(safe-area-inset-bottom), var(--notter-inset-bottom, 0px)));
+    border-top: 1px solid var(--border);
+    background: var(--list-bg);
+  }
+  .select-bar button {
+    flex: 1;
+    justify-content: center;
+    gap: 6px;
+  }
+  .select-bar .danger-text {
+    color: var(--danger);
   }
 
   /* New note, and a narrow arrow beside it for templates. */

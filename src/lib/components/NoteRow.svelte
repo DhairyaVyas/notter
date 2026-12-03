@@ -12,6 +12,7 @@
     selected,
     terms,
     swipeable,
+    checkbox = false,
     showFolder = false,
     when = undefined,
     onselect,
@@ -25,6 +26,8 @@
     selected: boolean
     terms: string[]
     swipeable: boolean
+    /** Phones, while ticking notes: a tick circle in front of the note. */
+    checkbox?: boolean
     /** Show the note's folder path on a third line (search results, All Notes). */
     showFolder?: boolean
     /** The Reminders list: when its next reminder goes off (shown instead of the date). */
@@ -144,6 +147,9 @@
     ondragstart={dragstart}
     data-note-id={note.id}
   >
+    {#if checkbox}
+      <span class="tick" class:on={selected} aria-hidden="true">{#if selected}<Icon name="check" size={14} stroke={2.6} />{/if}</span>
+    {/if}
     <div class="title">
       {#if note.pinned && note.deleted == null}<span class="pin-dot" aria-label="Pinned"><Icon name="pin" size={12} stroke={2} /></span>{/if}
       {#if note.locked}<span class="pin-dot" aria-label="Locked"><Icon name="lock" size={12} stroke={2} /></span>{/if}
@@ -206,6 +212,27 @@
 
   .row.selected {
     background: var(--selected);
+  }
+
+  .row:has(> .tick) {
+    padding-left: 48px;
+  }
+  .tick {
+    position: absolute;
+    left: 14px;
+    top: 50%;
+    width: 22px;
+    height: 22px;
+    margin-top: -11px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    border: 2px solid var(--text-muted);
+    color: #fff;
+  }
+  .tick.on {
+    border-color: var(--accent);
+    background: var(--accent);
   }
 
   .row:focus-visible {

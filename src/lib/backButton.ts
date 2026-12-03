@@ -31,6 +31,10 @@ export async function handleBack(): Promise<void> {
     )
     return
   }
+  if (store.selecting) {
+    store.clearMulti()
+    return
+  }
   if (store.findOpen) {
     store.findOpen = false
     return

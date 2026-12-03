@@ -205,6 +205,8 @@ class Store {
   folderMoveTarget = $state<string | null>(null)
   /** Several notes picked with Ctrl/Cmd-click or Shift-click (2 or more = bulk actions). */
   multi = $state.raw<Set<string>>(new Set())
+  /** Phones: ticking notes for Move / Pin / Delete ("Select" in a note's menu). */
+  selecting = $state(false)
   private anchor: string | null = null
   settingsOpen = $state(false)
   settingsTab = $state<SettingsTab>('general')
@@ -779,6 +781,27 @@ class Store {
 
   clearMulti(): void {
     if (this.multi.size) this.multi = new Set()
+    this.selecting = false
+  }
+
+  /** Phones: "Select" on a note starts ticking notes, with this one ticked. */
+  startSelecting(id: string): void {
+    this.multi = new Set([id])
+    this.selecting = true
+  }
+
+  /** Phones, while selecting: a tap ticks or unticks a note. */
+  toggleSelected(id: string): void {
+    const next = new Set(this.multi)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    this.multi = next
+  }
+
+  /** Phones, while selecting: every note in the list, or none if they all are. */
+  selectAllShown(): void {
+    const ids = this.orderedIds
+    this.multi = ids.length && ids.every((id) => this.multi.has(id)) ? new Set() : new Set(ids)
   }
 
   /** The notes a bulk action applies to: the multi-selection, else just `id`. */
