@@ -21,7 +21,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Feature | Since | Windows | Mac | Linux | Android |
 |---|:-:|:-:|:-:|:-:|:-:|
 | Notes are plain Markdown files in normal folders | 0.1 | ✅ | ✅ | ✅ | ✅ |
-| Choose where your notes folder is | 0.1 | ✅ | ✅ | ✅ | — (app storage) |
+| Choose where your notes folder is | 0.1 | ✅ | ✅ | ✅ | ✅ inside Notter, or `Documents/Notter` where other apps can see them (0.6.1, Android 11 or newer) |
 | Editor: titles, headings, lists, checklists, tables, images, code | 0.1 | ✅ | ✅ | ✅ | ✅ |
 | Instant search across all notes | 0.1 | ✅ | ✅ | ✅ | ✅ |
 | Math notes (`=` shows the answer; units, %, currencies) | 0.1 | ✅ | ✅ | ✅ | ✅ |
@@ -38,7 +38,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Back / Forward between notes | 0.2 | ✅ keys, mouse buttons | ✅ keys | ✅ keys, mouse buttons | ✅ back gesture |
 | Ctrl+/ list of every command and shortcut | 0.2 | ✅ | ✅ | ✅ | ✅ ••• → All Commands (0.6.1) |
 | Ctrl+A grows: paragraph → note → everything | 0.2 | ✅ | ✅ | ✅ | — (needs a keyboard) |
-| Share: copy, save as .md / .txt / web page, print or PDF | 0.2 | ✅ | ✅ | ✅ | ✅ share sheet |
+| Share: copy, save as .md / .txt / web page, print or PDF | 0.2 | ✅ | ✅ | ✅ | ✅ share sheet; print or PDF since 0.6.1 |
 | Duplicate a note, folder colours, sort options, folder path above notes | 0.2 | ✅ | ✅ | ✅ | ✅ |
 | AI connection add-on (Claude desktop app, Claude Code) | 0.2 | ✅ | ✅ | ✅ Claude Code | — |
 | Progress bar while a big folder loads | 0.2 | ✅ | ✅ | ✅ | ✅ |
@@ -47,6 +47,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Version history; recover notes deleted permanently | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | Quick Note from anywhere | 0.3 | ✅ Ctrl+Alt+N | ✅ ⌥⌘N | ✅ Ctrl+Alt+N | ✅ Share → Notter |
 | Keep running in the tray / menu bar, open at sign-in | 0.3 | ✅ | ✅ | ✅ (if the desktop has a tray) | — |
+| Sync while Notter is closed | 0.6.1 | ✅ in the tray | ✅ in the menu bar | ✅ in the tray | ✅ about every 30 minutes |
 | Search filters (`in:`, `#tag`, `is:`, `has:`, `edited:` …) and recent searches | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | Smart search by meaning (optional 31 MB download) | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | Select several notes, then move / pin / delete them | 0.3 | ✅ | ✅ | ✅ | ✅ press and hold → Select (0.6.1) |
@@ -60,7 +61,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Today's Note: one note per day, opened with one key | 0.4 | ✅ Ctrl+D | ✅ ⌘D | ✅ Ctrl+D | ✅ sidebar button |
 | Templates (`{date}`, `{title}`, `{cursor}` …) and a template per folder | 0.4 | ✅ | ✅ | ✅ | ✅ |
 | Back up all notes, or one folder, as a .zip | 0.4 | ✅ | ✅ | ✅ | ✅ share sheet |
-| Print a whole folder, or save it as one PDF | 0.4 | ✅ | ✅ | ✅ | — |
+| Print a whole folder, or save it as one PDF | 0.4 | ✅ | ✅ | ✅ | ✅ (0.6.1) |
 | Word count (words, characters, reading time; also for selected text) | 0.4 | ✅ | ✅ | ✅ | ✅ |
 | Columns inside a note (`/columns`, `/columns3`); one under the other on narrow screens | 0.4 | ✅ | ✅ | ✅ | ✅ stacked |
 | Callout boxes: note, tip, important, warning, caution (`/callout`, `/tip`, …; GitHub/Obsidian format) | 0.4 | ✅ | ✅ | ✅ | ✅ |
@@ -186,7 +187,9 @@ Download the file for your system from the **Releases** page of this repository.
   other devices.
 - **Pin, duplicate, move or share** a note from its ••• menu or by right-clicking it; pinned notes stay on top.
   **Share** copies the note (as text or Markdown), saves it as a file (.md, .txt, web page), prints it or saves
-  it as a PDF; on Android it opens the share sheet.
+  it as a PDF; on Android it opens the share sheet. **Print or Save as PDF…** works on Android too (since 0.6.1):
+  ••• → **Share…** → **Print or Save as PDF…**, or press and hold a folder → **Print Folder or Save as PDF…**.
+  Android's print dialog offers your printers and **Save as PDF**.
 - **Copy as Markdown:** select some text and press **Ctrl+Shift+C** (Mac: ⌘⇧C), or choose **Copy Selection as
   Markdown** in the ••• menu, to copy it with its Markdown: `**bold**`, `[links](…)`, `- [ ]` checklists, `##`
   headings, tables. Part of a line copies just that text (with its formatting); a whole line or several lines
@@ -419,8 +422,14 @@ terminal. Claude can then search and read your notes (and, if you allow it, crea
   Use **Settings → Show Notes Folder** to open it. You can change it anytime (**Settings → General → Change…**).
   If you go back to a folder you already used since Notter started, its pictures show again after you restart
   Notter. A note in its own window opens Settings in the main window.
-- **Android:** inside the app's private storage. Use **Settings → General → Back Up All Notes…**
-  to save or share a copy. The phone's own backup (Google backup, copying to a new phone) takes along only the
+- **Android:** inside Notter, where only Notter can see them. Use **Settings → General → Back Up All Notes…**
+  to save or share a copy. To open and edit them with other apps too (file managers, Markor, Obsidian), use
+  **Settings → General → Notes folder → Move to a Visible Folder…** (Android 11 or newer): Notter asks for
+  "All files access" and moves them to `Documents/Notter`. Locked notes stay encrypted there. Notes in the
+  visible folder aren't in the phone's own backup, so use sync or **Back Up All Notes**. **Move Back Inside
+  Notter…** brings them back. A `Documents/Notter` that already has files in it isn't used. If you turn
+  "All files access" off later, Notter tells you when it opens and offers to allow it again or to move the
+  notes back inside. The phone's own backup (Google backup, copying to a new phone) takes along only the
   notes (locked ones stay encrypted), and Google backup only when it's end-to-end encrypted (the phone has a
   screen lock). Settings, sync passwords, the locked-notes password check and version history stay on the old
   phone: after a restore, set up sync again, and enter the locked-notes password once (the hint isn't kept).
@@ -479,6 +488,11 @@ notes unprotected over the internet.
 - Syncs when the app opens, a few seconds after you stop typing, every minute while open, and when
   the app goes to the background or closes. The small status at the bottom of the sidebar shows
   *Synced*, *Syncing…*, *Offline* or *Sync error* (click it for details).
+- **Android, while Notter is closed** (since 0.6.1): with sync set up, the phone also syncs about every 30
+  minutes when it's online and the battery isn't low, so new notes, home-screen widgets and reminders from
+  your other devices arrive without opening the app. Android picks the exact times and may wait longer to save
+  battery. After **Force stop** in Android's settings it stops until you open Notter again. If such a sync
+  would delete many notes, it waits and asks the next time you open Notter.
 - Works fully offline: changes wait and sync later.
 - If the same note was edited on two devices, the changes are merged. If they can't be merged,
   you get both: the original and a copy named "Title (conflict – Device – date)". Text is never silently lost.
