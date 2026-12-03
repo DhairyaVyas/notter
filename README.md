@@ -92,6 +92,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Sync asks before deleting many notes ("Sync wants to delete 143 notes: Delete them / Keep my notes") | 0.6 | ✅ | ✅ | ✅ | ✅ |
 | Sync safety: encrypted sync refuses old copies of notes, a note deleted for good elsewhere goes to Recently Deleted here, 12-character passphrases for new encrypted storage | 0.6 | ✅ | ✅ | ✅ | ✅ |
 | More safety: folders and save places are picked only in Notter's own dialogs, each window can do only what it needs, shortcuts (links) inside the notes folder are never followed, notes over 10 MB are left alone, and deleted text is wiped from Notter's own files | 0.6 | ✅ | ✅ | ✅ | ✅ |
+| Folder colours sync to your other devices (before, each device had its own) | 0.6.1 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -173,8 +174,10 @@ Download the file for your system from the **Releases** page of this repository.
 | Make everything bigger / smaller | Ctrl + / Ctrl − (Ctrl+0 resets) | ⌘+ / ⌘− |
 
 - **The first line is the title.** It's shown large and bold, and the note's file is named after it.
-- **Folders:** click the folder icon next to "Folders". Right-click a folder to rename, nest, colour or delete it.
-  Drag notes onto folders to move them, or drag a folder onto another folder to nest it.
+- **Folders:** click the folder icon next to "Folders". Right-click a folder to rename, nest, colour or delete it
+  (on a phone: press and hold it). Drag notes onto folders to move them, or drag a folder onto another folder to
+  nest it. Folder colours are saved with your notes (in a hidden `.notter` folder inside the notes folder), so
+  they sync to your other devices.
 - **Pin, duplicate, move or share** a note from its ••• menu or by right-clicking it; pinned notes stay on top.
   **Share** copies the note (as text or Markdown), saves it as a file (.md, .txt, web page), prints it or saves
   it as a PDF; on Android it opens the share sheet.

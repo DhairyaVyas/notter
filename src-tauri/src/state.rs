@@ -389,6 +389,17 @@ fn start_watcher(app: &AppHandle, lib: SharedLibrary, root: PathBuf) {
                 }
                 paths.sort();
                 paths.dedup();
+                // Folder colours changed by another program (Dropbox, OneDrive, …).
+                let colors_file = notter_core::folder_colors::file_path(&root);
+                if paths.iter().any(|p| *p == colors_file) {
+                    emit_changes(
+                        &app,
+                        notter_core::Changes {
+                            folders_changed: true,
+                            ..Default::default()
+                        },
+                    );
+                }
                 let partial = if need_full {
                     None
                 } else {
