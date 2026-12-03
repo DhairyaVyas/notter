@@ -2,7 +2,7 @@
   // Version history of one note: the saved versions (newest first), a read-only
   // preview, and "Restore". Also lists notes deleted permanently that still have
   // versions (opened from Recently Deleted).
-  import { htmlMarked } from '../editor/markdown/imagesize'
+  import { htmlMarked } from '../editor/markdown/html'
   import { api, isTauri, type DeletedNoteWithHistory, type NoteVersion, type VersionDoc, type VersionReason } from '../api'
   import { longDate } from '../dates'
   import { imageUrl, rootPartsOf, sanitizeHtml } from '../safehtml'

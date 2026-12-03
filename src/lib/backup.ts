@@ -2,7 +2,7 @@
 // PDF…". The zip is written by Rust (streamed, with progress events); on a
 // computer it goes where the save dialog says, on Android to the share sheet.
 
-import { htmlMarked } from './editor/markdown/imagesize'
+import { htmlMarked } from './editor/markdown/html'
 import { api, call, isTauri, listen, type NoteMeta, type ZipProgress, type ZipSummary } from './api'
 import { formatDate } from './editor'
 import { androidPageMargins, canPrint } from './share'

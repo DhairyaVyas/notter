@@ -8,7 +8,7 @@
 // - A description that really ends like a size ("Score|100") is written with
 //   "&#124;" for its last "|", so it isn't read back as one (serialize.ts).
 
-import { Marked, Renderer, type MarkedExtension, type Tokens } from 'marked'
+import { Renderer, type MarkedExtension, type Tokens } from 'marked'
 
 /** Narrowest width a picture can be dragged to (px). */
 export const MIN_IMAGE_WIDTH = 48
@@ -68,6 +68,3 @@ export const sizedImages: MarkedExtension = {
     },
   },
 }
-
-/** marked with sized pictures, for HTML made from a note. */
-export const htmlMarked = new Marked(sizedImages)

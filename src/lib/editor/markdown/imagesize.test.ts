@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { EditorState, NodeSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { getHeadlessSchema, markdownRoundTrip as rt, parseMarkdown, serializeMarkdown } from './index'
-import { htmlMarked, imageWidth, splitImageSize, withoutImageSize } from './imagesize'
+import { htmlMarked } from './html'
+import { imageWidth, splitImageSize, withoutImageSize } from './imagesize'
 import { selectionMarkdown } from './selection'
 import { markdownToPlain } from '../../text'
 
@@ -138,5 +139,10 @@ describe('web page export and printing', () => {
     expect(html('![Cat](cat.png)')).toBe('<p><img src="cat.png" alt="Cat"></p>')
     expect(html('![a|b](cat.png)')).toBe('<p><img src="cat.png" alt="a|b"></p>')
     expect(html('![Score\\|100](cat.png)')).toBe('<p><img src="cat.png" alt="Score|100"></p>')
+  })
+
+  it('shows highlights as in the editor, not math', () => {
+    expect(html('A ==big **deal**== here')).toBe('<p>A <mark>big <strong>deal</strong></mark> here</p>')
+    expect(html('a==b==c and x === y')).toBe('<p>a==b==c and x === y</p>')
   })
 })

@@ -1,7 +1,7 @@
 // Sharing one note: copy it, save it as a file, print it, or (Android) send it
 // to another app through the share sheet.
 
-import { htmlMarked } from './editor/markdown/imagesize'
+import { htmlMarked } from './editor/markdown/html'
 import { api, call, isTauri } from './api'
 import { store, type MenuItem } from './store.svelte'
 import { markdownToPlain } from './text'

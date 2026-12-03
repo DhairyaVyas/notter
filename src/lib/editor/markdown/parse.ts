@@ -26,7 +26,7 @@ import { splitImageSize } from './imagesize'
  * the closing one preceded by one, and neither may touch a letter or digit of
  * the same word ("a==b==c") or another "=" ("a === b").
  */
-const highlightSyntax: TokenizerExtension = {
+export const highlightSyntax: TokenizerExtension = {
   name: 'highlight',
   level: 'inline',
   start(src) {
