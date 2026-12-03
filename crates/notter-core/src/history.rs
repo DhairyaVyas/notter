@@ -359,6 +359,34 @@ impl HistoryStore {
         Self::open(&Self::file_for(history_dir, notes_root))
     }
 
+    /// The notes folder is moving from `from` to `to` (Android: from inside
+    /// Notter to a visible folder, or back): copies its history to where the
+    /// history of `to` is kept, so the versions come along. The copy is made
+    /// from the database as it is now (`VACUUM INTO`), so nothing deleted
+    /// (like the plain versions of a note that got locked) comes along. A
+    /// history already kept for `to` is replaced. False if `from` had none.
+    pub fn copy_for_moved_folder(history_dir: &Path, from: &Path, to: &Path) -> Result<bool> {
+        let src = Self::file_for(history_dir, from);
+        let dest = Self::file_for(history_dir, to);
+        if !src.exists() {
+            return Ok(false);
+        }
+        if src == dest {
+            return Ok(true);
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = dest.clone().into_os_string();
+            name.push(suffix);
+            match std::fs::remove_file(PathBuf::from(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        let conn = Connection::open(&src)?;
+        conn.execute("VACUUM INTO ?1", params![dest.to_string_lossy()])?;
+        Ok(true)
+    }
+
     /// Opens (or creates) a history database. A damaged one is moved aside
     /// (`….damaged-<time>`) and a new one started.
     pub fn open(path: &Path) -> Result<Self> {
@@ -1193,6 +1221,28 @@ mod tests {
 
     fn text(body: &str) -> String {
         format!("---\nid: N1\npinned: false\n---\n{body}")
+    }
+
+    #[test]
+    fn history_comes_along_when_the_folder_moves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("history");
+        let (inside, visible) = (tmp.path().join("notes"), tmp.path().join("Notter"));
+        let h = HistoryStore::open_for_folder(&dir, &inside).unwrap();
+        h.record_change("N1", "A.md", Prev::None, &text("# A\n"), Reason::Edit)
+            .unwrap();
+        assert!(HistoryStore::copy_for_moved_folder(&dir, &inside, &visible).unwrap());
+        // While the old one is still open (the library keeps it until the switch).
+        let moved = HistoryStore::open_for_folder(&dir, &visible).unwrap();
+        assert_eq!(moved.list("N1").unwrap().len(), 1);
+        drop((h, moved));
+        // Moving back replaces what was left there.
+        assert!(HistoryStore::copy_for_moved_folder(&dir, &visible, &inside).unwrap());
+        let back = HistoryStore::open_for_folder(&dir, &inside).unwrap();
+        assert_eq!(back.list("N1").unwrap().len(), 1);
+        // Nothing to copy.
+        let elsewhere = tmp.path().join("other");
+        assert!(!HistoryStore::copy_for_moved_folder(&dir, &elsewhere, &inside).unwrap());
     }
 
     #[test]

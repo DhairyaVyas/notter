@@ -239,7 +239,7 @@ pub async fn set_notes_folder(
     let picked = state.picked_folder.lock().map_err(err)?.take();
     let folder = match picked {
         Some(p) => p,
-        None if !state.has_library() => default_notes_folder(&app),
+        None if !state.has_library() => crate::notes_place::folder_when_none_open(&app, &state)?,
         None => return Err("Please choose a folder.".into()),
     };
     let pictures = state.open_library(&app, &folder)?;

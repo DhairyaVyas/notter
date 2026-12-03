@@ -296,6 +296,20 @@ fn index_path_for(data_dir: &Path, folder: &Path) -> PathBuf {
     data_dir.join("indexes").join(format!("{hash}.sqlite"))
 }
 
+/// Builds the index of a notes folder before it's opened (Android: the notes
+/// were just moved there), so the note list is complete the moment it opens.
+/// Best effort: a full scan when it opens does the same, only later.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn prepare_index(data_dir: &Path, folder: &Path) {
+    let scanned = Library::open(folder, &index_path_for(data_dir, folder)).and_then(|mut lib| {
+        let snapshot = lib.stat_snapshot();
+        lib.apply_scan(notter_core::library::scan(folder, &snapshot))
+    });
+    if let Err(e) = scanned {
+        log::warn!("couldn't index {} ahead: {e}", folder.display());
+    }
+}
+
 /// Keeps the indexes of the three most recently used folders (and removes the
 /// single index file older versions used).
 fn prune_indexes(data_dir: &Path, current: &Path) {

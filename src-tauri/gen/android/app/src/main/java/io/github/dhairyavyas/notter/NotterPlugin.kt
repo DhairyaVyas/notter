@@ -308,6 +308,36 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(ret)
     }
 
+    /** `{ supported, granted, documents }`: a visible notes folder is possible, "All files access" is allowed, the Documents folder (see StorageAccess). */
+    @Command
+    fun storageAccess(invoke: Invoke) {
+        invoke.resolve(StorageAccess.state())
+    }
+
+    /** Opens Android's "All files access" screen for Notter; answers `{ granted }` when the user comes back. */
+    @Command
+    fun requestStorageAccess(invoke: Invoke) {
+        if (!StorageAccess.supported() || StorageAccess.granted()) {
+            invoke.resolve(StorageAccess.state())
+            return
+        }
+        for (intent in StorageAccess.settingsIntents(activity)) {
+            try {
+                startActivityForResult(invoke, intent, "storageAccessResult")
+                return
+            } catch (e: ActivityNotFoundException) {
+                // This phone has no such screen: try the next one.
+            }
+        }
+        invoke.reject("Couldn't open Android's settings. Allow \"All files access\" for Notter in Settings > Apps.")
+    }
+
+    @ActivityCallback
+    fun storageAccessResult(invoke: Invoke, result: ActivityResult) {
+        // The settings screen gives no result of its own: ask again.
+        invoke.resolve(StorageAccess.state())
+    }
+
     /** Back on the top screen: Notter goes to the background (not closed), like other apps. */
     @Command
     fun moveToBack(invoke: Invoke) {

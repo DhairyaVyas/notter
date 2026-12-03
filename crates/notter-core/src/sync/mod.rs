@@ -1331,6 +1331,28 @@ const MANIFEST_AAD: &[u8] = b"notter:manifest";
 /// An attachment name and its bytes.
 type Download = (String, Vec<u8>);
 
+/// The notes folder moved, unchanged, from `from` to `to` (Android: from
+/// inside Notter to a visible folder, or back). The sync state in `state_dir`
+/// is about the notes folder it was made with (its bases are cleared when the
+/// folder changes, as for a different folder of notes); this says it's the
+/// same notes in a new place, so the next sync carries on where the last one
+/// left off. Call it while no sync runs. False if the state wasn't about
+/// `from` (then nothing changes).
+pub fn notes_folder_moved(
+    state_dir: &std::path::Path,
+    from: &std::path::Path,
+    to: &std::path::Path,
+) -> Result<bool> {
+    let states = StateStore::new(state_dir.to_path_buf());
+    let mut st = states.load()?;
+    if st.root.as_deref() != Some(from.to_string_lossy().as_ref()) {
+        return Ok(false);
+    }
+    st.root = Some(to.to_string_lossy().into_owned());
+    states.save(&st)?;
+    Ok(true)
+}
+
 impl SyncEngine {
     /// Creates the engine. Cheap: nothing is contacted until [`SyncEngine::sync`]
     /// or [`SyncEngine::test_connection`].

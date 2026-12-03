@@ -6,6 +6,7 @@ mod history;
 mod links;
 mod lock;
 mod mobile;
+mod notes_place;
 mod notewindows;
 mod reminders;
 mod secrets;
@@ -19,7 +20,6 @@ mod widgets;
 #[cfg(test)]
 mod window_commands;
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use tauri::Manager;
@@ -116,11 +116,7 @@ pub fn run() {
             let state = AppState::new(data_dir);
 
             // Open the notes folder right away so the first screen has notes.
-            let folder = if cfg!(mobile) {
-                Some(commands::default_notes_folder(app.handle()))
-            } else {
-                state.settings().notes_folder.map(PathBuf::from)
-            };
+            let folder = notes_place::startup_folder(app.handle(), &state);
             app.manage(state);
             if let Some(folder) = folder {
                 let state = app.state::<AppState>();
@@ -262,6 +258,9 @@ pub fn run() {
             mobile::system_insets,
             mobile::set_secure_screen,
             mobile::set_system_bars_dark,
+            notes_place::notes_place,
+            notes_place::notes_place_access,
+            notes_place::notes_place_move,
         ])
         .build(tauri::generate_context!())
         .expect("error while starting the app")
