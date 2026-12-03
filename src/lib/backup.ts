@@ -5,7 +5,7 @@
 import { htmlMarked } from './editor/markdown/imagesize'
 import { api, call, isTauri, listen, type NoteMeta, type ZipProgress, type ZipSummary } from './api'
 import { formatDate } from './editor'
-import { canPrint } from './share'
+import { androidPageMargins, canPrint } from './share'
 import { imageUrl, rootPartsOf, sanitizeHtml } from './safehtml'
 import { folderName, store } from './store.svelte'
 
@@ -185,11 +185,22 @@ export async function printFolder(path: string): Promise<void> {
       box.remove()
       window.removeEventListener('afterprint', done)
     }
-    window.addEventListener('afterprint', done)
-    document.title = folderName(path)
+    // Android lays the page out again for each preview in its print dialog
+    // (an "afterprint" each time): the folder stays ready to print until
+    // print_page returns, once Android is done with it.
+    const android = store.info?.platform === 'android'
+    if (!android) window.addEventListener('afterprint', done)
+    const name = folderName(path)
+    document.title = name
     document.documentElement.classList.add('printing-folder')
-    if (isTauri) await call('print_page')
-    else window.print()
+    const margins = android ? androidPageMargins() : null
+    try {
+      if (isTauri) await call('print_page', { title: name })
+      else window.print()
+    } finally {
+      margins?.remove()
+      if (android) done()
+    }
   } catch (e) {
     document.documentElement.classList.remove('printing-folder')
     store.showError(e)

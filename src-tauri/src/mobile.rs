@@ -2,7 +2,8 @@
 //! the share sheet for exports, picking a folder to import, room for the
 //! system bars and the keyboard (SystemBars.kt), and keeping locked notes
 //! private (Privacy.kt): no screenshots or recent-apps preview while one is
-//! open, and locking them after a minute in the background.
+//! open, and locking them after a minute in the background. Also Android's
+//! print dialog (Printing.kt).
 //!
 //! The commands here do nothing on other systems.
 
@@ -134,6 +135,22 @@ pub async fn set_system_bars_dark(app: AppHandle, dark: bool) -> Result<(), Stri
         let _ = (app, dark);
         Ok(())
     }
+}
+
+/// Android: the system print dialog (printers, and "Save as PDF") for the
+/// page as it shows now; `job` names the print job. Returns once Android is
+/// done with the page: it lays the page out and writes it after the dialog
+/// opened, and again whenever the paper or the printer changes.
+#[cfg(target_os = "android")]
+pub async fn print(app: &AppHandle, job: &str) -> Result<(), String> {
+    android::handle(app)
+        .run_mobile_plugin_async::<serde_json::Value>(
+            "printPage",
+            serde_json::json!({ "title": job }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(target_os = "android")]

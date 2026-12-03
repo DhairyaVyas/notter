@@ -138,18 +138,42 @@ export async function printNote(id: string): Promise<void> {
       document.title = appTitle ?? document.title
       window.removeEventListener('afterprint', restore)
     }
-    window.addEventListener('afterprint', restore)
-    document.title = store.notes.get(id)?.title.trim() || 'Note'
+    // Android's print dialog lays the page out again for each preview (with an
+    // "afterprint" each time): there the page is restored when print_page
+    // returns, which is once Android is done with it.
+    const android = store.info?.platform === 'android'
+    if (!android) window.addEventListener('afterprint', restore)
+    const title = store.notes.get(id)?.title.trim() || 'Note'
+    document.title = title
     // Give the editor a moment to show the note.
     await new Promise((r) => setTimeout(r, 150))
-    if (isTauri) await call('print_page')
-    else window.print()
+    const margins = android ? androidPageMargins() : null
+    try {
+      if (isTauri) await call('print_page', { title })
+      else window.print()
+    } finally {
+      margins?.remove()
+      if (android) restore()
+    }
   } catch (e) {
     store.showError(e)
   }
 }
 
-export const canPrint = (): boolean => store.info?.platform !== 'android'
+/**
+ * Android prints with no page margins of its own (the system dialog has no
+ * setting for them): the page sets them while it's printed. Remove the
+ * returned style when done. Computers keep their print dialog's margins.
+ */
+export function androidPageMargins(): HTMLStyleElement {
+  const style = document.createElement('style')
+  style.textContent = '@page { margin: 12mm; }'
+  document.head.append(style)
+  return style
+}
+
+/** Computers print with the system's dialog, Android with its own (printers and "Save as PDF"). */
+export const canPrint = (): boolean => true
 
 /** The "Share" submenu for a note. */
 export function shareMenu(id: string, x: number, y: number): void {

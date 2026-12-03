@@ -77,19 +77,26 @@ class BarsThemeArgs {
     var dark: Boolean = false
 }
 
+@InvokeArg
+class PrintArgs {
+    var title: String = ""
+}
+
 private const val NOTIFICATIONS = "notifications"
 
 /**
  * Android-only helpers: the share sheet (for exports), picking a folder to
  * import, text shared to Notter from other apps (see ShareInbox), reminder
  * notifications (see ReminderAlarms), room for the system bars and keyboard
- * (see SystemBars), and keeping locked notes private (see Privacy.kt).
+ * (see SystemBars), keeping locked notes private (see Privacy.kt), and
+ * printing (see Printing.kt).
  */
 @TauriPlugin(
     permissions = [Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = NOTIFICATIONS)],
 )
 class NotterPlugin(private val activity: Activity) : Plugin(activity) {
     private var importDest: String? = null
+    private var webView: android.webkit.WebView? = null
 
     @Command
     fun shareFile(invoke: Invoke) {
@@ -164,6 +171,7 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     override fun load(webView: android.webkit.WebView) {
+        this.webView = webView
         // A notes list widget was set to show another folder while Notter runs: ask for its notes.
         NotterWidgets.onSourcesChanged = { trigger("widgets", JSObject()) }
         // The status bar, navigation bar or keyboard changed: the page makes room (SystemBars.kt).
@@ -200,6 +208,29 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(BarsThemeArgs::class.java)
         SystemBars.setDark(Screen.now(activity), args.dark)
         invoke.resolve()
+    }
+
+    /**
+     * `{ title }`: Android's print dialog (printers and "Save as PDF") for the
+     * page as it shows now. Answers when Android is done with the page, so the
+     * app shows the print version until then (see Printing.kt).
+     */
+    @Command
+    fun printPage(invoke: Invoke) {
+        val args = invoke.parseArgs(PrintArgs::class.java)
+        val view = webView
+        if (view == null) {
+            invoke.reject("Printing isn't ready yet. Please try again.")
+            return
+        }
+        val screen = Screen.now(activity)
+        screen.runOnUiThread {
+            try {
+                Printing.print(screen, view, Printing.jobName(args.title)) { invoke.resolve() }
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "Couldn't open printing")
+            }
+        }
     }
 
     /** What the notes list widgets show (JSON from the app, see Widgets.kt). */
