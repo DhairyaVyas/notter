@@ -239,7 +239,7 @@ pub async fn set_notes_folder(
     let picked = state.picked_folder.lock().map_err(err)?.take();
     let folder = match picked {
         Some(p) => p,
-        None if !state.has_library() => default_notes_folder(&app),
+        None if !state.has_library() => crate::notes_place::folder_when_none_open(&app, &state)?,
         None => return Err("Please choose a folder.".into()),
     };
     let pictures = state.open_library(&app, &folder)?;
@@ -1281,6 +1281,19 @@ mod tests {
     }
 
     #[test]
+    fn print_job_names() {
+        use super::print_job_name;
+        assert_eq!(print_job_name(Some("Shopping list")), "Shopping list");
+        assert_eq!(
+            print_job_name(Some("  Two\nlines\t here ")),
+            "Two lines here"
+        );
+        assert_eq!(print_job_name(Some("\u{7}")), "Notter");
+        assert_eq!(print_job_name(None), "Notter");
+        assert_eq!(print_job_name(Some(&"é".repeat(200))).chars().count(), 80);
+    }
+
+    #[test]
     fn only_documents_and_media_open() {
         use std::path::Path;
         for ok in ["a.pdf", "b.JPG", "c.docx", "d.mp4", "e.zip", "f.csv"] {
@@ -1311,18 +1324,51 @@ mod tests {
 }
 
 /// Opens the system print dialog for the window (the UI shows only the note
-/// while printing). "Save as PDF" lives in that dialog.
+/// or the folder while printing). "Save as PDF" lives in that dialog.
+/// `title` (the note's or folder's) names the print job on Android, and so
+/// the PDF it saves; computers take the page's title.
 #[tauri::command]
-pub async fn print_page(window: tauri::WebviewWindow) -> CmdResult<()> {
+pub async fn print_page(window: tauri::WebviewWindow, title: Option<String>) -> CmdResult<()> {
     // The window that asked: the main one, or a note in its own window.
     #[cfg(desktop)]
     {
+        let _ = title;
         window.print().map_err(err)
     }
-    #[cfg(not(desktop))]
+    // Returns once Android is done with the page (printed, saved or
+    // cancelled): the page stays ready to print until then.
+    #[cfg(target_os = "android")]
     {
-        let _ = window;
+        crate::mobile::print(window.app_handle(), &print_job_name(title.as_deref())).await
+    }
+    #[cfg(not(any(desktop, target_os = "android")))]
+    {
+        let _ = (window, title);
         Err("Printing isn't available on this device. Use Share instead.".into())
+    }
+}
+
+/// The print job's name: the title on one line, without control characters,
+/// at most 80 characters ("Notter" when there's none).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn print_job_name(title: Option<&str>) -> String {
+    let one_line: String = title
+        .unwrap_or("")
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let name: String = one_line
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(80)
+        .collect();
+    let name = name.trim();
+    if name.is_empty() {
+        "Notter".into()
+    } else {
+        name.into()
     }
 }
 

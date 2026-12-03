@@ -41,7 +41,16 @@ pub struct SyncManager {
     status: Mutex<SyncStatus>,
     wake: Notify,
     edited: Notify,
-    running: tokio::sync::Mutex<()>,
+}
+
+/// One sync at a time in this process: the app's own, and anything that must
+/// not run alongside one (moving the notes folder on Android).
+static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Waits for a sync that's running, then keeps any other from starting until
+/// the guard is dropped.
+pub async fn hold() -> tokio::sync::MutexGuard<'static, ()> {
+    RUNNING.lock().await
 }
 
 impl Default for SyncManager {
@@ -56,7 +65,6 @@ impl Default for SyncManager {
             }),
             wake: Notify::new(),
             edited: Notify::new(),
-            running: tokio::sync::Mutex::new(()),
         }
     }
 }
@@ -257,12 +265,15 @@ impl SyncManager {
             Ok(None) => None,
             Err(e) => {
                 *guard(&self.engine) = None;
+                crate::background_sync::schedule(app, false);
                 self.set_status(app, "error", Some(e.clone()), false);
                 return Err(e);
             }
         };
         let on = engine.is_some();
         *guard(&self.engine) = engine;
+        // Android: sync while Notter is closed too, only when sync is set up.
+        crate::background_sync::schedule(app, on);
         if on {
             self.set_status(app, "idle", None, false);
             self.wake.notify_one();
@@ -308,10 +319,11 @@ impl SyncManager {
         let Some(engine) = guard(&self.engine).clone() else {
             return Ok(None);
         };
+        let _one_at_a_time = hold().await;
+        // Taken only now: the notes folder may have moved while this waited.
         let Ok(lib) = app.state::<AppState>().library() else {
             return Ok(None);
         };
-        let _one_at_a_time = self.running.lock().await;
         self.set_status(app, "syncing", None, false);
         // (`sync` never panics; a failure comes back as an error below, so the
         // background loop keeps running.)

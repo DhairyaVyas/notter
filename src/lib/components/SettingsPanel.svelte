@@ -6,6 +6,7 @@
   import { DATE_PRESETS, TIME_PRESETS, formatDate } from '../editor'
   import { store, type SettingsTab } from '../store.svelte'
   import AddonSettings from './AddonSettings.svelte'
+  import AndroidFolderSettings from './AndroidFolderSettings.svelte'
   import AiSettings from './AiSettings.svelte'
   import CaptureSettings from './CaptureSettings.svelte'
   import Icon from './Icon.svelte'
@@ -203,6 +204,8 @@
               <button class="secondary small" onclick={() => api.showNotesFolder().catch((e) => store.showError(e))}>Show Notes Folder</button>
             </div>
           </section>
+        {:else if store.info?.platform === 'android'}
+          <AndroidFolderSettings />
         {/if}
 
         <CaptureSettings />

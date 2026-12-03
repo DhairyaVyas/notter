@@ -1,10 +1,55 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { api } from '../api'
+  import { askForAccess, moveNotes, notesPlace, shortPath, type NotesPlace } from '../notesPlace'
   import { store } from '../store.svelte'
 
   let folder = $state(store.defaultFolder)
   let busy = $state(false)
   let error = $state<string | null>(null)
+  /** Android: the notes are in a visible folder Notter can't open now (notesPlace.ts). */
+  let place = $state<NotesPlace | null>(null)
+  let checked = $state(store.info?.platform !== 'android')
+
+  onMount(() => {
+    if (checked) return
+    void notesPlace()
+      .then((p) => (place = p.problem ? p : null))
+      .catch(() => {})
+      .finally(() => (checked = true))
+  })
+
+  /** "All files access" is allowed again: the visible folder opens. */
+  async function allowAgain() {
+    busy = true
+    error = null
+    try {
+      if (await askForAccess()) await store.chooseFolder()
+      else error = 'Notter still doesn’t have "All files access".'
+    } catch (e) {
+      error = String(e)
+    } finally {
+      busy = false
+    }
+  }
+
+  /** Back inside Notter (copied, if the folder is there), then they open. */
+  async function moveBack() {
+    busy = true
+    error = null
+    try {
+      if (!place?.access && !(await askForAccess())) {
+        error = 'Notter needs "All files access" once more to copy your notes back.'
+        return
+      }
+      await moveNotes(false)
+      await store.chooseFolder()
+    } catch (e) {
+      error = String(e)
+    } finally {
+      busy = false
+    }
+  }
 
   async function choose() {
     try {
@@ -30,6 +75,32 @@
 </script>
 
 <main class="welcome">
+  {#if !checked}
+    <!-- Android: finding out why there are no notes yet. -->
+  {:else if place}
+    <div class="card">
+      <img src="/icon.svg" alt="" width="72" height="72" />
+      <h1>Notter can’t open your notes</h1>
+      {#if place.problem === 'access'}
+        <p>
+          Your notes are in <b>{shortPath(place.folder)}</b>, but Android’s "All files access" for Notter was turned
+          off, so Notter can’t read them. Allow it again, or move your notes back inside Notter (Android asks once
+          more, to copy them).
+        </p>
+        {#if error}<p class="error">{error}</p>{/if}
+        <button class="primary big" onclick={allowAgain} disabled={busy}>Allow Access Again</button>
+        <button class="secondary" onclick={moveBack} disabled={busy}>{busy ? 'Working…' : 'Move Back Inside Notter'}</button>
+      {:else}
+        <p>
+          Your notes folder <b>{shortPath(place.folder)}</b> isn’t there any more. If you moved or renamed it, put it
+          back and open Notter again. Or keep your notes inside Notter from now on (sync brings back the notes it
+          has).
+        </p>
+        {#if error}<p class="error">{error}</p>{/if}
+        <button class="primary big" onclick={moveBack} disabled={busy}>{busy ? 'Working…' : 'Use Notes Inside Notter'}</button>
+      {/if}
+    </div>
+  {:else}
   <div class="card">
     <img src="/icon.svg" alt="" width="72" height="72" />
     <h1>Welcome to {store.info?.name ?? 'Notes'}</h1>
@@ -49,6 +120,7 @@
       {busy ? 'Opening…' : 'Start Writing'}
     </button>
   </div>
+  {/if}
 </main>
 
 <style>

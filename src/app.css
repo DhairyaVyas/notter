@@ -262,7 +262,8 @@ select:focus {
 /* Printing (and "Save as PDF"): only the open note, black on white. */
 @media print {
   :root,
-  :root[data-theme='dark'] {
+  :root[data-theme='dark'],
+  :root:not([data-theme='light']) {
     --bg: #fff;
     --surface: #fff;
     --editor-bg: #fff;
@@ -287,6 +288,11 @@ select:focus {
   }
   .notter-editor .tableWrapper {
     overflow: visible !important;
+  }
+  /* The room to scroll the last line up isn't printed (it made an empty last page). */
+  .notter-editor {
+    min-height: 0 !important;
+    padding-bottom: 0 !important;
   }
   .sidebar-col,
   .list-col,

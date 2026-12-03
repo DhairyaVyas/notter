@@ -109,6 +109,9 @@ pub const COMMANDS: &[&str] = &[
     "set_secure_screen",
     "set_system_bars_dark",
     "sync_answer",
+    "notes_place",
+    "notes_place_access",
+    "notes_place_move",
 ];
 
 /// The Quick Note window (desktop): exactly what it uses.
@@ -160,6 +163,9 @@ pub const MAIN_ONLY: &[&str] = &[
     "set_secure_screen",
     "set_system_bars_dark",
     "sync_answer",
+    "notes_place",
+    "notes_place_access",
+    "notes_place_move",
 ];
 
 /// The commands of a permission set: "main-window", "note-window" or "quick-note-window".
@@ -434,6 +440,8 @@ mod tests {
         "SyncQuestion.svelte",
         "reminderTaps.ts",
         "widgets.svelte.ts",
+        "AndroidFolderSettings.svelte",
+        "notesPlace.ts",
     ];
     /// Called from shared code, but only from something a note's own window
     /// never shows or runs.

@@ -2200,3 +2200,61 @@ async fn a_crash_inside_sync_is_reported_as_an_error() {
     a.sync().await;
     assert_eq!(manifest_json(&mem).await["version"], 1);
 }
+
+// ---------------------------------------------------------------------------
+// The notes folder moves (Android: inside the app <-> a visible folder)
+// ---------------------------------------------------------------------------
+
+/// The phone's notes are copied to `Documents/Notter`, the old folder removed
+/// and the library opened at the new one (`told`: the sync state was told
+/// about the move), then a note is deleted there with a file manager.
+async fn moved_phone(told: bool) -> (Dev, Dev, String) {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Phone"), dev(&store, "Laptop"));
+    a.create("", "# Keep\n\nstays\n");
+    let gone = a.create("", "# Gone\n\nremoved after the move\n");
+    converge(&[&a, &b]).await;
+    let old = a.dir.path().join("notes");
+    let new = a.dir.path().join("Documents/Notter");
+    copy_dir(&old, &new);
+    let state = a.dir.path().join("state");
+    if told {
+        assert!(notter_core::sync::notes_folder_moved(&state, &old, &new).unwrap());
+        // Only about the folder the state was made with.
+        assert!(!notter_core::sync::notes_folder_moved(&state, &old, &new).unwrap());
+    }
+    std::fs::remove_dir_all(&old).unwrap();
+    let mut lib = Library::open_in_memory(&new).unwrap();
+    let snapshot = lib.stat_snapshot();
+    lib.apply_scan(notter_core::library::scan(&new, &snapshot))
+        .unwrap();
+    let phone = Dev {
+        dir: a.dir,
+        lib: Mutex::new(lib),
+        engine: a.engine,
+    };
+    std::fs::remove_file(new.join("Gone.md")).unwrap();
+    (phone, b, gone)
+}
+
+#[tokio::test]
+async fn a_moved_notes_folder_keeps_syncing_where_it_left_off() {
+    let (phone, laptop, gone) = moved_phone(true).await;
+    let r = phone.sync().await;
+    assert!(r.conflicts.is_empty() && r.question.is_none(), "{r:?}");
+    laptop.sync().await;
+    // Sync still knew the note had been synced: the deletion reached the laptop.
+    assert!(laptop.meta(&gone).deleted.is_some());
+    assert_eq!(phone.titles(), ["Keep"]);
+    assert_eq!(laptop.titles(), ["Gone", "Keep"]);
+}
+
+#[tokio::test]
+async fn a_moved_folder_sync_wasnt_told_about_starts_over_safely() {
+    // Taken as another folder of notes: nothing is taken as deleted.
+    let (phone, laptop, gone) = moved_phone(false).await;
+    phone.sync().await;
+    laptop.sync().await;
+    assert!(laptop.meta(&gone).deleted.is_none());
+    assert!(phone.l().get(&gone).is_some(), "came back");
+}

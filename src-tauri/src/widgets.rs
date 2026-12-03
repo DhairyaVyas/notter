@@ -35,6 +35,56 @@ pub struct WidgetAction {
     pub folder: Option<String>,
 }
 
+/// Notes per list (a big widget shows about 8).
+const PER_LIST: usize = 25;
+
+/// What the notes list widgets show, as the app sends it (src/lib/widgetData.ts,
+/// which this follows): the newest notes first, notes in Recently Deleted left
+/// out, a locked note without its text; `shown` are the folders widgets show.
+/// The background sync (background_sync.rs) uses it while Notter is closed.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn widget_data<'a>(
+    notes: impl Iterator<Item = &'a notter_core::NoteMeta>,
+    mut folders: Vec<String>,
+    shown: &[String],
+) -> serde_json::Value {
+    let mut live: Vec<&notter_core::NoteMeta> = notes.filter(|m| m.deleted.is_none()).collect();
+    live.sort_by_key(|m| std::cmp::Reverse(m.updated));
+    let row = |m: &&notter_core::NoteMeta| {
+        let preview: String = if m.locked {
+            String::new()
+        } else {
+            m.preview.chars().take(140).collect()
+        };
+        serde_json::json!({
+            "id": m.id,
+            "title": m.title,
+            "preview": preview,
+            "updated": m.updated,
+            "pinned": m.pinned,
+            "locked": m.locked,
+        })
+    };
+    let list = |keep: &dyn Fn(&notter_core::NoteMeta) -> bool| -> Vec<serde_json::Value> {
+        live.iter()
+            .filter(|m| keep(m))
+            .take(PER_LIST)
+            .map(row)
+            .collect()
+    };
+    let by_folder: serde_json::Map<String, serde_json::Value> = shown
+        .iter()
+        .map(|f| (f.clone(), list(&|m| m.folder == *f).into()))
+        .collect();
+    folders.sort_by_key(|f| f.to_lowercase());
+    serde_json::json!({
+        "folders": folders,
+        "pinned": list(&|m| m.pinned),
+        "recent": list(&|_| true),
+        "byFolder": by_folder,
+    })
+}
+
 /// Hands the widgets what their lists show (JSON, see Widgets.kt).
 #[tauri::command]
 pub async fn widgets_update(app: AppHandle, data: String) -> Result<(), String> {
@@ -130,5 +180,74 @@ mod android {
                 LISTENING.store(false, Ordering::SeqCst);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::widget_data;
+    use notter_core::NoteMeta;
+
+    fn note(id: &str, folder: &str, updated: i64) -> NoteMeta {
+        NoteMeta {
+            id: id.into(),
+            path: format!("{folder}/{id}.md"),
+            folder: folder.into(),
+            title: format!("Note {id}"),
+            preview: format!("Text of {id}"),
+            created: 0,
+            updated,
+            pinned: false,
+            deleted: None,
+            math: None,
+            locked: false,
+            flags: 0,
+            mtime: 0,
+            size: 0,
+            hash: String::new(),
+        }
+    }
+
+    fn ids(v: &serde_json::Value) -> Vec<&str> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["id"].as_str().unwrap())
+            .collect()
+    }
+
+    /// The same cases as src/lib/widgetData.test.ts.
+    #[test]
+    fn like_the_app_sends_them() {
+        let mut notes = [
+            note("a", "", 10),
+            note("b", "Work", 30),
+            note("c", "Work/Meetings", 20),
+            note("d", "Work", 40),
+            note("e", "Personal", 5),
+        ];
+        notes[0].pinned = true;
+        notes[3].deleted = Some(50);
+        notes[4].pinned = true;
+        notes[4].locked = true;
+        notes[4].preview = "secret".into();
+        let folders = vec!["Work".into(), "Personal".into(), "Work/Meetings".into()];
+        let d = widget_data(notes.iter(), folders, &[]);
+        assert_eq!(ids(&d["pinned"]), ["a", "e"]);
+        assert_eq!(ids(&d["recent"]), ["b", "c", "a", "e"]);
+        assert_eq!(
+            d["folders"],
+            serde_json::json!(["Personal", "Work", "Work/Meetings"])
+        );
+        assert_eq!(d["byFolder"], serde_json::json!({}));
+        assert_eq!(d["pinned"][1]["preview"], "");
+        assert_eq!(d["pinned"][1]["locked"], true);
+
+        let d = widget_data(notes.iter(), vec![], &["Work".into()]);
+        assert_eq!(ids(&d["byFolder"]["Work"]), ["b"]);
+
+        let many: Vec<NoteMeta> = (0..60).map(|i| note(&format!("n{i}"), "", i)).collect();
+        let d = widget_data(many.iter(), vec![], &[]);
+        assert_eq!(d["recent"].as_array().unwrap().len(), 25);
     }
 }
