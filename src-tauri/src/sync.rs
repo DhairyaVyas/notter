@@ -265,12 +265,15 @@ impl SyncManager {
             Ok(None) => None,
             Err(e) => {
                 *guard(&self.engine) = None;
+                crate::background_sync::schedule(app, false);
                 self.set_status(app, "error", Some(e.clone()), false);
                 return Err(e);
             }
         };
         let on = engine.is_some();
         *guard(&self.engine) = engine;
+        // Android: sync while Notter is closed too, only when sync is set up.
+        crate::background_sync::schedule(app, on);
         if on {
             self.set_status(app, "idle", None, false);
             self.wake.notify_one();

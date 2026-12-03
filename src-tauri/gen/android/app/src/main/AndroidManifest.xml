@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" tools:ignore="ExactAlarm" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Sync while Notter is closed (BackgroundSync.kt): Android runs the job only
+         when the phone is online, which needs this (granted at install). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Only when the user moves the notes to a visible folder (Settings > General >
          Notes folder, notes_place.rs): Android's "All files access", so other apps'
          edits in Documents/Notter can be read. Never asked for otherwise. -->
@@ -78,6 +81,11 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_info" />
         </receiver>
+        <!-- Sync while Notter is closed (BackgroundSync.kt): Android's JobScheduler runs it. -->
+        <service
+            android:name=".SyncJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <service
             android:name=".NotesListService"
             android:exported="false"

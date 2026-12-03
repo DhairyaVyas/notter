@@ -1,5 +1,6 @@
 mod addons;
 mod background;
+mod background_sync;
 mod capture;
 mod commands;
 mod history;
@@ -135,6 +136,8 @@ pub fn run() {
 
             commands::spawn_update_check(app.handle().clone());
             sync::start(app.handle().clone());
+            // Android's background sync job leaves syncing to the app from now on.
+            background_sync::app_started(app.handle());
             smart::start(app.handle().clone());
             lock::start(app.handle().clone());
             reminders::start(app.handle().clone());

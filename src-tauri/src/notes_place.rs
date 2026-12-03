@@ -131,6 +131,16 @@ pub fn startup_folder(app: &AppHandle, state: &AppState) -> Option<PathBuf> {
     }
 }
 
+/// The notes folder the background sync works on (background_sync.rs, while
+/// Notter is closed): inside Notter (`<data_dir>/notes`, as the app has it),
+/// or the visible folder when Notter may read all of it. None: not now.
+pub fn job_folder(data_dir: &Path, settings: &Settings, access: bool) -> Option<PathBuf> {
+    if problem(settings, access, |p| p.is_dir()).is_some() {
+        return None;
+    }
+    Some(visible_folder(settings).unwrap_or_else(|| data_dir.join("notes")))
+}
+
 /// When no notes folder is open and none was picked (first start, or Android
 /// after "All files access" was allowed again): the one to open.
 pub fn folder_when_none_open(app: &AppHandle, state: &AppState) -> CmdResult<PathBuf> {

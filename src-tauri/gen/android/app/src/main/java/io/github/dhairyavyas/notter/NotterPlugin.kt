@@ -82,6 +82,11 @@ class PrintArgs {
     var title: String = ""
 }
 
+@InvokeArg
+class BackgroundSyncArgs {
+    var on: Boolean = false
+}
+
 private const val NOTIFICATIONS = "notifications"
 
 /**
@@ -306,6 +311,18 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
         val ret = JSObject()
         ret.put("granted", NotificationManagerCompat.from(activity).areNotificationsEnabled())
         invoke.resolve(ret)
+    }
+
+    /** `{ on }`: sync is set up, so it runs while Notter is closed too (see BackgroundSync), or isn't. */
+    @Command
+    fun setBackgroundSync(invoke: Invoke) {
+        val args = invoke.parseArgs(BackgroundSyncArgs::class.java)
+        try {
+            BackgroundSync.schedule(activity.applicationContext, args.on)
+            invoke.resolve()
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: "Couldn't schedule the background sync")
+        }
     }
 
     /** `{ supported, granted, documents }`: a visible notes folder is possible, "All files access" is allowed, the Documents folder (see StorageAccess). */

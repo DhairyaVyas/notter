@@ -8,6 +8,9 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     // Before anything reads it: an intent whose extras can't be unpacked would crash the start.
     Intents.dropBrokenExtras(intent)
+    // From here on, the background sync leaves Rust's start-up and syncing to
+    // the app (waits if it's setting up the secure store right now, see BackgroundSync.kt).
+    synchronized(NativeGate) { NativeGate.appStarted = true }
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     // Plugin calls that change the window (no screenshots, bar icons) go to this screen.

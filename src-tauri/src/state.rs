@@ -290,7 +290,7 @@ pub fn full_rescan(app: &AppHandle, lib: &SharedLibrary, root: &Path) {
 }
 
 /// Each notes folder gets its own index, so switching back and forth is instant.
-fn index_path_for(data_dir: &Path, folder: &Path) -> PathBuf {
+pub fn index_path_for(data_dir: &Path, folder: &Path) -> PathBuf {
     let key = folder.to_string_lossy();
     let hash = notter_core::library::short_hash(&key);
     data_dir.join("indexes").join(format!("{hash}.sqlite"))

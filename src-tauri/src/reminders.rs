@@ -171,6 +171,7 @@ async fn settle(mgr: &Reminders) {
 
 /// Reminders not ticked off that go off from `from` to `to`, and the time of
 /// the next one after `to`. Empty without a notes folder.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn due_and_next(
     state: &AppState,
     from: NaiveDateTime,
@@ -182,12 +183,81 @@ fn due_and_next(
     let Ok(l) = lib.lock() else {
         return (Vec::new(), None);
     };
+    due_in(&l, from, to)
+}
+
+/// [`due_and_next`] for a library at hand.
+fn due_in(
+    l: &notter_core::Library,
+    from: NaiveDateTime,
+    to: NaiveDateTime,
+) -> (Vec<Reminder>, Option<NaiveDateTime>) {
     let due = l.reminders_due(from, to).unwrap_or_else(|e| {
         log::warn!("couldn't read reminders: {e}");
         Vec::new()
     });
     let next = l.next_reminder_after(to).ok().flatten();
     (due, next)
+}
+
+// ---- Android's alarms -----------------------------------------------------------------
+
+/// Android: one alarm, the notification for a note's reminders at one time
+/// (ReminderAlarms in gen/android/.../Reminders.kt).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Alarm {
+    id: i32,
+    /// Milliseconds since 1970 (UTC).
+    at: i64,
+    title: String,
+    body: String,
+    note: String,
+}
+
+/// The local time as an instant (a time skipped by a clock change: an hour later).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn epoch_ms(t: NaiveDateTime) -> Option<i64> {
+    use chrono::TimeZone;
+    Local
+        .from_local_datetime(&t)
+        .earliest()
+        .or_else(|| {
+            Local
+                .from_local_datetime(&(t + chrono::Duration::hours(1)))
+                .earliest()
+        })
+        .map(|d| d.timestamp_millis())
+}
+
+/// Android: the reminders coming up in `lib`, as alarms (one per note and
+/// time); none when reminder notifications are off. Also used by the
+/// background sync (background_sync.rs), without the app.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn alarms_in(enabled: bool, lib: &notter_core::Library) -> Vec<Alarm> {
+    if !enabled {
+        return Vec::new();
+    }
+    let now = now_local();
+    let far = now + chrono::Duration::days(366 * 100);
+    let (due, _) = due_in(lib, now, far);
+    // Everything after the current minute is still to come.
+    let mut planner = Planner::new(NotifyLog::default(), now);
+    let alerts: Vec<Alert> = planner.take(&due, far);
+    alerts
+        .into_iter()
+        .take(MAX_ALARMS)
+        .filter_map(|a| {
+            let (title, body) = notification_text(&a.title, &a.texts, a.due, false);
+            Some(Alarm {
+                id: notification_id(&a.key()),
+                at: epoch_ms(a.due)?,
+                title,
+                body,
+                note: a.note,
+            })
+        })
+        .collect()
 }
 
 // ---- desktop: show them while Notter runs ---------------------------------------
@@ -330,21 +400,9 @@ mod desktop {
 mod android {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use chrono::TimeZone;
     use tauri::{AppHandle, Emitter, Manager};
 
     use super::*;
-
-    /// One alarm: the notification for a note's reminders at one time.
-    #[derive(Serialize, PartialEq)]
-    struct Alarm {
-        id: i32,
-        /// Milliseconds since 1970 (UTC).
-        at: i64,
-        title: String,
-        body: String,
-        note: String,
-    }
 
     fn handle(app: &AppHandle) -> tauri::plugin::PluginHandle<tauri::Wry> {
         app.state::<crate::mobile::NotterMobile<tauri::Wry>>()
@@ -352,45 +410,17 @@ mod android {
             .clone()
     }
 
-    /// The local time as an instant (a time skipped by a clock change: an hour later).
-    fn epoch_ms(t: NaiveDateTime) -> Option<i64> {
-        Local
-            .from_local_datetime(&t)
-            .earliest()
-            .or_else(|| {
-                Local
-                    .from_local_datetime(&(t + chrono::Duration::hours(1)))
-                    .earliest()
-            })
-            .map(|d| d.timestamp_millis())
-    }
-
     /// The reminders coming up, as alarms (one per note and time).
     fn alarms(app: &AppHandle) -> Vec<Alarm> {
         let state = app.state::<AppState>();
-        if !state.settings().reminder_notifications {
+        let enabled = state.settings().reminder_notifications;
+        let Ok(lib) = state.library() else {
             return Vec::new();
-        }
-        let now = now_local();
-        let far = now + chrono::Duration::days(366 * 100);
-        let (due, _) = due_and_next(&state, now, far);
-        // Everything after the current minute is still to come.
-        let mut planner = Planner::new(NotifyLog::default(), now);
-        let alerts: Vec<Alert> = planner.take(&due, far);
-        alerts
-            .into_iter()
-            .take(MAX_ALARMS)
-            .filter_map(|a| {
-                let (title, body) = notification_text(&a.title, &a.texts, a.due, false);
-                Some(Alarm {
-                    id: notification_id(&a.key()),
-                    at: epoch_ms(a.due)?,
-                    title,
-                    body,
-                    note: a.note,
-                })
-            })
-            .collect()
+        };
+        let Ok(l) = lib.lock() else {
+            return Vec::new();
+        };
+        alarms_in(enabled, &l)
     }
 
     pub async fn run(app: AppHandle, mgr: std::sync::Arc<Reminders>) {

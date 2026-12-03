@@ -11,7 +11,15 @@ use std::sync::OnceLock;
 
 static SECURE: OnceLock<bool> = OnceLock::new();
 
-fn init_store() -> bool {
+/// The secure store was set up in this process (Android: it then no longer
+/// needs the Android context, see background_sync.rs).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn store_ready() -> bool {
+    SECURE.get().is_some()
+}
+
+/// Sets up the secure store once (true: it's there).
+pub fn init_store() -> bool {
     *SECURE.get_or_init(|| {
         #[cfg(target_os = "windows")]
         let store =
