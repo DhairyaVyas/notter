@@ -778,6 +778,99 @@ async fn folders_create_move_rename_delete_sync() {
     assert!(!remote_objects(&store).await.contains_key("Work/Seeds.md"));
 }
 
+fn colors(d: &Dev) -> Vec<(String, String)> {
+    d.l().folder_colors().into_iter().collect()
+}
+
+fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+#[tokio::test]
+async fn folder_colours_sync_and_follow_renames() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    a.create("Work", "# Plan\n");
+    a.create("Home", "# Shopping\n");
+    b.create("Ideas", "# Garden\n");
+    a.l().set_folder_color("Work", Some("#E5484D")).unwrap();
+    a.l().set_folder_color("Home", Some("#0090ff")).unwrap();
+    b.l().set_folder_color("Ideas", Some("#30a46c")).unwrap();
+    converge(&[&a, &b]).await;
+    let all = pairs(&[
+        ("Home", "#0090ff"),
+        ("Ideas", "#30a46c"),
+        ("Work", "#e5484d"),
+    ]);
+    assert_eq!(colors(&a), all);
+    assert_eq!(colors(&b), all);
+    assert_eq!(
+        manifest_json(&store).await["folderColors"]["Work"],
+        "#e5484d"
+    );
+
+    // A rename on one device and a new colour on the other both arrive.
+    b.l().rename_folder("Work", "Job").unwrap();
+    a.l().set_folder_color("Home", Some("#8e4ec6")).unwrap();
+    a.l().set_folder_color("Ideas", None).unwrap();
+    converge(&[&a, &b]).await;
+    let all = pairs(&[("Home", "#8e4ec6"), ("Job", "#e5484d")]);
+    assert_eq!(colors(&a), all);
+    assert_eq!(colors(&b), all);
+
+    // Colours go with a deleted folder.
+    a.l().delete_folder("Home").unwrap();
+    converge(&[&a, &b]).await;
+    assert_eq!(colors(&b), pairs(&[("Job", "#e5484d")]));
+
+    // An older version (0.6.0) rewrote the index without colours: nothing is
+    // lost, and the next sync puts them back.
+    let mut m = manifest_json(&store).await;
+    m.as_object_mut().unwrap().remove("folderColors");
+    store
+        .put_opts(
+            &Path::from(".notter/manifest.json"),
+            PutPayload::from(serde_json::to_vec(&m).unwrap()),
+            PutOptions::default(),
+        )
+        .await
+        .unwrap();
+    converge(&[&a, &b]).await;
+    assert_eq!(colors(&a), pairs(&[("Job", "#e5484d")]));
+    assert_eq!(
+        manifest_json(&store).await["folderColors"]["Job"],
+        "#e5484d"
+    );
+}
+
+#[tokio::test]
+async fn folder_colours_sync_encrypted() {
+    let store = Arc::new(InMemory::new());
+    let [a, b] = ["Laptop", "Phone"].map(|name| {
+        dev_with(
+            BackendConfig::Memory(store.clone()),
+            name,
+            Some("correct horse battery"),
+        )
+    });
+    a.create("Secret Folder", "# Plan\n");
+    a.l()
+        .set_folder_color("Secret Folder", Some("#d6409f"))
+        .unwrap();
+    converge(&[&a, &b]).await;
+    assert_eq!(colors(&b), pairs(&[("Secret Folder", "#d6409f")]));
+    for (key, bytes) in remote_objects(&store).await {
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            !key.contains("Secret") && !text.contains("Secret") && !text.contains("d6409f"),
+            "{key} leaks the folder or its colour"
+        );
+    }
+}
+
 #[tokio::test]
 async fn attachments_sync_both_ways() {
     let store = Arc::new(InMemory::new());

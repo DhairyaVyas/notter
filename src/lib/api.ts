@@ -40,7 +40,6 @@ export interface Settings {
   sortBy: 'updated' | 'created' | 'title'
   sortReverse: boolean
   groupByDate: boolean
-  folderColors: Record<string, string>
   selectAll: 'progressive' | 'all'
   /** A web address pasted on its own becomes a link showing the page's title. */
   linkTitles: boolean
@@ -135,6 +134,8 @@ export interface NoteDoc extends NoteMeta {
 export interface Snapshot {
   notes: NoteMeta[]
   folders: string[]
+  /** Folder path -> icon colour (#rrggbb). Kept with the notes and synced. */
+  folderColors: Record<string, string>
 }
 
 /** The notes folder just opened (`setNotesFolder`). */
@@ -471,6 +472,7 @@ export const api = {
   emptyTrash: () => call<string[]>('empty_trash'),
   createFolder: (parent: string, name: string) => call<Snapshot>('create_folder', { parent, name }),
   renameFolder: (path: string, name: string) => call<Snapshot>('rename_folder', { path, name }),
+  setFolderColor: (path: string, color: string | null) => call<Snapshot>('set_folder_color', { path, color }),
   moveFolder: (path: string, parent: string) => call<Snapshot>('move_folder', { path, parent }),
   deleteFolder: (path: string) => call<Snapshot>('delete_folder', { path }),
   search: (query: string) => call<SearchHit[]>('search', { query }),

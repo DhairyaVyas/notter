@@ -41,6 +41,9 @@ pub fn app_info_of(app: &AppHandle) -> AppInfo {
 pub struct Snapshot {
     notes: Vec<NoteMeta>,
     folders: Vec<String>,
+    /// Folder icon colours (kept with the notes and synced, see
+    /// notter_core::folder_colors).
+    folder_colors: notter_core::folder_colors::FolderColors,
 }
 
 #[derive(Serialize)]
@@ -60,6 +63,7 @@ fn snapshot(state: &AppState) -> CmdResult<Snapshot> {
     Ok(Snapshot {
         notes: lib.list(),
         folders: lib.folders(),
+        folder_colors: lib.folder_colors(),
     })
 }
 
@@ -419,6 +423,17 @@ pub async fn move_folder(
     parent: String,
 ) -> CmdResult<Snapshot> {
     mutate(&state, |l| l.move_folder(&path, &parent))?;
+    snapshot(&state)
+}
+
+/// Sets a folder's icon colour (`#rrggbb`), or back to the normal colour (`None`).
+#[tauri::command]
+pub async fn set_folder_color(
+    state: State<'_, AppState>,
+    path: String,
+    color: Option<String>,
+) -> CmdResult<Snapshot> {
+    mutate(&state, |l| l.set_folder_color(&path, color.as_deref()))?;
     snapshot(&state)
 }
 

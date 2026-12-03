@@ -56,7 +56,6 @@ const settings: Settings = {
   sortBy: 'updated',
   sortReverse: false,
   groupByDate: true,
-  folderColors: {},
   selectAll: 'progressive',
   linkTitles: true,
   outlineVisible: false,
@@ -97,6 +96,16 @@ function mergePatch(target: Record<string, unknown>, patch: Record<string, unkno
 }
 
 let folders = ['Personal', 'Recipes', 'Templates', 'Work', 'Work/Meetings']
+let folderColors: Record<string, string> = {}
+/** Colours follow a renamed or moved folder and go with a deleted one (to = null). */
+function colorsFollow(from: string, to: string | null): void {
+  const next: Record<string, string> = {}
+  for (const [p, c] of Object.entries(folderColors)) {
+    if (p !== from && !p.startsWith(from + '/')) next[p] = c
+    else if (to !== null) next[to + p.slice(from.length)] = c
+  }
+  folderColors = next
+}
 const bodies = new Map<string, string>()
 const notes = new Map<string, NoteMeta>()
 let seq = 0
@@ -405,7 +414,7 @@ export function mockEmit(event: string, payload: unknown): void {
 }
 
 function snapshot(): Snapshot {
-  return { notes: [...notes.values()], folders: [...folders].sort() }
+  return { notes: [...notes.values()], folders: [...folders].sort(), folderColors: { ...folderColors } }
 }
 
 function fold(s: string): string {
@@ -648,6 +657,7 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
     folders = folders.map((f) => (f === old || f.startsWith(old + '/') ? np + f.slice(old.length) : f))
     for (const m of notes.values())
       if (m.folder === old || m.folder.startsWith(old + '/')) update(m.id, { folder: np + m.folder.slice(old.length) })
+    colorsFollow(old, np)
     return snapshot()
   },
   move_folder: (a) => {
@@ -656,6 +666,7 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
     folders = folders.map((f) => (f === old || f.startsWith(old + '/') ? np + f.slice(old.length) : f))
     for (const m of notes.values())
       if (m.folder === old || m.folder.startsWith(old + '/')) update(m.id, { folder: np + m.folder.slice(old.length) })
+    colorsFollow(old, np)
     return snapshot()
   },
   delete_folder: (a) => {
@@ -663,6 +674,12 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
     for (const m of notes.values())
       if (!m.deleted && (m.folder === old || m.folder.startsWith(old + '/'))) update(m.id, { deleted: Date.now() })
     folders = folders.filter((f) => !(f === old || f.startsWith(old + '/')))
+    colorsFollow(old, null)
+    return snapshot()
+  },
+  set_folder_color: (a) => {
+    if (a.color) folderColors[a.path as string] = a.color as string
+    else delete folderColors[a.path as string]
     return snapshot()
   },
   search: (a): SearchHit[] => {

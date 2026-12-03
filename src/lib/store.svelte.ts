@@ -185,6 +185,8 @@ class Store {
   hasLibrary = $state(false)
   notes = $state.raw(new Map<string, NoteMeta>())
   folders = $state.raw<string[]>([])
+  /** Folder path -> icon colour (#rrggbb), kept with the notes and synced. */
+  folderColors = $state.raw<Record<string, string>>({})
   view = $state<View>({ kind: 'all' })
   selectedId = $state<string | null>(null)
   query = $state('')
@@ -442,6 +444,7 @@ class Store {
   applySnapshot(s: Snapshot): void {
     this.notes = new Map(s.notes.map((m) => [m.id, m]))
     this.folders = s.folders
+    this.folderColors = s.folderColors ?? {}
     if (this.view.kind === 'folder' && !s.folders.includes(this.view.path)) this.view = { kind: 'all' }
     if (this.selectedId && !this.notes.has(this.selectedId)) this.selectedId = null
   }
@@ -1357,11 +1360,12 @@ class Store {
   }
 
   folderColor(path: string): string | null {
-    return this.settings?.folderColors?.[path] ?? null
+    return this.folderColors[path] ?? null
   }
 
-  setFolderColor(path: string, color: string | null): void {
-    void this.updateSettings({ folderColors: { [path]: color } })
+  async setFolderColor(path: string, color: string | null): Promise<void> {
+    const snap = await this.guard(api.setFolderColor(path, color))
+    if (snap) this.applyLocal(snap)
   }
 
   isFavorite(path: string): boolean {
@@ -1373,22 +1377,15 @@ class Store {
     void this.updateSettings({ favoriteFolders: favs.includes(path) ? favs.filter((f) => f !== path) : [...favs, path] })
   }
 
-  /** Folder colours, favourites and per-folder templates follow a folder (and its
-   *  subfolders) when it's renamed or moved, and go away when it's deleted (to =
-   *  null). So do the daily notes and templates folders (not deleted with it). */
-  private moveFolderColors(from: string, to: string | null): void {
+  /** Favourites and per-folder templates (this device's settings) follow a folder
+   *  (and its subfolders) when it's renamed or moved, and go away when it's
+   *  deleted (to = null). So do the daily notes and templates folders (not
+   *  deleted with it). Folder colours are kept with the notes and follow by
+   *  themselves. */
+  private moveFolderSettings(from: string, to: string | null): void {
     const inside = (path: string) => path === from || path.startsWith(from + '/')
     const moved = (path: string) => (to === null ? null : to + path.slice(from.length))
-    const colors = this.settings?.folderColors ?? {}
     const patch: Record<string, unknown> = {}
-    const colorPatch: Record<string, string | null> = {}
-    for (const [path, color] of Object.entries(colors)) {
-      if (!inside(path)) continue
-      colorPatch[path] = null
-      const next = moved(path)
-      if (next !== null) colorPatch[next] = color
-    }
-    if (Object.keys(colorPatch).length) patch.folderColors = colorPatch
     const favs = this.settings?.favoriteFolders ?? []
     if (favs.some(inside)) {
       patch.favoriteFolders = favs.flatMap((f) => (inside(f) ? (moved(f) === null ? [] : [moved(f) as string]) : [f]))
@@ -1412,7 +1409,7 @@ class Store {
     const renamed = snap.folders.find((f) => !before.has(f) && f.split('/').length === path.split('/').length)
     const wasViewing = this.view.kind === 'folder' && this.view.path === path
     this.applyLocal(snap)
-    if (renamed) this.moveFolderColors(path, renamed)
+    if (renamed) this.moveFolderSettings(path, renamed)
     if (wasViewing && renamed) this.view = { kind: 'folder', path: renamed }
   }
 
@@ -1424,7 +1421,7 @@ class Store {
     const depth = (parent ? parent.split('/').length : 0) + 1
     const moved = snap.folders.find((f) => !before.has(f) && f.split('/').length === depth)
     this.applyLocal(snap)
-    if (moved) this.moveFolderColors(path, moved)
+    if (moved) this.moveFolderSettings(path, moved)
   }
 
   async deleteFolder(path: string): Promise<void> {
@@ -1443,7 +1440,7 @@ class Store {
     await this.flushEditor?.()
     const snap = await this.guard(api.deleteFolder(path))
     if (snap) {
-      this.moveFolderColors(path, null)
+      this.moveFolderSettings(path, null)
       if (this.view.kind === 'folder' && (this.view.path === path || this.view.path.startsWith(path + '/')))
         this.view = { kind: 'all' }
       this.applyLocal(snap)

@@ -133,6 +133,24 @@ impl AppState {
         let _ = app.emit(SCAN_PROGRESS, p);
     }
 
+    /// Folder colours were a setting of each device before 0.6.1; now they're
+    /// kept with the notes (and synced). Moves them over once.
+    fn move_folder_colors_to(&self, lib: &mut Library) {
+        let mut settings = self.settings();
+        if settings.folder_colors.is_empty() {
+            return;
+        }
+        match lib.adopt_folder_colors(&settings.folder_colors) {
+            Ok(_) => {
+                settings.folder_colors.clear();
+                if let Err(e) = self.set_settings(settings) {
+                    log::warn!("couldn't save settings after moving folder colours: {e}");
+                }
+            }
+            Err(e) => log::warn!("couldn't move folder colours to the notes folder: {e}"),
+        }
+    }
+
     pub fn has_library(&self) -> bool {
         self.library.read().expect("library lock").is_some()
     }
@@ -146,6 +164,7 @@ impl AppState {
         let index_path = index_path_for(&self.data_dir, folder);
         let mut lib = Library::open(folder, &index_path).map_err(|e| e.to_string())?;
         prune_indexes(&self.data_dir, &index_path);
+        self.move_folder_colors_to(&mut lib);
         // Version history lives in <app data>/history (never in the notes folder).
         match notter_core::HistoryStore::open_for_folder(&self.data_dir.join("history"), folder) {
             Ok(h) => lib.set_history(Some(h)),

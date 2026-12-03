@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::csvtext::{self, LinkedTable};
+use crate::folder_colors::{self, FolderColors};
 use crate::history::{HistoryStore, Reason, Seen};
 use crate::index::{Index, SearchHit};
 use crate::lock::{self, KeyInfo, KeySource, LockKey};
@@ -1576,11 +1577,74 @@ impl Library {
         Ok(new_path)
     }
 
+    // -- folder colours (see crate::folder_colors) -----------------------------
+
+    pub fn folder_colors(&self) -> FolderColors {
+        folder_colors::load(&self.root)
+    }
+
+    /// Sets one folder's icon colour (`#rrggbb`), or removes it (`None`).
+    pub fn set_folder_color(&mut self, path: &str, color: Option<&str>) -> Result<()> {
+        let path = folder_colors::clean_path(path)
+            .ok_or_else(|| Error::Invalid(format!("\"{path}\" isn't a folder")))?;
+        let mut colors = self.folder_colors();
+        match color {
+            None => {
+                colors.remove(&path);
+            }
+            Some(c) => {
+                let c = folder_colors::clean_color(c)
+                    .ok_or_else(|| Error::Invalid(format!("\"{c}\" isn't a colour")))?;
+                colors.insert(path, c);
+            }
+        }
+        folder_colors::save(&self.root, &colors)
+    }
+
+    /// Replaces all folder colours (sync).
+    pub fn set_folder_colors(&mut self, colors: &FolderColors) -> Result<()> {
+        folder_colors::save(&self.root, &folder_colors::cleaned(colors))
+    }
+
+    /// Takes over colours that older versions kept in the device's settings, for
+    /// folders without a colour here. Returns how many were added.
+    pub fn adopt_folder_colors(&mut self, old: &FolderColors) -> Result<usize> {
+        let mut colors = self.folder_colors();
+        let before = colors.len();
+        for (path, color) in folder_colors::cleaned(old) {
+            colors.entry(path).or_insert(color);
+        }
+        let added = colors.len() - before;
+        if added > 0 {
+            folder_colors::save(&self.root, &colors)?;
+        }
+        Ok(added)
+    }
+
+    /// After a folder was moved (`new` = `Some`) or removed. A colour that can't
+    /// be saved isn't worth failing the folder change for.
+    fn folder_colors_follow(&mut self, old: &str, new: Option<&str>) {
+        let colors = self.folder_colors();
+        let mut next = folder_colors::moved(&colors, old, new);
+        if new.is_none() {
+            // Folders that couldn't be removed (other files in them) keep theirs.
+            for (path, color) in &colors {
+                if self.folders.contains(path) {
+                    next.entry(path.clone()).or_insert_with(|| color.clone());
+                }
+            }
+        }
+        if next != colors {
+            let _ = folder_colors::save(&self.root, &next);
+        }
+    }
+
     fn relocate_folder(&mut self, old: &str, new: &str) -> Result<()> {
         if !self.abs(old).is_dir() {
             return Err(Error::NotFound(format!("folder {old}")));
         }
         rename_with_retry(&self.abs(old), &self.abs(new))?;
+        self.folder_colors_follow(old, Some(new));
         let prefix = format!("{old}/");
         let remap = |p: &str| -> Option<String> {
             if p == old {
@@ -1675,6 +1739,7 @@ impl Library {
         self.folders
             .retain(|f| !(f == &path || f.starts_with(&prefix)) || root.join(f).is_dir());
         self.index.set_folders(&self.folders())?;
+        self.folder_colors_follow(&path, None);
         Ok(ids)
     }
 

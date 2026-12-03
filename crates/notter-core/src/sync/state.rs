@@ -62,6 +62,9 @@ pub struct SyncState {
     /// Folder list as of the last sync (`None` before the first one).
     #[serde(default)]
     pub folders: Option<BTreeSet<String>>,
+    /// Folder colours as of the last sync (`None` before the first one).
+    #[serde(default)]
+    pub folder_colors: Option<crate::folder_colors::FolderColors>,
     /// Remote objects to delete once nothing references them any more.
     #[serde(default)]
     pub pending_deletes: BTreeSet<String>,

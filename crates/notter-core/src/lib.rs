@@ -12,6 +12,7 @@
 pub mod archive;
 pub mod csvtext;
 pub mod fold;
+pub mod folder_colors;
 pub mod history;
 pub mod index;
 pub mod library;

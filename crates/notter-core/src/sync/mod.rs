@@ -56,6 +56,7 @@ use futures_util::{StreamExt, stream};
 use object_store::{ObjectStore, PutMode, UpdateVersion};
 use serde::Serialize;
 
+use crate::folder_colors;
 use crate::library::{self, Library, rewrite_attachment_links};
 use crate::names::{safe_name, strip_dedup_suffix};
 use crate::note;
@@ -1825,6 +1826,7 @@ impl SyncEngine {
         if !same_bucket || st.root.as_deref().is_some_and(|r| r != root_key) {
             st.notes.clear();
             st.folders = None;
+            st.folder_colors = None;
             st.pending_deletes.clear();
         }
         // Plain conflict copies of notes locked elsewhere stay on this device
@@ -2152,6 +2154,27 @@ impl SyncEngine {
             folders.extend(after);
         }
 
+        // -- folder colours (after the folders, which take theirs along) ------------
+        // A manifest without colours (no device with colours has synced yet, or an
+        // older version rewrote it without them) changes nothing here.
+        let remote_colors = manifest
+            .as_ref()
+            .and_then(|m| m.folder_colors.as_ref())
+            .map(folder_colors::cleaned);
+        let colors = {
+            let mut l = lock(lib);
+            let local = l.folder_colors();
+            let merged = match &remote_colors {
+                Some(remote) => folder_colors::merge(&local, remote, st.folder_colors.as_ref()),
+                None => local.clone(),
+            };
+            if merged != local {
+                l.set_folder_colors(&merged)?;
+                report.changes.folders_changed = true;
+            }
+            merged
+        };
+
         // -- attachments -------------------------------------------------------------
         let remote_atts: BTreeSet<String> = manifest
             .as_ref()
@@ -2320,6 +2343,9 @@ impl SyncEngine {
         }
         folders.retain(|f| !f.is_empty() && !f.split('/').any(crate::names::is_reserved_dir_name));
         m.folders = folders;
+        if !(colors.is_empty() && m.folder_colors.is_none()) {
+            m.folder_colors = Some(colors.clone());
+        }
         m.expire_tombstones(cx.now);
 
         if manifest.as_ref() != Some(&m) {
@@ -2392,6 +2418,7 @@ impl SyncEngine {
             blocking(move || states.write_bases(&base_files)).await??;
         }
         st.folders = Some(m.folders.clone());
+        st.folder_colors = Some(colors);
         st.bucket = Some(bucket);
         st.root = Some(root_key);
         st.pending_deletes.extend(deletes);

@@ -47,6 +47,7 @@ pub const COMMANDS: &[&str] = &[
     "empty_trash",
     "create_folder",
     "rename_folder",
+    "set_folder_color",
     "move_folder",
     "delete_folder",
     "search",

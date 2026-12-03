@@ -32,7 +32,10 @@ pub struct Settings {
     pub sort_reverse: bool,
     /// Today / Previous 7 Days / … headers (date sorting only).
     pub group_by_date: bool,
-    /// Folder path -> icon colour (CSS hex). Missing = accent colour.
+    /// Folder icon colours of 0.6.0 and older. Since 0.6.1 they're kept with the
+    /// notes (notter_core::folder_colors, synced); moved there when the notes
+    /// folder opens (`AppState::move_folder_colors_to`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub folder_colors: std::collections::BTreeMap<String, String>,
     /// Ctrl/Cmd+A: "progressive" (paragraph, then note, then everything) or "all".
     pub select_all: String,
@@ -87,7 +90,7 @@ pub struct Settings {
     /// Folder whose notes are templates ("New Note from Template…").
     pub templates_folder: String,
     /// Folder path -> id of the template its new notes start from. Follows
-    /// folder renames and moves like `folder_colors`.
+    /// folder renames and moves (see moveFolderSettings in store.svelte.ts).
     pub folder_templates: std::collections::BTreeMap<String, String>,
     /// Reminders (`⏰ 2026-12-01 09:00` in a note) pop up as system notifications.
     pub reminder_notifications: bool,
