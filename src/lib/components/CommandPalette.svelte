@@ -23,8 +23,13 @@
   // Snapshot of the commands when the list opens (they depend on the open note).
   const commands: Command[] = buildCommands()
 
+  /** Phones: no keyboard shortcuts to show (only what to type, like "/date"), and
+   *  the keyboard opens only when the search box is tapped. */
+  const phone = store.info?.platform === 'android' || store.info?.platform === 'ios'
+  const showKeys = (keys: string) => !phone || /^[/:]/.test(keys)
+
   onMount(() => {
-    void tick().then(() => input?.focus())
+    if (!phone) void tick().then(() => input?.focus())
   })
 
   function matches(text: string, terms: string[]): boolean {
@@ -109,7 +114,7 @@
       bind:this={input}
       bind:value={query}
       onkeydown={key}
-      placeholder="Search commands, shortcuts and note titles"
+      placeholder={phone ? 'Search commands and note titles' : 'Search commands, shortcuts and note titles'}
       aria-label="Search commands"
       role="combobox"
       aria-expanded="true"
@@ -118,7 +123,11 @@
       spellcheck="false"
       autocomplete="off"
     />
-    <kbd>Esc</kbd>
+    {#if phone}
+      <button class="icon-btn small" onclick={close} aria-label="Close"><Icon name="x" size={16} /></button>
+    {:else}
+      <kbd>Esc</kbd>
+    {/if}
   </div>
   <div class="list" id="palette-list" role="listbox" bind:this={listEl}>
     {#each rows as r, i (r.key)}
@@ -140,7 +149,7 @@
       >
         <span class="label">{r.label}</span>
         {#if r.hint}<span class="hint">{r.hint}</span>{/if}
-        {#if r.keys}<kbd>{keyLabel(r.keys)}</kbd>{/if}
+        {#if r.keys && showKeys(r.keys)}<kbd>{keyLabel(r.keys)}</kbd>{/if}
       </div>
     {:else}
       <div class="empty">Nothing matches “{query}”</div>

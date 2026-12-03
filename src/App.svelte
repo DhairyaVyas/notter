@@ -11,6 +11,7 @@
   import { watchWidgets } from './lib/widgets.svelte'
   import { watchSystemBars } from './lib/systemBars'
   import { watchBarTheme, watchSecureScreen } from './lib/androidScreen.svelte'
+  import { watchUpdates } from './lib/updates.svelte'
   import { watchBackButton } from './lib/backButton'
   import CommandPalette from './lib/components/CommandPalette.svelte'
   import HistoryPanel from './lib/components/HistoryPanel.svelte'
@@ -51,12 +52,15 @@
     let unwatchWidgets: (() => void) | undefined
     // Android: the Back button / back gesture.
     let unwatchBack: (() => void) | undefined
+    // A newer version of Notter.
+    let unwatchUpdates: (() => void) | undefined
     store
       .init()
       .then(() => {
         // Shared text and reminder taps open in the main window, not in a note's own window.
         if (store.solo) return
         unwatchShares = watchShares()
+        unwatchUpdates = watchUpdates()
         unwatchTaps = watchReminderTaps()
         unwatchWidgets = watchWidgets()
         unwatchSecure = watchSecureScreen()
@@ -108,6 +112,7 @@
       window.removeEventListener('blur', onBlur)
       unlistenClose?.()
       unwatchShares?.()
+      unwatchUpdates?.()
       unwatchTaps?.()
       unwatchWidgets?.()
       unwatchSecure?.()

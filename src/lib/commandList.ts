@@ -11,6 +11,7 @@ import { templateMenuCentered } from './templateMenus'
 import { openNoteWindow } from './windows'
 import { sortTable } from './tableMenu'
 import { runChecklistAction } from './checklistMenu'
+import { checkForUpdates } from './updates.svelte'
 
 export interface Command {
   id: string
@@ -26,6 +27,9 @@ export interface Command {
 const isMac = () => store.info?.platform === 'macos'
 /** Computers open notes in their own windows; phones show one screen at a time. */
 const canOpenWindows = () => !!store.info && store.info.platform !== 'android' && store.info.platform !== 'ios'
+const isPhone = () => store.info?.platform === 'android' || store.info?.platform === 'ios'
+/** Phones (••• → All Commands): no keyboard-only rows, nothing about panels a phone doesn't have. */
+const NOT_ON_PHONES = new Set(['select-all', 'line-break', 'math', 'palette', 'sidebar', 'list', 'outline'])
 
 /** "Mod+Shift+F" -> "Ctrl+Shift+F" or "⌘⇧F". */
 export function keyLabel(keys: string, mac = isMac()): string {
@@ -162,13 +166,13 @@ export function buildCommands(): Command[] {
         ]
       : []),
     // Updates are installed from the main window (a note's own window can't).
-    ...(store.info?.canChooseFolder && !store.solo
-      ? [{ id: 'updates', group: 'App', label: 'Check for Updates', run: () => void call<string>('check_for_update').then((m) => store.notify(m)).catch((e) => store.showError(e)) }]
+    ...(!store.solo
+      ? [{ id: 'updates', group: 'App', label: 'Check for Updates', keywords: 'new version upgrade download', run: () => void checkForUpdates().then((m) => store.notify(m)).catch((e) => store.showError(e)) }]
       : []),
     { id: 'palette', group: 'App', label: 'Show All Commands and Shortcuts', keys: 'Mod+/', keywords: 'help keyboard' },
     ...slashRows(),
   ]
-  return cmds
+  return isPhone() ? cmds.filter((c) => !NOT_ON_PHONES.has(c.id)) : cmds
 }
 
 /** Today's date or the current time in the user's chosen format. */

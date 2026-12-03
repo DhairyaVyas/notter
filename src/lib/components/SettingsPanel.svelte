@@ -12,6 +12,7 @@
   import LockSettings from './LockSettings.svelte'
   import TemplateSettings from './TemplateSettings.svelte'
   import { backUpAllNotes } from '../backup'
+  import { checkForUpdates } from '../updates.svelte'
   import ReminderSettings from './ReminderSettings.svelte'
 
   const tabs: { id: SettingsTab; label: string; icon: string }[] = [
@@ -45,6 +46,8 @@
 
   const s = $derived(store.settings as Settings)
   const isMac = $derived(store.info?.platform === 'macos')
+  /** Phones have no keyboard shortcuts: their hints say where to tap instead. */
+  const isPhone = $derived(store.info?.platform === 'android' || store.info?.platform === 'ios')
 
   const swatches = ['#d9772b', '#c2553a', '#c79a2a', '#5b8c5a', '#3f7cac', '#8a63b8', '#cf5a80', '#6f6a63']
 
@@ -162,7 +165,7 @@
   async function checkUpdates() {
     updateMsg = 'Checking…'
     try {
-      updateMsg = await call<string>('check_for_update')
+      updateMsg = await checkForUpdates()
     } catch (e) {
       updateMsg = String(e)
     }
@@ -316,11 +319,16 @@
               <option value="full">Full width</option>
             </select>
           </div>
-          <p class="muted">The whole app can be made bigger or smaller with {isMac ? '⌘ +' : 'Ctrl + +'} and {isMac ? '⌘ −' : 'Ctrl + −'} ({isMac ? '⌘0' : 'Ctrl+0'} resets). Now {Math.round((s.zoom || 1) * 100)}%.</p>
+          {#if isPhone}
+            <p class="muted">To make everything bigger or smaller, use your phone's Settings → Display → Display size and text.</p>
+          {:else}
+            <p class="muted">The whole app can be made bigger or smaller with {isMac ? '⌘ +' : 'Ctrl + +'} and {isMac ? '⌘ −' : 'Ctrl + −'} ({isMac ? '⌘0' : 'Ctrl+0'} resets). Now {Math.round((s.zoom || 1) * 100)}%.</p>
+          {/if}
         </section>
 
         <section>
           <h3>Editing</h3>
+{#if !isPhone}
           <div class="field">
             <span>{isMac ? '⌘A' : 'Ctrl+A'} selects</span>
             <select value={s.selectAll} onchange={(e) => store.updateSettings({ selectAll: e.currentTarget.value })} aria-label="Select all">
@@ -329,19 +337,21 @@
             </select>
           </div>
           <p class="muted">Step by step: the first press selects the paragraph, the second the whole note without its title, the third everything.</p>
+          {/if}
           <label class="toggle">
             <input type="checkbox" checked={s.linkTitles ?? true} onchange={(e) => store.updateSettings({ linkTitles: e.currentTarget.checked })} />
             <span>Show page titles for pasted links</span>
           </label>
-          <p class="muted">Paste a web address and the link shows the page's name (Google Maps links show the place, like “📍 Oludeniz Beach”). Undo ({isMac ? '⌘Z' : 'Ctrl+Z'}) brings the address back.</p>
+          <p class="muted">Paste a web address and the link shows the page's name (Google Maps links show the place, like “📍 Oludeniz Beach”). Undo{isPhone ? '' : ` (${isMac ? '⌘Z' : 'Ctrl+Z'})`} brings the address back.</p>
         </section>
 
         <section>
           <h3>Outline</h3>
           <label class="toggle">
             <input type="checkbox" checked={s.outlineVisible} onchange={(e) => store.updateSettings({ outlineVisible: e.currentTarget.checked })} />
-            <span>Show an outline of the note's headings ({isMac ? '⌘⇧O' : 'Ctrl+Shift+O'})</span>
+            <span>{#if isPhone}Show an outline of the note's headings beside it when the phone is sideways{:else}Show an outline of the note's headings ({isMac ? '⌘⇧O' : 'Ctrl+Shift+O'}){/if}</span>
           </label>
+          {#if isPhone}<p class="muted">With the phone upright, the outline is in a note's ••• menu.</p>{/if}
           <div class="field">
             <span>Position</span>
             <div class="segmented" role="radiogroup" aria-label="Outline position">
@@ -392,7 +402,7 @@
             <input type="checkbox" checked={s.currencyEnabled} disabled={!s.mathEnabled} onchange={(e) => store.updateSettings({ currencyEnabled: e.currentTarget.checked })} />
             <span>Currency conversion (downloads daily exchange rates)</span>
           </label>
-          <p class="muted">Try “rent = 1450”, then “rent * 12 =”, “15% of 80 =”, or “5 km to miles =”. Press Tab to write a result into the note. Each note can turn math off from its ••• menu.</p>
+          <p class="muted">Try “rent = 1450”, then “rent * 12 =”, “15% of 80 =”, or “5 km to miles =”. {isPhone ? 'Tap a result' : 'Press Tab or click a result'} to write it into the note. Each note can turn math off from its ••• menu.</p>
         </section>
       {:else if store.settingsTab === 'snippets'}
         <section>
@@ -497,7 +507,9 @@
       {:else if store.settingsTab === 'backup'}
         <section>
           <h3>Import &amp; export</h3>
-          <p class="muted">Your notes are already plain files in your notes folder, so any backup tool works. These make a copy in one step.</p>
+          <p class="muted">
+            {#if isPhone}A copy of all your notes in one step, to keep somewhere safe.{:else}Your notes are already plain files in your notes folder, so any backup tool works. These make a copy in one step.{/if}
+          </p>
           <div class="row">
             <button class="secondary small" onclick={() => backUpAllNotes()}><Icon name="download" size={15} /> Back Up All Notes…</button>
             <button class="secondary small" onclick={importFolder}><Icon name="upload" size={15} /> Import a Folder of .md Files</button>
@@ -509,13 +521,17 @@
           <p class="muted">
             {store.info?.name} {store.info?.version}{#if store.startupMs} · started in {store.startupMs} ms{/if}
           </p>
-          {#if store.info?.canChooseFolder}
+          {#if !store.solo}
             <div class="row">
               <button class="secondary small" onclick={checkUpdates}>Check for Updates</button>
               {#if updateMsg}<span class="muted">{updateMsg}</span>{/if}
             </div>
           {/if}
-          <p class="muted spaced">Press <b>{isMac ? '⌘/' : 'Ctrl+/'}</b> anywhere to see every command and keyboard shortcut.</p>
+          {#if isPhone}
+            <p class="muted spaced">A new version is offered at the top of the screen; it downloads from the release page. To see everything Notter can do, open a note and tap ••• → All Commands.</p>
+          {:else}
+            <p class="muted spaced">Press <b>{isMac ? '⌘/' : 'Ctrl+/'}</b> anywhere to see every command and keyboard shortcut.</p>
+          {/if}
         </section>
       {/if}
     </div>

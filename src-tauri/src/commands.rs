@@ -652,12 +652,54 @@ pub async fn open_settings(app: AppHandle, tab: Option<String>) -> CmdResult<()>
 }
 
 /// Is this the development flavour ("… Dev")? It never updates itself.
-#[cfg(desktop)]
 fn is_dev_flavour(app: &AppHandle) -> bool {
     app.config().identifier.ends_with(".dev")
 }
 
-/// Checks GitHub Releases for a newer version; if there is one, installs it and restarts.
+/// Where releases are published (`latest.json` is the updater's list).
+#[cfg_attr(desktop, allow(dead_code))] // phones only (and tests)
+const RELEASES: &str = "https://github.com/DhairyaVyas/notter/releases/latest/download";
+
+/// Phones: the newest released version, from the same `latest.json` the
+/// computers' updater reads.
+#[cfg(mobile)]
+async fn latest_version() -> Result<String, String> {
+    let text = notter_core::sync::http_get_text(RELEASES, "latest.json")
+        .await
+        .map_err(|e| format!("Couldn't check for updates: {e}"))?;
+    let v: serde_json::Value =
+        serde_json::from_str(&text).map_err(|_| "Couldn't check for updates.".to_string())?;
+    v.get("version")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().trim_start_matches('v').to_string())
+        .filter(|s| version_parts(s).is_some())
+        .ok_or_else(|| "Couldn't check for updates.".to_string())
+}
+
+/// "0.6.1" -> [0, 6, 1]; anything else (letters, empty parts) -> None.
+#[cfg_attr(desktop, allow(dead_code))] // phones only (and tests)
+fn version_parts(v: &str) -> Option<Vec<u64>> {
+    let parts: Option<Vec<u64>> = v.split('.').map(|p| p.parse().ok()).collect();
+    parts.filter(|p| !p.is_empty() && p.len() <= 4)
+}
+
+/// Is `latest` a newer version than `current`? ("0.10.0" > "0.9.2")
+#[cfg_attr(desktop, allow(dead_code))] // phones only (and tests)
+fn is_newer(latest: &str, current: &str) -> bool {
+    match (version_parts(latest), version_parts(current)) {
+        (Some(mut a), Some(mut b)) => {
+            let n = a.len().max(b.len());
+            a.resize(n, 0);
+            b.resize(n, 0);
+            a > b
+        }
+        _ => false,
+    }
+}
+
+/// Checks GitHub Releases for a newer version. Computers install it and
+/// restart; phones tell the UI (event "update-available"), which offers the
+/// download page.
 #[tauri::command]
 pub async fn check_for_update(app: AppHandle) -> CmdResult<String> {
     #[cfg(desktop)]
@@ -685,32 +727,45 @@ pub async fn check_for_update(app: AppHandle) -> CmdResult<String> {
     }
     #[cfg(mobile)]
     {
-        let _ = app;
-        Ok("Updates on Android are installed from the release page.".into())
+        use tauri::Emitter;
+        let latest = latest_version().await?;
+        let current = app.package_info().version.to_string();
+        if is_newer(&latest, &current) {
+            let _ = app.emit("update-available", latest.clone());
+            Ok(format!("Notter {latest} is available."))
+        } else {
+            Ok("You have the latest version.".into())
+        }
     }
 }
 
-/// Quietly checks for an update a little after startup and tells the UI.
+/// Quietly checks for an update a little after startup and tells the UI
+/// (event "update-available" with the new version), which offers it.
 pub fn spawn_update_check(app: AppHandle) {
-    #[cfg(desktop)]
+    if is_dev_flavour(&app) || cfg!(debug_assertions) {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         use tauri::Emitter;
-        use tauri_plugin_updater::UpdaterExt;
-        if is_dev_flavour(&app) || cfg!(debug_assertions) {
-            return;
-        }
         tokio_sleep(std::time::Duration::from_secs(8)).await;
-        if let Ok(updater) = app.updater() {
-            if let Ok(Some(u)) = updater.check().await {
-                let _ = app.emit("update-available", u.version.clone());
+        #[cfg(desktop)]
+        {
+            use tauri_plugin_updater::UpdaterExt;
+            if let Ok(updater) = app.updater() {
+                if let Ok(Some(u)) = updater.check().await {
+                    let _ = app.emit("update-available", u.version.clone());
+                }
+            }
+        }
+        #[cfg(mobile)]
+        if let Ok(latest) = latest_version().await {
+            if is_newer(&latest, &app.package_info().version.to_string()) {
+                let _ = app.emit("update-available", latest);
             }
         }
     });
-    #[cfg(mobile)]
-    let _ = app;
 }
 
-#[cfg(desktop)]
 async fn tokio_sleep(d: std::time::Duration) {
     let (tx, rx) = tauri::async_runtime::channel::<()>(1);
     std::thread::spawn(move || {
@@ -1125,6 +1180,22 @@ fn percent_decode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn newer_versions() {
+        assert!(super::is_newer("0.6.1", "0.6.0"));
+        assert!(super::is_newer("0.10.0", "0.9.9"));
+        assert!(super::is_newer("1.0", "0.99.99"));
+        assert!(!super::is_newer("0.6.0", "0.6.0"));
+        assert!(!super::is_newer("0.6", "0.6.0"));
+        assert!(!super::is_newer("0.5.9", "0.6.0"));
+        assert!(
+            !super::is_newer("0.7.0-beta", "0.6.0"),
+            "not a plain version"
+        );
+        assert!(!super::is_newer("", "0.6.0"));
+        assert!(!super::is_newer("1..2", "0.6.0"));
+    }
+
     #[test]
     fn names_for_opened_copies() {
         use std::path::Path;

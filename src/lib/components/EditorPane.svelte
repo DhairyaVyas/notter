@@ -784,6 +784,8 @@
             disabled: !store.settings?.mathEnabled,
             action: () => void store.setNoteMath(id, meta.math === false ? null : false),
           },
+          // Phones: the command list (Ctrl+/ on a computer).
+          ...(canOpenWindows ? [] : [{ label: 'All Commands…', icon: 'command', action: () => (store.paletteOpen = true) }]),
           ...(store.info?.canChooseFolder
             ? [
                 {
@@ -796,6 +798,10 @@
           { label: 'Delete Note', icon: 'trash', danger: true, action: () => void store.deleteNote(id) },
         ]
     store.menu = { x, y, items }
+    // Android: selected text keeps the system's Copy / Share bar on screen, over
+    // this menu. Letting go of the page's selection hides it; the note still knows
+    // what was selected ("Copy Selection as Markdown", Word Count).
+    if (store.info?.platform === 'android' && editor && !window.getSelection()?.isCollapsed) window.getSelection()?.removeAllRanges()
   }
 
   /** Notes open in their own window on computers (phones show one screen at a time). */

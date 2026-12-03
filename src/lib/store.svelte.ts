@@ -196,6 +196,8 @@ class Store {
   /** Ids changed by something other than this window (other program, sync). */
   externalChanges = $state.raw<{ ids: Set<string>; seq: number }>({ ids: new Set(), seq: 0 })
   toast = $state<{ text: string; seq: number } | null>(null)
+  /** A newer version Notter found (offered at the bottom of the window). */
+  update = $state<{ version: string; busy: boolean } | null>(null)
   /** `above`: the menu's bottom edge goes at y (for buttons at the bottom of the screen). */
   menu = $state<{ x: number; y: number; above?: boolean; items: MenuItem[] } | null>(null)
   dialog = $state<DialogRequest | null>(null)

@@ -18,7 +18,7 @@
 <section>
   <h3>Locked notes</h3>
   <p class="muted">
-    Lock a note from its ••• menu (or {isMac ? '⌘/' : 'Ctrl+/'} → Lock Note). Its text, pictures and files are encrypted on
+    Lock a note from its ••• menu ({store.info?.platform === 'android' ? 'or press and hold it in the list' : `or ${isMac ? '⌘/' : 'Ctrl+/'} → Lock Note`}). Its text, pictures and files are encrypted on
     disk and in sync, so other programs, AI apps and anyone with your files see only a short title (just “Locked note” for
     a note of one line). One password opens all locked notes.
   </p>

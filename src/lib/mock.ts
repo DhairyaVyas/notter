@@ -467,9 +467,14 @@ function purgeMock(id: string): void {
   notes.delete(id)
 }
 
+/** "?platform=android" tries the phone-only parts of the UI in a browser. */
+function mockPlatform(): string {
+  return new URLSearchParams(globalThis.location?.search ?? '').get('platform') ?? 'browser'
+}
+
 const handlers: Record<string, (a: Args, headers: Record<string, string>) => unknown> = {
   bootstrap: (): Bootstrap => ({
-    info: { name: 'Notter (browser)', version: '0.0.0', platform: 'browser', canChooseFolder: true },
+    info: { name: 'Notter (browser)', version: '0.0.0', platform: mockPlatform(), canChooseFolder: mockPlatform() === 'browser' },
     settings: structuredClone(settings),
     defaultFolder: '/mock/Notes',
     library: snapshot(),

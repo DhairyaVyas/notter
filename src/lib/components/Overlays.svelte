@@ -3,6 +3,7 @@
   import { tick } from 'svelte'
   import { store, folderName, type FolderNode } from '../store.svelte'
   import Icon from './Icon.svelte'
+  import { installsItself, updateLater, updateNow } from '../updates.svelte'
 
   // ---- context menu -------------------------------------------------------
   let menuEl: HTMLDivElement | undefined = $state()
@@ -209,6 +210,19 @@
   </div>
 {/if}
 
+{#if store.update && !store.solo}
+  <div class="update" class:top={store.narrow} role="status" aria-live="polite">
+    <Icon name="download" size={18} />
+    <span class="update-text">
+      {#if store.update.busy}Updating to Notter {store.update.version}…{:else}Notter {store.update.version} is available.{/if}
+    </span>
+    {#if !store.update.busy}
+      <button class="link-btn" onclick={() => updateLater()}>Later</button>
+      <button class="primary small" onclick={() => void updateNow()}>{installsItself() ? 'Update Now' : 'Download'}</button>
+    {/if}
+  </div>
+{/if}
+
 <div class="toast" class:visible={toastVisible} role="status" aria-live="polite">
   {store.toast?.text ?? ''}
 </div>
@@ -347,6 +361,39 @@
 
   .picker .folders button.current {
     background: var(--selected);
+  }
+
+  /* A new version: at the bottom on computers, at the top on phones (clear of the bars there). */
+  .update {
+    position: fixed;
+    z-index: 35;
+    left: 50%;
+    bottom: calc(20px + max(env(safe-area-inset-bottom), var(--notter-inset-bottom, 0px)));
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px 8px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    color: var(--text);
+    font-size: 0.9rem;
+    animation: fade 140ms ease-out;
+  }
+  .update.top {
+    bottom: auto;
+    top: calc(8px + max(env(safe-area-inset-top), var(--notter-inset-top, 0px)));
+  }
+  .update :global(svg) {
+    flex-shrink: 0;
+    color: var(--accent);
+  }
+  .update-text {
+    min-width: 0;
   }
 
   .toast {
