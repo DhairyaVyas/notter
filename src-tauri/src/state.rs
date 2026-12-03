@@ -360,13 +360,22 @@ fn start_watcher(app: &AppHandle, lib: SharedLibrary, root: PathBuf) {
         .spawn(move || {
             // Collect events, then act once things are quiet for a moment
             // (so a program saving a file in several steps causes one update).
+            let colors_file = notter_core::folder_colors::file_path(&root);
+            let mut last_colors = notter_core::folder_colors::load(&root);
             while let Ok(first) = rx.recv() {
                 let mut paths = Vec::new();
                 let mut need_full = false;
+                let mut colors_touched = false;
                 let mut collect = |ev: notify::Result<notify::Event>| match ev {
                     Ok(ev) => {
                         if ev.need_rescan() {
                             need_full = true;
+                        }
+                        // Reading a file is reported too (Linux, Android): only a
+                        // change counts, or every read of the colours would
+                        // refresh the app, which reads them again.
+                        if !is_read(&ev.kind) && ev.paths.contains(&colors_file) {
+                            colors_touched = true;
                         }
                         paths.extend(ev.paths);
                     }
@@ -390,15 +399,18 @@ fn start_watcher(app: &AppHandle, lib: SharedLibrary, root: PathBuf) {
                 paths.sort();
                 paths.dedup();
                 // Folder colours changed by another program (Dropbox, OneDrive, …).
-                let colors_file = notter_core::folder_colors::file_path(&root);
-                if paths.iter().any(|p| *p == colors_file) {
-                    emit_changes(
-                        &app,
-                        notter_core::Changes {
-                            folders_changed: true,
-                            ..Default::default()
-                        },
-                    );
+                if colors_touched {
+                    let now = notter_core::folder_colors::load(&root);
+                    if now != last_colors {
+                        last_colors = now;
+                        emit_changes(
+                            &app,
+                            notter_core::Changes {
+                                folders_changed: true,
+                                ..Default::default()
+                            },
+                        );
+                    }
                 }
                 let partial = if need_full {
                     None
@@ -418,6 +430,17 @@ fn start_watcher(app: &AppHandle, lib: SharedLibrary, root: PathBuf) {
                 }
             }
         });
+}
+
+/// A file was only opened or read (not changed).
+fn is_read(kind: &notify::EventKind) -> bool {
+    use notify::event::{AccessKind, AccessMode, EventKind};
+    matches!(
+        kind,
+        EventKind::Access(
+            AccessKind::Open(_) | AccessKind::Read | AccessKind::Close(AccessMode::Read)
+        )
+    )
 }
 
 // ---- exchange rates for currency math --------------------------------------
