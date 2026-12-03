@@ -101,22 +101,52 @@ pub fn moved(colors: &FolderColors, old: &str, new: Option<&str>) -> FolderColor
         .collect()
 }
 
+/// Colours as the sync index carries them. `null` marks a colour removed on some
+/// device. A folder that isn't listed is *unknown*, never "removed": an older
+/// version (0.6.0) rewrites the index without colours, and a device that hasn't
+/// seen them since only lists its own.
+pub type SyncedColors = BTreeMap<String, Option<String>>;
+
+/// Only valid entries of a synced list (a bad colour counts as unknown).
+pub fn cleaned_synced(map: &SyncedColors) -> SyncedColors {
+    map.iter()
+        .filter_map(|(path, color)| {
+            let path = clean_path(path)?;
+            match color {
+                None => Some((path, None)),
+                Some(c) => Some((path, Some(clean_color(c)?))),
+            }
+        })
+        .take(2 * MAX_ENTRIES)
+        .collect()
+}
+
 /// Three-way merge, folder by folder: a colour changed (or removed) on one side
-/// only wins; changed on both sides, the other device's (`remote`) wins. Before
-/// the first sync (`base` = `None`) both sides' colours are kept.
+/// only wins; changed on both sides, the other device's (`remote`) wins. A folder
+/// the remote list doesn't mention counts as unchanged there. Before the first
+/// sync (`base` = `None`) both sides' colours are kept.
+///
+/// Returns this device's colours and the list for the sync index.
 pub fn merge(
     local: &FolderColors,
-    remote: &FolderColors,
+    remote: &SyncedColors,
     base: Option<&FolderColors>,
-) -> FolderColors {
+) -> (FolderColors, SyncedColors) {
     let empty = FolderColors::new();
     let base = base.unwrap_or(&empty);
-    let mut out = FolderColors::new();
-    for path in local.keys().chain(remote.keys()).chain(base.keys()) {
-        if out.contains_key(path) {
-            continue;
-        }
-        let (l, r, b) = (local.get(path), remote.get(path), base.get(path));
+    let paths: std::collections::BTreeSet<&String> = local
+        .keys()
+        .chain(remote.keys())
+        .chain(base.keys())
+        .collect();
+    let mut mine = FolderColors::new();
+    let mut synced = SyncedColors::new();
+    for path in paths {
+        let (l, b) = (local.get(path), base.get(path));
+        let r = match remote.get(path) {
+            Some(r) => r.as_ref(),
+            None => b,
+        };
         let pick = if l == r || r == b {
             l
         } else if l == b {
@@ -127,10 +157,11 @@ pub fn merge(
             r.or(l)
         };
         if let Some(color) = pick {
-            out.insert(path.clone(), color.clone());
+            mine.insert(path.clone(), color.clone());
         }
+        synced.insert(path.clone(), pick.cloned());
     }
-    out
+    (mine, synced)
 }
 
 #[cfg(test)]
@@ -198,19 +229,34 @@ mod tests {
         );
     }
 
+    fn synced(items: &[(&str, Option<&str>)]) -> SyncedColors {
+        items
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.map(str::to_string)))
+            .collect()
+    }
+
+    fn all_set(colors: &FolderColors) -> SyncedColors {
+        colors
+            .iter()
+            .map(|(k, v)| (k.clone(), Some(v.clone())))
+            .collect()
+    }
+
     #[test]
     fn three_way_merge() {
         let base = map(&[("A", "#aaaaaa"), ("B", "#bbbbbb"), ("C", "#cccccc")]);
         // Here: A changed, B removed, D added. There: C changed, E added.
         let local = map(&[("A", "#111111"), ("C", "#cccccc"), ("D", "#dddddd")]);
-        let remote = map(&[
-            ("A", "#aaaaaa"),
-            ("B", "#bbbbbb"),
-            ("C", "#333333"),
-            ("E", "#eeeeee"),
+        let remote = synced(&[
+            ("A", Some("#aaaaaa")),
+            ("B", Some("#bbbbbb")),
+            ("C", Some("#333333")),
+            ("E", Some("#eeeeee")),
         ]);
+        let (mine, list) = merge(&local, &remote, Some(&base));
         assert_eq!(
-            merge(&local, &remote, Some(&base)),
+            mine,
             map(&[
                 ("A", "#111111"),
                 ("C", "#333333"),
@@ -218,19 +264,54 @@ mod tests {
                 ("E", "#eeeeee")
             ])
         );
+        let mut expected = all_set(&mine);
+        expected.insert("B".into(), None);
+        assert_eq!(list, expected, "B is marked removed");
+
         // Both changed A: the other device's colour wins.
-        let local = map(&[("A", "#111111")]);
-        let remote = map(&[("A", "#222222")]);
-        assert_eq!(
-            merge(&local, &remote, Some(&map(&[("A", "#aaaaaa")]))),
-            remote
+        let (mine, _) = merge(
+            &map(&[("A", "#111111")]),
+            &synced(&[("A", Some("#222222"))]),
+            Some(&map(&[("A", "#aaaaaa")])),
         );
+        assert_eq!(mine, map(&[("A", "#222222")]));
+
         // First sync: both sides' colours are kept (the other device's on a clash).
         let local = map(&[("A", "#111111"), ("B", "#bbbbbb")]);
-        let remote = map(&[("A", "#222222"), ("C", "#cccccc")]);
+        let remote = synced(&[("A", Some("#222222")), ("C", Some("#cccccc"))]);
         assert_eq!(
-            merge(&local, &remote, None),
+            merge(&local, &remote, None).0,
             map(&[("A", "#222222"), ("B", "#bbbbbb"), ("C", "#cccccc")])
+        );
+    }
+
+    #[test]
+    fn removed_elsewhere_goes_but_unlisted_stays() {
+        let base = map(&[("A", "#aaaaaa"), ("B", "#bbbbbb")]);
+        // A removed on another device; B not listed at all (an older version
+        // rewrote the list, or a device that only knows its own colours).
+        let remote = synced(&[("A", None), ("C", Some("#cccccc"))]);
+        let (mine, list) = merge(&base, &remote, Some(&base));
+        assert_eq!(mine, map(&[("B", "#bbbbbb"), ("C", "#cccccc")]));
+        assert_eq!(
+            list,
+            synced(&[("A", None), ("B", Some("#bbbbbb")), ("C", Some("#cccccc"))])
+        );
+        // No list at all changes nothing here.
+        assert_eq!(merge(&base, &SyncedColors::new(), Some(&base)).0, base);
+    }
+
+    #[test]
+    fn synced_lists_are_checked() {
+        let raw = synced(&[
+            ("A", Some("#AAAAAA")),
+            ("B", None),
+            ("C", Some("url(x)")),
+            ("../D", None),
+        ]);
+        assert_eq!(
+            cleaned_synced(&raw),
+            synced(&[("A", Some("#aaaaaa")), ("B", None)])
         );
     }
 }

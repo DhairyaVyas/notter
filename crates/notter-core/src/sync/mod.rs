@@ -2155,24 +2155,21 @@ impl SyncEngine {
         }
 
         // -- folder colours (after the folders, which take theirs along) ------------
-        // A manifest without colours (no device with colours has synced yet, or an
-        // older version rewrote it without them) changes nothing here.
         let remote_colors = manifest
             .as_ref()
             .and_then(|m| m.folder_colors.as_ref())
-            .map(folder_colors::cleaned);
-        let colors = {
+            .map(folder_colors::cleaned_synced)
+            .unwrap_or_default();
+        let (colors, synced_colors) = {
             let mut l = lock(lib);
             let local = l.folder_colors();
-            let merged = match &remote_colors {
-                Some(remote) => folder_colors::merge(&local, remote, st.folder_colors.as_ref()),
-                None => local.clone(),
-            };
+            let (merged, synced) =
+                folder_colors::merge(&local, &remote_colors, st.folder_colors.as_ref());
             if merged != local {
                 l.set_folder_colors(&merged)?;
                 report.changes.folders_changed = true;
             }
-            merged
+            (merged, synced)
         };
 
         // -- attachments -------------------------------------------------------------
@@ -2343,8 +2340,8 @@ impl SyncEngine {
         }
         folders.retain(|f| !f.is_empty() && !f.split('/').any(crate::names::is_reserved_dir_name));
         m.folders = folders;
-        if !(colors.is_empty() && m.folder_colors.is_none()) {
-            m.folder_colors = Some(colors.clone());
+        if !(synced_colors.is_empty() && m.folder_colors.is_none()) {
+            m.folder_colors = Some(synced_colors);
         }
         m.expire_tombstones(cx.now);
 

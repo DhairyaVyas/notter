@@ -826,9 +826,15 @@ async fn folder_colours_sync_and_follow_renames() {
     converge(&[&a, &b]).await;
     assert_eq!(colors(&b), pairs(&[("Job", "#e5484d")]));
 
-    // An older version (0.6.0) rewrote the index without colours: nothing is
-    // lost, and the next sync puts them back.
+    // An older version (0.6.0) rewrote the index without colours, then a device
+    // that only knows its own colour (just updated from 0.6.0) synced first:
+    // nobody loses a colour.
     let mut m = manifest_json(&store).await;
+    assert_eq!(
+        m["folderColors"]["Home"],
+        serde_json::Value::Null,
+        "removal marked"
+    );
     m.as_object_mut().unwrap().remove("folderColors");
     store
         .put_opts(
@@ -838,8 +844,15 @@ async fn folder_colours_sync_and_follow_renames() {
         )
         .await
         .unwrap();
-    converge(&[&a, &b]).await;
-    assert_eq!(colors(&a), pairs(&[("Job", "#e5484d")]));
+    let c = dev(&store, "Tablet");
+    c.create("Travel", "# Rome\n");
+    c.l().set_folder_color("Travel", Some("#0090ff")).unwrap();
+    c.sync().await;
+    converge(&[&a, &b, &c]).await;
+    let all = pairs(&[("Job", "#e5484d"), ("Travel", "#0090ff")]);
+    for d in [&a, &b, &c] {
+        assert_eq!(colors(d), all);
+    }
     assert_eq!(
         manifest_json(&store).await["folderColors"]["Job"],
         "#e5484d"

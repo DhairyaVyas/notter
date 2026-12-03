@@ -11,7 +11,7 @@
 //!   },
 //!   "attachments": ["01jd….png"],
 //!   "folders": ["Work", "Work/Old"],
-//!   "folderColors": { "Work": "#e5484d" }
+//!   "folderColors": { "Work": "#e5484d", "Old": null }
 //! }
 //! ```
 //!
@@ -55,14 +55,15 @@ pub struct Manifest {
     pub attachments: BTreeSet<String>,
     #[serde(default)]
     pub folders: BTreeSet<String>,
-    /// Folder icon colours (0.6.1+). `None` = not known: no device with colours
+    /// Folder icon colours (0.6.1+), `null` = removed (see
+    /// `folder_colors::SyncedColors`). `None` = not known: no device with colours
     /// has synced yet, or an older version rewrote the index without them.
     #[serde(
         default,
         rename = "folderColors",
         skip_serializing_if = "Option::is_none"
     )]
-    pub folder_colors: Option<crate::folder_colors::FolderColors>,
+    pub folder_colors: Option<crate::folder_colors::SyncedColors>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
