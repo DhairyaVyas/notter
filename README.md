@@ -30,13 +30,13 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Light and dark appearance | 0.1 | ✅ | ✅ | ✅ | ✅ |
 | Export everything as .zip, import a folder of .md files | 0.1 | ✅ | ✅ | ✅ | ✅ |
 | Swipe a note to pin or delete it | 0.1 | — | — | — | ✅ |
-| Automatic updates | 0.1 | ✅ | ✅ | ✅ (AppImage) | — (install the new .apk) |
+| Automatic updates | 0.1 | ✅ | ✅ | ✅ (AppImage) | — (install the new .apk; since 0.6.1 Notter tells you when there is one) |
 | Locked notes (password, encrypted in the file) | 0.2 | ✅ | ✅ | ✅ | ✅ |
 | Locked notes: pictures and files encrypted too, only a short title readable | 0.6 | ✅ | ✅ | ✅ | ✅ |
 | `/` commands (date, time, table, …) and your own snippets | 0.2 | ✅ | ✅ | ✅ | ✅ |
 | Outline of a note's headings | 0.2 | ✅ | ✅ | ✅ | ✅ |
 | Back / Forward between notes | 0.2 | ✅ keys, mouse buttons | ✅ keys | ✅ keys, mouse buttons | ✅ back gesture |
-| Ctrl+/ list of every command and shortcut | 0.2 | ✅ | ✅ | ✅ | — (needs a keyboard) |
+| Ctrl+/ list of every command and shortcut | 0.2 | ✅ | ✅ | ✅ | ✅ ••• → All Commands (0.6.1) |
 | Ctrl+A grows: paragraph → note → everything | 0.2 | ✅ | ✅ | ✅ | — (needs a keyboard) |
 | Share: copy, save as .md / .txt / web page, print or PDF | 0.2 | ✅ | ✅ | ✅ | ✅ share sheet |
 | Duplicate a note, folder colours, sort options, folder path above notes | 0.2 | ✅ | ✅ | ✅ | ✅ |
@@ -49,7 +49,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Keep running in the tray / menu bar, open at sign-in | 0.3 | ✅ | ✅ | ✅ (if the desktop has a tray) | — |
 | Search filters (`in:`, `#tag`, `is:`, `has:`, `edited:` …) and recent searches | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | Smart search by meaning (optional 31 MB download) | 0.3 | ✅ | ✅ | ✅ | ✅ |
-| Select several notes, then move / pin / delete them | 0.3 | ✅ | ✅ | ✅ | — |
+| Select several notes, then move / pin / delete them | 0.3 | ✅ | ✅ | ✅ | ✅ press and hold → Select (0.6.1) |
 | Favourite folders | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | Text size, font, line width, zoom | 0.3 | ✅ | ✅ | ✅ | ✅ |
 | Attach any file (PDF, document, …); click or tap to open it | 0.3 | ✅ | ✅ | ✅ | ✅ |
@@ -79,7 +79,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Tidy a checklist: move checked items to the bottom, uncheck all, check all, delete checked items (••• menu, `/movechecked`, `/uncheckall`, …) | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Resize pictures and sketches by dragging a corner; the size is saved in the note | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Find and Replace in a note (keeps bold, links and colours) | 0.5 | ✅ Ctrl+H | ✅ ⌘⌥F | ✅ Ctrl+H | ✅ arrow on the find bar |
-| Move lines, list items, table rows and whole sections up and down | 0.5 | ✅ Alt+↑ / Alt+↓ | ✅ ⌥↑ / ⌥↓ | ✅ Alt+↑ / Alt+↓ | — (needs a keyboard) |
+| Move lines, list items, table rows and whole sections up and down | 0.5 | ✅ Alt+↑ / Alt+↓ | ✅ ⌥↑ / ⌥↓ | ✅ Alt+↑ / Alt+↓ | ✅ ••• → All Commands (0.6.1) |
 | Several cursors: type, delete or paste in many places at once | 0.5 | ✅ Alt+click, Ctrl+Alt+↑ / ↓, Ctrl+Shift+D | ✅ ⌥-click, ⌥⌘↑ / ↓, ⌘⇧D | ✅ Alt+click, Ctrl+Alt+↑ / ↓, Ctrl+Shift+D | — (needs a keyboard) |
 | Pasted web links show the page's title (Google Maps links: "📍 place name") | 0.5 | ✅ | ✅ | ✅ | ✅ |
 | Emoji picker: type `:` and a name (`:pin`, `:beach`), or `/emoji` | 0.5 | ✅ | ✅ | ✅ | ✅ |
@@ -93,6 +93,9 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Sync safety: encrypted sync refuses old copies of notes, a note deleted for good elsewhere goes to Recently Deleted here, 12-character passphrases for new encrypted storage | 0.6 | ✅ | ✅ | ✅ | ✅ |
 | More safety: folders and save places are picked only in Notter's own dialogs, each window can do only what it needs, shortcuts (links) inside the notes folder are never followed, notes over 10 MB are left alone, and deleted text is wiped from Notter's own files | 0.6 | ✅ | ✅ | ✅ | ✅ |
 | Folder colours sync to your other devices (before, each device had its own) | 0.6.1 | ✅ | ✅ | ✅ | ✅ |
+| Undo and Redo buttons on phones (right end of the formatting bar) | 0.6.1 | — (on the toolbar already) | — | — | ✅ |
+| Move a folder into another folder from its menu (**Move to…**), not only by dragging | 0.6.1 | ✅ | ✅ | ✅ | ✅ |
+| A new version is offered when Notter starts (**Update Now** on computers, **Download** on phones) | 0.6.1 | ✅ | ✅ | ✅ (AppImage) | ✅ |
 
 ---
 
@@ -134,10 +137,12 @@ Download the file for your system from the **Releases** page of this repository.
 3. If Google Play Protect warns about an unknown app, tap **More details → Install anyway**.
 
 ### Updates
-- **Windows, macOS, Linux AppImage**: Notter checks for updates on its own and tells you when one
-  is ready. You can also use **Settings → Check for Updates**.
-- **Android and the Linux .deb**: download the new file from Releases and install it over the old one.
-  Your notes stay.
+- **Windows, macOS, Linux AppImage**: a few seconds after Notter starts it checks for a new version and
+  offers it at the bottom of the window: **Update Now** installs it and restarts Notter, **Later** doesn't
+  ask again for that version. You can also use **Settings → About → Check for Updates**.
+- **Android**: Notter offers a new version at the top of the screen; **Download** opens the Releases page.
+  Download the new `.apk` and install it over the old one. Your notes stay.
+- **Linux .deb**: download the new file from Releases and install it over the old one. Your notes stay.
 
 ---
 
@@ -174,10 +179,11 @@ Download the file for your system from the **Releases** page of this repository.
 | Make everything bigger / smaller | Ctrl + / Ctrl − (Ctrl+0 resets) | ⌘+ / ⌘− |
 
 - **The first line is the title.** It's shown large and bold, and the note's file is named after it.
-- **Folders:** click the folder icon next to "Folders". Right-click a folder to rename, nest, colour or delete it
-  (on a phone: press and hold it). Drag notes onto folders to move them, or drag a folder onto another folder to
-  nest it. Folder colours are saved with your notes (in a hidden `.notter` folder inside the notes folder), so
-  they sync to your other devices.
+- **Folders:** click the folder icon next to "Folders". Right-click a folder to rename, move, colour or delete it
+  (on a phone: press and hold it). **Move to…** puts it inside another folder or back at the top level. On a
+  computer you can also drag notes onto folders to move them, or drag a folder onto another folder. Folder
+  colours are saved with your notes (in a hidden `.notter` folder inside the notes folder), so they sync to your
+  other devices.
 - **Pin, duplicate, move or share** a note from its ••• menu or by right-clicking it; pinned notes stay on top.
   **Share** copies the note (as text or Markdown), saves it as a file (.md, .txt, web page), prints it or saves
   it as a PDF; on Android it opens the share sheet.
@@ -232,7 +238,10 @@ Download the file for your system from the **Releases** page of this repository.
   marker button in the toolbar for other highlight colours, text colours and **None**. Typing `==word==` highlights
   too. Highlights are saved as `==text==`, like Obsidian and Typora.
 - **Recently Deleted** keeps deleted notes for 30 days. Open one to restore it.
-- **On a phone:** swipe a note right to pin it, left to delete it. The back gesture goes back.
+- **On a phone:** swipe a note right to pin it, left to delete it. The back gesture goes back. **Undo** and
+  **Redo** are at the right end of the formatting bar. To move, pin or delete several notes, press and hold one →
+  **Select**, tap the others (or **Select All**), then pick **Move**, **Pin** or **Delete** at the bottom. A note's
+  **••• → All Commands** lists everything Notter can do (also Forward and moving lines up or down).
 - **Math:** `rent = 1450`, `food = 600`, then `rent + food =` shows `2050`. Also units
   (`5 km to miles =`), percentages (`15% of 80 =`, `80 + 15% =`), functions (`sqrt(2) =`),
   and currencies (`100 USD to EUR =`, using daily rates that keep working offline). Press **Tab**
