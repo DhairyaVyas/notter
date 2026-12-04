@@ -419,7 +419,12 @@ class Store {
     await listen<Changes>('library-changed', (c) => void this.onExternalChange(c))
     await listenToOtherWindows((n) => this.fromOtherWindow(n))
     await listen<ScanProgress>('scan-progress', (p) => (this.scan = p.finished ? null : p))
-    await listen<LockStatus>('lock-status', (st) => (this.lockStatus = st))
+    await listen<LockStatus>('lock-status', (st) => {
+      // Unlocked with a password that doesn't open every locked note: say so once.
+      if (st.otherPassword && !this.lockStatus?.otherPassword)
+        this.notify('Some locked notes use a different password, maybe one changed on another device. They stay locked until you enter it.')
+      this.lockStatus = st
+    })
     await listen<SmartStatus>('smart-status', (st) => (this.smart = st))
     // Settings asked for in a note's own window open here.
     if (!this.solo) await listen<SettingsTab | null>('open-settings', (tab) => this.openSettings(tab ?? undefined))
