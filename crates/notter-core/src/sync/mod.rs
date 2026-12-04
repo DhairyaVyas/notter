@@ -1827,7 +1827,7 @@ impl SyncEngine {
 
         // -- remote index ------------------------------------------------------
         let cache = self.states.load_cache();
-        let (manifest, mver, fresh_cache) = self.fetch_manifest(cipher, cache).await?;
+        let (mut manifest, mver, fresh_cache) = self.fetch_manifest(cipher, cache).await?;
         if manifest.is_none() && cipher.is_none() && self.remote.head(CRYPTO_KEY).await?.is_some() {
             return Err(Error::Auth(NEEDS_PASSPHRASE.into()));
         }
@@ -1870,12 +1870,41 @@ impl SyncEngine {
             st.folder_colors = None;
             st.hidden_folders = None;
             st.pending_deletes.clear();
+            st.purged.clear();
         }
         // Plain conflict copies of notes locked elsewhere stay on this device
         // until they are locked (see lock::hold_copy).
         for id in held {
             if !st.notes.contains_key(&id) {
                 locals.remove(&id);
+            }
+        }
+
+        // -- notes deleted for good stay deleted ------------------------------------
+        // The storage can serve an old (authentic) index again, from before a
+        // note was deleted for good; without its tombstone (or its base here)
+        // the note would come back. A live entry that isn't newer than a
+        // remembered tombstone (it doesn't include the deletion, nor is it an
+        // edit made without knowing of it) is such an old copy: it counts as
+        // the tombstone, which is written back so every device agrees.
+        // Restoring, or editing on a device that hadn't seen the deletion,
+        // makes a newer version, which goes through as before.
+        let mut restated = false;
+        if let Some(m) = manifest.as_mut() {
+            let now = now_ms();
+            st.remember_purged(&m.notes, now);
+            for (id, e) in m.notes.iter_mut() {
+                let Some(p) = st.purged.get(id) else {
+                    continue;
+                };
+                if !e.purged && matches!(vv_cmp(&e.vv, &p.vv), VvOrd::Less | VvOrd::Equal) {
+                    e.deleted = true;
+                    e.purged = true;
+                    e.vv = p.vv.clone();
+                    // Fresh, so it lasts long enough for every device to see it.
+                    e.updated = now;
+                    restated = true;
+                }
             }
         }
         let bucket = manifest
@@ -2444,8 +2473,9 @@ impl SyncEngine {
             m.hidden_folders = Some(synced_hidden);
         }
         m.expire_tombstones(cx.now);
+        st.remember_purged(&m.notes, cx.now);
 
-        if manifest.as_ref() != Some(&m) {
+        if restated || manifest.as_ref() != Some(&m) {
             let json = serde_json::to_vec(&m).map_err(|e| Error::Other(e.to_string()))?;
             let bytes = match cipher {
                 Some(c) => c.encrypt(&json, MANIFEST_AAD)?,

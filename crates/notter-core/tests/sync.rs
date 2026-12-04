@@ -1065,6 +1065,50 @@ async fn purge_propagates_as_tombstone() {
     );
 }
 
+/// With end-to-end encryption the storage can't forge anything, but it can
+/// serve an old index (and old note objects) again, say from its version
+/// history. A note deleted for good must not come back from that.
+#[tokio::test]
+async fn an_old_index_served_again_doesnt_bring_back_erased_notes() {
+    use object_store::ObjectStoreExt;
+    let store = Arc::new(InMemory::new());
+    let pass = Some("correct horse battery");
+    let a = dev_with(BackendConfig::Memory(store.clone()), "Laptop", pass);
+    let b = dev_with(BackendConfig::Memory(store.clone()), "Phone", pass);
+    let gone = a.create("", "# Gone\n\nsecret plans\n");
+    let keep = a.create("", "# Keep\n");
+    converge(&[&a, &b]).await;
+    let old = remote_objects(&store).await;
+
+    a.l().trash(&gone).unwrap();
+    converge(&[&a, &b]).await;
+    a.l().purge(&gone).unwrap();
+    converge(&[&a, &b]).await;
+    assert!(b.l().get(&gone).is_none());
+    a.edit(&keep, "# Keep\n\nnewer\n");
+    converge(&[&a, &b]).await;
+
+    // The storage serves the old index and note objects again.
+    for (key, bytes) in &old {
+        store
+            .put(&Path::from(key.as_str()), bytes.clone().into())
+            .await
+            .unwrap();
+    }
+    for _ in 0..2 {
+        for d in [&a, &b] {
+            d.sync().await;
+            assert!(d.l().get(&gone).is_none(), "came back");
+            assert_eq!(d.body(&keep), "# Keep\n\nnewer\n");
+        }
+    }
+    // The deletion was written back: a new device doesn't get the note either.
+    let c = dev_with(BackendConfig::Memory(store.clone()), "Tablet", pass);
+    c.sync().await;
+    assert!(c.l().get(&gone).is_none());
+    assert_eq!(c.body(&keep), "# Keep\n\nnewer\n");
+}
+
 #[tokio::test]
 async fn purged_note_with_local_edits_is_reuploaded() {
     let store = Arc::new(InMemory::new());
