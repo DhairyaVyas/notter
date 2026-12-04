@@ -591,6 +591,9 @@ mod android {
         if current == target {
             return Ok(target.to_string_lossy().into_owned());
         }
+        if visible && !confirm_visible(app).await {
+            return Err("Your notes stay where they are.".into());
+        }
         // Waits for a sync that runs, and none starts until the notes have moved.
         let _no_sync = crate::sync::hold().await;
         let app2 = app.clone();
@@ -602,6 +605,28 @@ mod android {
         state.sync.kick();
         log::info!("notes moved to {}", target.display());
         Ok(target.to_string_lossy().into_owned())
+    }
+
+    /// Asks once more, in Android's own dialog, before the notes move out to
+    /// the visible folder. Settings explains it first, but only this answer
+    /// counts: nothing in the app's page can press a button here.
+    async fn confirm_visible(app: &AppHandle) -> bool {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.dialog()
+            .message(
+                "Move your notes to Documents/Notter? Other apps will be able to see and add files there.",
+            )
+            .title("Move Your Notes?")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Move".into(),
+                "Cancel".into(),
+            ))
+            .show(move |ok| {
+                let _ = tx.send(ok);
+            });
+        rx.await.unwrap_or(false)
     }
 
     /// Copies, checks, switches, then removes the old copy, with the notes
