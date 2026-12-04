@@ -411,7 +411,9 @@ notes; they lock again after 15 minutes or when you close the window (or with th
   If a picture had already synced to your other devices before you locked its note, they keep their normal copy
   until you open the locked note there once (Notter then removes it). For private pictures, lock the note first,
   then add them.
-- **Changing the password** on one device: other devices then ask for the new one. Older versions in a note's
+- **Changing the password** on one device: on other devices the old password still opens the notes it locked,
+  and Notter says that some notes use a different password. To switch that device over, choose **Lock Now** in
+  Settings → Locked Notes and unlock with the new password. Older versions in a note's
   history keep the password they were saved with (Notter asks for it if you open one).
 - **Older Notter versions** (0.5 and before) can't open notes locked or edited with 0.6 (they ask you to update);
   nothing is lost. Update every device that should open locked notes.
