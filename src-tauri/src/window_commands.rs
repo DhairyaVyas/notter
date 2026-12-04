@@ -48,6 +48,7 @@ pub const COMMANDS: &[&str] = &[
     "create_folder",
     "rename_folder",
     "set_folder_color",
+    "set_folder_hidden",
     "move_folder",
     "delete_folder",
     "search",

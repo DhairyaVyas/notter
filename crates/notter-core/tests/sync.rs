@@ -859,6 +859,60 @@ async fn folder_colours_sync_and_follow_renames() {
     );
 }
 
+fn hidden(d: &Dev) -> Vec<String> {
+    d.l().hidden_folders().into_iter().collect()
+}
+
+#[tokio::test]
+async fn hidden_folders_sync_and_follow_renames() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    a.create("Archive", "# Old plan\n");
+    a.create("Work", "# Plan\n");
+    a.l().set_folder_hidden("Archive", true).unwrap();
+    converge(&[&a, &b]).await;
+    assert_eq!(hidden(&b), vec!["Archive"]);
+    assert_eq!(
+        manifest_json(&store).await["hiddenFolders"]["Archive"],
+        true
+    );
+
+    // Shown again on one device, another hidden on the other: both arrive.
+    b.l().set_folder_hidden("Archive", false).unwrap();
+    a.l().set_folder_hidden("Work", true).unwrap();
+    converge(&[&a, &b]).await;
+    for d in [&a, &b] {
+        assert_eq!(hidden(d), vec!["Work"]);
+    }
+    assert_eq!(
+        manifest_json(&store).await["hiddenFolders"]["Archive"],
+        serde_json::Value::Null
+    );
+
+    // A renamed folder stays hidden, everywhere.
+    b.l().rename_folder("Work", "Job").unwrap();
+    converge(&[&a, &b]).await;
+    for d in [&a, &b] {
+        assert_eq!(hidden(d), vec!["Job"]);
+    }
+
+    // An older version rewrote the index without the list: nothing is lost.
+    let mut m = manifest_json(&store).await;
+    m.as_object_mut().unwrap().remove("hiddenFolders");
+    store
+        .put_opts(
+            &Path::from(".notter/manifest.json"),
+            PutPayload::from(serde_json::to_vec(&m).unwrap()),
+            PutOptions::default(),
+        )
+        .await
+        .unwrap();
+    converge(&[&a, &b]).await;
+    for d in [&a, &b] {
+        assert_eq!(hidden(d), vec!["Job"]);
+    }
+}
+
 #[tokio::test]
 async fn folder_colours_sync_encrypted() {
     let store = Arc::new(InMemory::new());

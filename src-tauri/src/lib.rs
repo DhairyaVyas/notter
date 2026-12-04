@@ -200,6 +200,7 @@ pub fn run() {
             commands::create_folder,
             commands::rename_folder,
             commands::set_folder_color,
+            commands::set_folder_hidden,
             commands::move_folder,
             commands::delete_folder,
             commands::search,

@@ -41,12 +41,14 @@ const PER_LIST: usize = 25;
 /// What the notes list widgets show, as the app sends it (src/lib/widgetData.ts,
 /// which this follows): the newest notes first, notes in Recently Deleted left
 /// out, a locked note without its text; `shown` are the folders widgets show.
+/// Pinned and Recent show what All Notes shows (not notes in `hidden` folders).
 /// The background sync (background_sync.rs) uses it while Notter is closed.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn widget_data<'a>(
     notes: impl Iterator<Item = &'a notter_core::NoteMeta>,
     mut folders: Vec<String>,
     shown: &[String],
+    hidden: &notter_core::hidden_folders::HiddenFolders,
 ) -> serde_json::Value {
     let mut live: Vec<&notter_core::NoteMeta> = notes.filter(|m| m.deleted.is_none()).collect();
     live.sort_by_key(|m| std::cmp::Reverse(m.updated));
@@ -72,6 +74,8 @@ pub fn widget_data<'a>(
             .map(row)
             .collect()
     };
+    let in_hidden =
+        |m: &notter_core::NoteMeta| notter_core::hidden_folders::hides(hidden, &m.folder);
     let by_folder: serde_json::Map<String, serde_json::Value> = shown
         .iter()
         .map(|f| (f.clone(), list(&|m| m.folder == *f).into()))
@@ -79,8 +83,8 @@ pub fn widget_data<'a>(
     folders.sort_by_key(|f| f.to_lowercase());
     serde_json::json!({
         "folders": folders,
-        "pinned": list(&|m| m.pinned),
-        "recent": list(&|_| true),
+        "pinned": list(&|m| m.pinned && !in_hidden(m)),
+        "recent": list(&|m| !in_hidden(m)),
         "byFolder": by_folder,
     })
 }
@@ -232,7 +236,7 @@ mod tests {
         notes[4].locked = true;
         notes[4].preview = "secret".into();
         let folders = vec!["Work".into(), "Personal".into(), "Work/Meetings".into()];
-        let d = widget_data(notes.iter(), folders, &[]);
+        let d = widget_data(notes.iter(), folders, &[], &Default::default());
         assert_eq!(ids(&d["pinned"]), ["a", "e"]);
         assert_eq!(ids(&d["recent"]), ["b", "c", "a", "e"]);
         assert_eq!(
@@ -243,11 +247,18 @@ mod tests {
         assert_eq!(d["pinned"][1]["preview"], "");
         assert_eq!(d["pinned"][1]["locked"], true);
 
-        let d = widget_data(notes.iter(), vec![], &["Work".into()]);
+        let d = widget_data(notes.iter(), vec![], &["Work".into()], &Default::default());
+        assert_eq!(ids(&d["byFolder"]["Work"]), ["b"]);
+
+        // Folders hidden from All Notes: not in Pinned and Recent (subfolders too).
+        let hidden = ["Work".to_string(), "Personal".to_string()].into();
+        let d = widget_data(notes.iter(), vec![], &["Work".into()], &hidden);
+        assert_eq!(ids(&d["pinned"]), ["a"]);
+        assert_eq!(ids(&d["recent"]), ["a"]);
         assert_eq!(ids(&d["byFolder"]["Work"]), ["b"]);
 
         let many: Vec<NoteMeta> = (0..60).map(|i| note(&format!("n{i}"), "", i)).collect();
-        let d = widget_data(many.iter(), vec![], &[]);
+        let d = widget_data(many.iter(), vec![], &[], &Default::default());
         assert_eq!(d["recent"].as_array().unwrap().len(), 25);
     }
 }

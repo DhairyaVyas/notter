@@ -5,6 +5,7 @@
   import { folderTemplateMenu } from '../templateMenus'
   import Icon from './Icon.svelte'
   import SyncStatus from './SyncStatus.svelte'
+  import { hiddenBy } from '../hiddenFolders'
 
   const EXPANDED_KEY = 'notter.expandedFolders'
   let expanded = $state<Set<string>>(load())
@@ -55,12 +56,21 @@
           action: () => store.toggleFavorite(path),
         },
         { label: 'Move to…', icon: 'move', action: () => (store.folderMoveTarget = path) },
+        hideItem(path),
         { label: 'Template for New Notes…', icon: 'notes', action: () => folderTemplateMenu(path, e.clientX, e.clientY) },
         { label: 'Export Folder as Zip…', icon: 'download', action: () => void exportFolderZip(path) },
         ...(canPrint() ? [{ label: 'Print Folder or Save as PDF…', icon: 'print', action: () => void printFolder(path) }] : []),
         { label: 'Delete Folder', icon: 'trash', danger: true, action: () => void store.deleteFolder(path) },
       ],
     }
+  }
+
+  /** "Hide from All Notes", or "Show in All Notes"; greyed out when a folder above it is hidden. */
+  function hideItem(path: string): MenuItem {
+    const by = hiddenBy(store.hiddenFolders, path)
+    if (by === path) return { label: 'Show in All Notes', icon: 'eye', action: () => void store.setFolderHidden(path, false) }
+    if (by) return { label: `Hidden from All Notes with “${by.split('/').pop()}”`, icon: 'eye-off', disabled: true, action: () => {} }
+    return { label: 'Hide from All Notes', icon: 'eye-off', action: () => void store.setFolderHidden(path, true) }
   }
 
   function colorMenu(path: string, x: number, y: number) {
@@ -139,6 +149,9 @@
       {/if}
       <span class="icon" style:color={store.folderColor(node.path)}><Icon name="folder" /></span>
       <span class="label">{node.name}</span>
+      {#if store.hiddenFolders.has(node.path)}
+        <span class="hidden-mark" title="Hidden from All Notes"><Icon name="eye-off" size={13} /></span>
+      {/if}
       <span class="badge">{store.counts.folder.get(node.path) ?? 0}</span>
       {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
     </div>
@@ -442,6 +455,12 @@
   .badge {
     font-size: 0.8rem;
     color: var(--text-muted);
+  }
+
+  .hidden-mark {
+    display: inline-flex;
+    color: var(--text-muted);
+    opacity: 0.8;
   }
 
   .chev {

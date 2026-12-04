@@ -41,6 +41,13 @@ describe('home-screen widgets', () => {
     expect(d.byFolder.Work.map((n) => n.id)).toEqual(['b'])
   })
 
+  it('leave notes in folders hidden from All Notes out of Pinned and Recent', () => {
+    const d = widgetData(notes, ['Work', 'Personal', 'Work/Meetings'], ['Work'], new Set(['Work', 'Personal']))
+    expect(d.pinned.map((n) => n.id)).toEqual(['a'])
+    expect(d.recent.map((n) => n.id)).toEqual(['a'])
+    expect(d.byFolder.Work.map((n) => n.id)).toEqual(['b'])
+  })
+
   it("never show a locked note's text", () => {
     const e = widgetData(notes, [], []).pinned.find((n) => n.id === 'e')!
     expect(e.locked).toBe(true)

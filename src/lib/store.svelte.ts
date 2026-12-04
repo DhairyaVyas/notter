@@ -17,6 +17,7 @@ import {
   type Snapshot,
   type AddonStatus,
 } from './api'
+import { hiddenBy } from './hiddenFolders'
 import { groupLabel } from './dates'
 import { matchesFilters, parseQuery, type FilterContext } from './searchFilters'
 import { fillTemplate, noteLinkKey, parseDue, reminderLabel, type NotterEditor, type TemplateCaret } from './editor'
@@ -132,12 +133,14 @@ export const FOLDER_COLORS: { name: string; value: string }[] = [
   { name: 'Grey', value: '#8b8d98' },
 ]
 
-function inView(m: NoteMeta, view: View, tagged?: Set<string>, reminded?: Set<string>): boolean {
+/** `hidden`: folders All Notes leaves out (not given when searching: search finds every note). */
+function inView(m: NoteMeta, view: View, tagged?: Set<string>, reminded?: Set<string>, hidden?: ReadonlySet<string>): boolean {
   if (view.kind === 'trash') return m.deleted != null
   if (m.deleted != null) return false
   if (view.kind === 'tag') return tagged?.has(m.id) ?? false
   if (view.kind === 'reminders') return reminded?.has(m.id) ?? false
-  return view.kind === 'all' || m.folder === view.path
+  if (view.kind === 'all') return !hidden?.size || !hiddenBy(hidden, m.folder)
+  return m.folder === view.path
 }
 
 export function folderName(path: string): string {
@@ -187,6 +190,8 @@ class Store {
   folders = $state.raw<string[]>([])
   /** Folder path -> icon colour (#rrggbb), kept with the notes and synced. */
   folderColors = $state.raw<Record<string, string>>({})
+  /** Folders whose notes All Notes leaves out (see hiddenFolders.ts). */
+  hiddenFolders = $state.raw<ReadonlySet<string>>(new Set())
   view = $state<View>({ kind: 'all' })
   selectedId = $state<string | null>(null)
   query = $state('')
@@ -287,12 +292,14 @@ class Store {
     const folder = new Map<string, number>()
     let all = 0
     let trash = 0
+    let hidden = 0
     for (const m of this.notes.values()) {
       if (m.deleted != null) {
         trash++
         continue
       }
-      all++
+      if (this.hiddenFolders.size && hiddenBy(this.hiddenFolders, m.folder)) hidden++
+      else all++
       // A folder's count includes the notes in its subfolders.
       let f = m.folder
       while (f) {
@@ -301,7 +308,7 @@ class Store {
         f = cut < 0 ? '' : f.slice(0, cut)
       }
     }
-    return { all, trash, folder }
+    return { all, trash, folder, hidden }
   })
 
   items = $derived.by((): ListItem[] => {
@@ -322,7 +329,7 @@ class Store {
       return out
     }
     if (view.kind === 'reminders') return this.reminderItems()
-    const list = [...this.notes.values()].filter((m) => inView(m, view, this.tagIds))
+    const list = [...this.notes.values()].filter((m) => inView(m, view, this.tagIds, undefined, this.hiddenFolders))
     const sortBy = this.settings?.sortBy ?? 'updated'
     const sign = this.settings?.sortReverse ? -1 : 1
     let grouped = this.settings?.groupByDate ?? true
@@ -451,6 +458,9 @@ class Store {
     this.notes = new Map(s.notes.map((m) => [m.id, m]))
     this.folders = s.folders
     this.folderColors = s.folderColors ?? {}
+    const hidden = s.hiddenFolders ?? []
+    if (hidden.length !== this.hiddenFolders.size || hidden.some((f) => !this.hiddenFolders.has(f)))
+      this.hiddenFolders = new Set(hidden)
     if (this.view.kind === 'folder' && !s.folders.includes(this.view.path)) this.view = { kind: 'all' }
     if (this.selectedId && !this.notes.has(this.selectedId)) this.selectedId = null
   }
@@ -608,7 +618,7 @@ class Store {
       if (view.kind === 'folder' && !this.folders.includes(view.path)) view = { kind: 'all' }
       const note = e.noteId ? this.notes.get(e.noteId) : undefined
       if (view.kind === 'tag') await this.loadTag(view.tag)
-      if (note && !inView(note, view, this.tagIds, this.reminderIds)) view = note.deleted != null ? { kind: 'trash' } : { kind: 'all' }
+      if (note && !inView(note, view, this.tagIds, this.reminderIds, this.hiddenFolders)) view = this.homeView(note)
       this.view = view
       this.selectedId = note ? note.id : null
       this.findOpen = false
@@ -654,9 +664,9 @@ class Store {
     this.settingsOpen = false
     this.paletteOpen = false
     this.menu = null
-    if (!inView(m, this.view, this.tagIds, this.reminderIds)) {
+    if (!inView(m, this.view, this.tagIds, this.reminderIds, this.hiddenFolders)) {
       await this.leaveCurrentNote()
-      this.view = m.deleted != null ? { kind: 'trash' } : { kind: 'all' }
+      this.view = this.homeView(m)
     }
     if (this.query) this.setQuery('')
     await this.selectNote(id)
@@ -698,8 +708,8 @@ class Store {
     const id = await this.guard(api.resolveLink(title))
     if (id) {
       const m = this.notes.get(id)
-      if (m && !inView(m, this.view, this.tagIds, this.reminderIds)) {
-        this.view = { kind: 'all' }
+      if (m && !inView(m, this.view, this.tagIds, this.reminderIds, this.hiddenFolders)) {
+        this.view = this.homeView(m)
         if (this.query) this.setQuery('')
       }
       await this.selectNote(id)
@@ -1075,7 +1085,7 @@ class Store {
   /** Shows a note just made (from a template, or today's note), its caret where the template says. */
   private async openCreated(meta: NoteMeta, caret: TemplateCaret): Promise<void> {
     if (this.query) this.setQuery('')
-    if (!inView(meta, this.view, this.tagIds)) {
+    if (!inView(meta, this.view, this.tagIds, undefined, this.hiddenFolders)) {
       this.clearMulti()
       this.view = meta.folder ? { kind: 'folder', path: meta.folder } : { kind: 'all' }
     }
@@ -1138,7 +1148,8 @@ class Store {
     if (existing) {
       this.settingsOpen = false
       if (this.query) this.setQuery('')
-      if (!inView(existing, this.view, this.tagIds)) await this.selectView({ kind: 'folder', path: existing.folder })
+      if (!inView(existing, this.view, this.tagIds, undefined, this.hiddenFolders))
+        await this.selectView({ kind: 'folder', path: existing.folder })
       await this.selectNote(existing.id)
       return
     }
@@ -1388,6 +1399,22 @@ class Store {
 
   folderColor(path: string): string | null {
     return this.folderColors[path] ?? null
+  }
+
+  /** Hides a folder's notes (and its subfolders') from All Notes, or shows them again. */
+  async setFolderHidden(path: string, hidden: boolean): Promise<void> {
+    const snap = await this.guard(api.setFolderHidden(path, hidden))
+    if (!snap) return
+    this.applyLocal(snap)
+    const name = folderName(path)
+    this.notify(hidden ? `Notes in “${name}” aren’t shown in All Notes now.` : `Notes in “${name}” are shown in All Notes again.`)
+  }
+
+  /** Where to show a note that isn't in the open list. */
+  private homeView(m: NoteMeta): View {
+    if (m.deleted != null) return { kind: 'trash' }
+    if (this.hiddenFolders.size && hiddenBy(this.hiddenFolders, m.folder)) return { kind: 'folder', path: m.folder }
+    return { kind: 'all' }
   }
 
   async setFolderColor(path: string, color: string | null): Promise<void> {

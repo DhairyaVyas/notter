@@ -136,6 +136,8 @@ export interface Snapshot {
   folders: string[]
   /** Folder path -> icon colour (#rrggbb). Kept with the notes and synced. */
   folderColors: Record<string, string>
+  /** Folders whose notes All Notes leaves out (with their subfolders). Synced. */
+  hiddenFolders?: string[]
 }
 
 /** The notes folder just opened (`setNotesFolder`). */
@@ -473,6 +475,7 @@ export const api = {
   createFolder: (parent: string, name: string) => call<Snapshot>('create_folder', { parent, name }),
   renameFolder: (path: string, name: string) => call<Snapshot>('rename_folder', { path, name }),
   setFolderColor: (path: string, color: string | null) => call<Snapshot>('set_folder_color', { path, color }),
+  setFolderHidden: (path: string, hidden: boolean) => call<Snapshot>('set_folder_hidden', { path, hidden }),
   moveFolder: (path: string, parent: string) => call<Snapshot>('move_folder', { path, parent }),
   deleteFolder: (path: string) => call<Snapshot>('delete_folder', { path }),
   search: (query: string) => call<SearchHit[]>('search', { query }),

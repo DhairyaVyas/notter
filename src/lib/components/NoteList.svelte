@@ -22,6 +22,8 @@
   )
   const rowHeight = $derived((store.narrow ? 72 : 64) + (showFolders ? 18 : 0))
   const noteCount = $derived(store.orderedIds.length)
+  /** Notes in folders hidden from All Notes (said in its header). */
+  const hiddenCount = $derived(store.view.kind === 'all' && !store.query ? store.counts.hidden : 0)
   const sortLabels: Record<string, string> = { updated: 'Date Edited', created: 'Date Created', title: 'Title' }
 
   // Recent searches and filter examples under the empty search box; the arrow
@@ -259,7 +261,10 @@
     {#if !(store.narrow && store.selecting)}
     <div class="heading">
       <h2>{viewTitle(store.view)}</h2>
-      <span class="count">{noteCount} {noteCount === 1 ? 'note' : 'notes'}</span>
+      <span class="count">
+        {noteCount} {noteCount === 1 ? 'note' : 'notes'}
+        {#if hiddenCount}<span title="{hiddenCount} {hiddenCount === 1 ? 'note is' : 'notes are'} in folders hidden from All Notes"> · {hiddenCount} hidden</span>{/if}
+      </span>
     </div>
     {/if}
     {#if store.view.kind !== 'trash' && store.view.kind !== 'reminders' && !(store.narrow && store.selecting)}
@@ -393,6 +398,8 @@
         {:else if store.scan}
           <span class="spinner" aria-hidden="true"></span>
           Loading your notes…
+        {:else if hiddenCount}
+          Every note is in a folder hidden from All Notes. Open the folder to see its notes.
         {:else}
           No notes yet
           {#if !store.narrow}<button class="primary small" onclick={() => store.newNote()}>New Note</button>{/if}

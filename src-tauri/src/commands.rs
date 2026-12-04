@@ -44,6 +44,8 @@ pub struct Snapshot {
     /// Folder icon colours (kept with the notes and synced, see
     /// notter_core::folder_colors).
     folder_colors: notter_core::folder_colors::FolderColors,
+    /// Folders whose notes aren't listed in All Notes (notter_core::hidden_folders).
+    hidden_folders: notter_core::hidden_folders::HiddenFolders,
 }
 
 #[derive(Serialize)]
@@ -64,6 +66,7 @@ fn snapshot(state: &AppState) -> CmdResult<Snapshot> {
         notes: lib.list(),
         folders: lib.folders(),
         folder_colors: lib.folder_colors(),
+        hidden_folders: lib.hidden_folders(),
     })
 }
 
@@ -427,6 +430,17 @@ pub async fn move_folder(
 }
 
 /// Sets a folder's icon colour (`#rrggbb`), or back to the normal colour (`None`).
+/// Hides a folder's notes (and its subfolders') from All Notes, or shows them again.
+#[tauri::command]
+pub async fn set_folder_hidden(
+    state: State<'_, AppState>,
+    path: String,
+    hidden: bool,
+) -> CmdResult<Snapshot> {
+    mutate(&state, |l| l.set_folder_hidden(&path, hidden))?;
+    snapshot(&state)
+}
+
 #[tauri::command]
 pub async fn set_folder_color(
     state: State<'_, AppState>,

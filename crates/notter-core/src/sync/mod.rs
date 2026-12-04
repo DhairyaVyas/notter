@@ -57,6 +57,7 @@ use object_store::{ObjectStore, PutMode, UpdateVersion};
 use serde::Serialize;
 
 use crate::folder_colors;
+use crate::hidden_folders;
 use crate::library::{self, Library, rewrite_attachment_links};
 use crate::names::{safe_name, strip_dedup_suffix};
 use crate::note;
@@ -1849,6 +1850,7 @@ impl SyncEngine {
             st.notes.clear();
             st.folders = None;
             st.folder_colors = None;
+            st.hidden_folders = None;
             st.pending_deletes.clear();
         }
         // Plain conflict copies of notes locked elsewhere stay on this device
@@ -2193,6 +2195,23 @@ impl SyncEngine {
             }
             (merged, synced)
         };
+        // -- folders hidden from All Notes (the same way) ----------------------------
+        let remote_hidden = manifest
+            .as_ref()
+            .and_then(|m| m.hidden_folders.as_ref())
+            .map(hidden_folders::cleaned_synced)
+            .unwrap_or_default();
+        let (hidden, synced_hidden) = {
+            let mut l = lock(lib);
+            let local = l.hidden_folders();
+            let (merged, synced) =
+                hidden_folders::merge(&local, &remote_hidden, st.hidden_folders.as_ref());
+            if merged != local {
+                l.set_hidden_folders(&merged)?;
+                report.changes.folders_changed = true;
+            }
+            (merged, synced)
+        };
 
         // -- attachments -------------------------------------------------------------
         let remote_atts: BTreeSet<String> = manifest
@@ -2365,6 +2384,9 @@ impl SyncEngine {
         if !(synced_colors.is_empty() && m.folder_colors.is_none()) {
             m.folder_colors = Some(synced_colors);
         }
+        if !(synced_hidden.is_empty() && m.hidden_folders.is_none()) {
+            m.hidden_folders = Some(synced_hidden);
+        }
         m.expire_tombstones(cx.now);
 
         if manifest.as_ref() != Some(&m) {
@@ -2438,6 +2460,7 @@ impl SyncEngine {
         }
         st.folders = Some(m.folders.clone());
         st.folder_colors = Some(colors);
+        st.hidden_folders = Some(hidden);
         st.bucket = Some(bucket);
         st.root = Some(root_key);
         st.pending_deletes.extend(deletes);

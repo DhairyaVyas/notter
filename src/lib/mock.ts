@@ -105,7 +105,13 @@ function colorsFollow(from: string, to: string | null): void {
     else if (to !== null) next[to + p.slice(from.length)] = c
   }
   folderColors = next
+  hiddenFolders = new Set(
+    [...hiddenFolders].flatMap((p) =>
+      p !== from && !p.startsWith(from + '/') ? [p] : to !== null ? [to + p.slice(from.length)] : [],
+    ),
+  )
 }
+let hiddenFolders = new Set<string>()
 const bodies = new Map<string, string>()
 const notes = new Map<string, NoteMeta>()
 let seq = 0
@@ -414,7 +420,7 @@ export function mockEmit(event: string, payload: unknown): void {
 }
 
 function snapshot(): Snapshot {
-  return { notes: [...notes.values()], folders: [...folders].sort(), folderColors: { ...folderColors } }
+  return { notes: [...notes.values()], folders: [...folders].sort(), folderColors: { ...folderColors }, hiddenFolders: [...hiddenFolders].sort() }
 }
 
 function fold(s: string): string {
@@ -680,6 +686,11 @@ const handlers: Record<string, (a: Args, headers: Record<string, string>) => unk
       if (!m.deleted && (m.folder === old || m.folder.startsWith(old + '/'))) update(m.id, { deleted: Date.now() })
     folders = folders.filter((f) => !(f === old || f.startsWith(old + '/')))
     colorsFollow(old, null)
+    return snapshot()
+  },
+  set_folder_hidden: (a) => {
+    if (a.hidden) hiddenFolders.add(a.path as string)
+    else hiddenFolders.delete(a.path as string)
     return snapshot()
   },
   set_folder_color: (a) => {

@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::csvtext::{self, LinkedTable};
 use crate::folder_colors::{self, FolderColors};
+use crate::hidden_folders::{self, HiddenFolders};
 use crate::history::{HistoryStore, Reason, Seen};
 use crate::index::{Index, SearchHit};
 use crate::lock::{self, KeyInfo, KeySource, LockKey};
@@ -1621,9 +1622,45 @@ impl Library {
         Ok(added)
     }
 
-    /// After a folder was moved (`new` = `Some`) or removed. A colour that can't
-    /// be saved isn't worth failing the folder change for.
+    // -- folders hidden from All Notes (see crate::hidden_folders) -------------
+
+    pub fn hidden_folders(&self) -> HiddenFolders {
+        hidden_folders::load(&self.root)
+    }
+
+    /// Hides a folder's notes from All Notes, or shows them again.
+    pub fn set_folder_hidden(&mut self, path: &str, hidden: bool) -> Result<()> {
+        let path = folder_colors::clean_path(path)
+            .ok_or_else(|| Error::Invalid(format!("\"{path}\" isn't a folder")))?;
+        let mut list = self.hidden_folders();
+        let changed = if hidden {
+            list.insert(path)
+        } else {
+            list.remove(&path)
+        };
+        if changed {
+            hidden_folders::save(&self.root, &list)?;
+        }
+        Ok(())
+    }
+
+    /// Replaces the whole list (sync).
+    pub fn set_hidden_folders(&mut self, list: &HiddenFolders) -> Result<()> {
+        hidden_folders::save(&self.root, &hidden_folders::cleaned(list))
+    }
+
+    /// After a folder was moved (`new` = `Some`) or removed: its colour and
+    /// "hidden" go with it. A setting that can't be saved isn't worth failing
+    /// the folder change for.
     fn folder_colors_follow(&mut self, old: &str, new: Option<&str>) {
+        let hidden = self.hidden_folders();
+        let mut next_hidden = hidden_folders::moved(&hidden, old, new);
+        if new.is_none() {
+            next_hidden.extend(hidden.iter().filter(|p| self.folders.contains(*p)).cloned());
+        }
+        if next_hidden != hidden {
+            let _ = hidden_folders::save(&self.root, &next_hidden);
+        }
         let colors = self.folder_colors();
         let mut next = folder_colors::moved(&colors, old, new);
         if new.is_none() {

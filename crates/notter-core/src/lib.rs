@@ -13,6 +13,7 @@ pub mod archive;
 pub mod csvtext;
 pub mod fold;
 pub mod folder_colors;
+pub mod hidden_folders;
 pub mod history;
 pub mod index;
 pub mod library;

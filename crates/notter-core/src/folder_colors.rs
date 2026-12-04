@@ -20,11 +20,11 @@ use crate::library::{atomic_write, clean_folder};
 /// Folder path -> colour (`#rrggbb`).
 pub type FolderColors = BTreeMap<String, String>;
 
-const DIR: &str = ".notter";
+pub(crate) const DIR: &str = ".notter";
 const FILE: &str = "folder-colors.json";
 /// More folders than anyone colours by hand; keeps a strange file small.
-const MAX_ENTRIES: usize = 5_000;
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_ENTRIES: usize = 5_000;
+pub(crate) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 pub fn file_path(root: &Path) -> PathBuf {
     root.join(DIR).join(FILE)
@@ -79,9 +79,13 @@ pub fn save(root: &Path, colors: &FolderColors) -> Result<()> {
     Ok(())
 }
 
-/// The colours after folder `old` (and its subfolders) moved to `new`, or was
-/// deleted (`new` = `None`).
-pub fn moved(colors: &FolderColors, old: &str, new: Option<&str>) -> FolderColors {
+/// The colours (or any per-folder setting) after folder `old` (and its
+/// subfolders) moved to `new`, or was deleted (`new` = `None`).
+pub fn moved<V: Clone>(
+    colors: &BTreeMap<String, V>,
+    old: &str,
+    new: Option<&str>,
+) -> BTreeMap<String, V> {
     let prefix = format!("{old}/");
     colors
         .iter()
@@ -126,21 +130,23 @@ pub fn cleaned_synced(map: &SyncedColors) -> SyncedColors {
 /// the remote list doesn't mention counts as unchanged there. Before the first
 /// sync (`base` = `None`) both sides' colours are kept.
 ///
-/// Returns this device's colours and the list for the sync index.
-pub fn merge(
-    local: &FolderColors,
-    remote: &SyncedColors,
-    base: Option<&FolderColors>,
-) -> (FolderColors, SyncedColors) {
-    let empty = FolderColors::new();
+/// Returns this device's colours and the list for the sync index. Also used for
+/// other per-folder settings synced the same way (`crate::hidden_folders`).
+#[allow(clippy::type_complexity)]
+pub fn merge<V: Clone + PartialEq>(
+    local: &BTreeMap<String, V>,
+    remote: &BTreeMap<String, Option<V>>,
+    base: Option<&BTreeMap<String, V>>,
+) -> (BTreeMap<String, V>, BTreeMap<String, Option<V>>) {
+    let empty = BTreeMap::new();
     let base = base.unwrap_or(&empty);
     let paths: std::collections::BTreeSet<&String> = local
         .keys()
         .chain(remote.keys())
         .chain(base.keys())
         .collect();
-    let mut mine = FolderColors::new();
-    let mut synced = SyncedColors::new();
+    let mut mine = BTreeMap::new();
+    let mut synced = BTreeMap::new();
     for path in paths {
         let (l, b) = (local.get(path), base.get(path));
         let r = match remote.get(path) {

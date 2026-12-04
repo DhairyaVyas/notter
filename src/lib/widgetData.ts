@@ -1,6 +1,7 @@
 // What the Android home-screen widgets show (see widgets.svelte.ts).
 
 import type { NoteMeta } from './api'
+import { hiddenBy } from './hiddenFolders'
 
 /** Notes per list (a big widget shows about 8). */
 const PER_LIST = 25
@@ -31,15 +32,24 @@ const row = (m: NoteMeta): WidgetNote => ({
   locked: m.locked,
 })
 
-/** What the widgets' lists show: newest first, notes in Recently Deleted left out. */
-export function widgetData(notes: Iterable<NoteMeta>, folders: readonly string[], shown: readonly string[]): WidgetData {
+/**
+ * What the widgets' lists show: newest first, notes in Recently Deleted left out.
+ * Pinned and Recent show what All Notes shows (not notes in `hidden` folders).
+ */
+export function widgetData(
+  notes: Iterable<NoteMeta>,
+  folders: readonly string[],
+  shown: readonly string[],
+  hidden: ReadonlySet<string> = new Set(),
+): WidgetData {
   const live = [...notes].filter((m) => m.deleted == null).sort((a, b) => b.updated - a.updated)
+  const all = live.filter((m) => !hiddenBy(hidden, m.folder))
   const byFolder: Record<string, WidgetNote[]> = {}
   for (const f of shown) byFolder[f] = live.filter((m) => m.folder === f).slice(0, PER_LIST).map(row)
   return {
     folders: [...folders].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
-    pinned: live.filter((m) => m.pinned).slice(0, PER_LIST).map(row),
-    recent: live.slice(0, PER_LIST).map(row),
+    pinned: all.filter((m) => m.pinned).slice(0, PER_LIST).map(row),
+    recent: all.slice(0, PER_LIST).map(row),
     byFolder,
   }
 }

@@ -235,7 +235,8 @@ fn finish(report: &SyncReport, lib: &Library, settings: &Settings, folders: &[St
             q.count
         ));
     }
-    let widgets = crate::widgets::widget_data(lib.metas(), lib.folders(), folders);
+    let widgets =
+        crate::widgets::widget_data(lib.metas(), lib.folders(), folders, &lib.hidden_folders());
     Outcome {
         ran: true,
         message: Some(message),

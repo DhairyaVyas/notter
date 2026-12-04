@@ -375,7 +375,14 @@ fn start_watcher(app: &AppHandle, lib: SharedLibrary, root: PathBuf) {
             // Collect events, then act once things are quiet for a moment
             // (so a program saving a file in several steps causes one update).
             let colors_file = notter_core::folder_colors::file_path(&root);
-            let mut last_colors = notter_core::folder_colors::load(&root);
+            let hidden_file = notter_core::hidden_folders::file_path(&root);
+            let folder_prefs = || {
+                (
+                    notter_core::folder_colors::load(&root),
+                    notter_core::hidden_folders::load(&root),
+                )
+            };
+            let mut last_prefs = folder_prefs();
             while let Ok(first) = rx.recv() {
                 let mut paths = Vec::new();
                 let mut need_full = false;
@@ -388,7 +395,9 @@ fn start_watcher(app: &AppHandle, lib: SharedLibrary, root: PathBuf) {
                         // Reading a file is reported too (Linux, Android): only a
                         // change counts, or every read of the colours would
                         // refresh the app, which reads them again.
-                        if !is_read(&ev.kind) && ev.paths.contains(&colors_file) {
+                        if !is_read(&ev.kind)
+                            && (ev.paths.contains(&colors_file) || ev.paths.contains(&hidden_file))
+                        {
                             colors_touched = true;
                         }
                         paths.extend(ev.paths);
@@ -412,11 +421,12 @@ fn start_watcher(app: &AppHandle, lib: SharedLibrary, root: PathBuf) {
                 }
                 paths.sort();
                 paths.dedup();
-                // Folder colours changed by another program (Dropbox, OneDrive, …).
+                // Folder colours or hidden folders changed by another program
+                // (Dropbox, OneDrive, …).
                 if colors_touched {
-                    let now = notter_core::folder_colors::load(&root);
-                    if now != last_colors {
-                        last_colors = now;
+                    let now = folder_prefs();
+                    if now != last_prefs {
+                        last_prefs = now;
                         emit_changes(
                             &app,
                             notter_core::Changes {

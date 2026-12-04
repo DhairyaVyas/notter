@@ -11,7 +11,8 @@
 //!   },
 //!   "attachments": ["01jd….png"],
 //!   "folders": ["Work", "Work/Old"],
-//!   "folderColors": { "Work": "#e5484d", "Old": null }
+//!   "folderColors": { "Work": "#e5484d", "Old": null },
+//!   "hiddenFolders": { "Archive": true, "Old": null }
 //! }
 //! ```
 //!
@@ -64,6 +65,14 @@ pub struct Manifest {
         skip_serializing_if = "Option::is_none"
     )]
     pub folder_colors: Option<crate::folder_colors::SyncedColors>,
+    /// Folders hidden from All Notes (0.6.2+), same rules as `folder_colors`
+    /// (`true` = hidden, `null` = shown again; see `hidden_folders`).
+    #[serde(
+        default,
+        rename = "hiddenFolders",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub hidden_folders: Option<crate::hidden_folders::SyncedHidden>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

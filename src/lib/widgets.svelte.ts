@@ -23,7 +23,7 @@ async function push(): Promise<void> {
   // then until it was opened again ("Open Notter once…").
   const need = await api.widgetSources().catch(() => null)
   if (!need) return
-  const json = JSON.stringify(widgetData(store.notes.values(), store.folders, need.folders))
+  const json = JSON.stringify(widgetData(store.notes.values(), store.folders, need.folders, store.hiddenFolders))
   if (json === sent) return
   sent = json
   await api.widgetsUpdate(json).catch(() => (sent = ''))
@@ -93,6 +93,7 @@ export function watchWidgets(): () => void {
     $effect(() => {
       void store.notes
       void store.folders
+      void store.hiddenFolders
       soon()
     })
   })
