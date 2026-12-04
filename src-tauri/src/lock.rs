@@ -49,6 +49,9 @@ pub struct LockStatus {
     /// Unlocked with a password shorter than 8 characters (set up before
     /// that rule): Settings suggests changing it.
     pub short_password: bool,
+    /// Unlocked, but some locked notes use a different (maybe newer) password
+    /// that this one doesn't open: they stay closed until it is typed.
+    pub other_password: bool,
 }
 
 pub struct LockState {
@@ -105,6 +108,7 @@ fn status_of(state: &AppState, session: &Session) -> LockStatus {
         unlocked: session.is_unlocked(),
         hint: session.hint().map(str::to_string),
         short_password: session.short_password(),
+        other_password: session.other_password(),
     }
 }
 

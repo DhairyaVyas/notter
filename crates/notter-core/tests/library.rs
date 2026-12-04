@@ -1175,12 +1175,17 @@ mod locked {
             Err(Error::Auth(_))
         ));
 
-        // B still has "one" on file, but it's retired: only the newer "two" works…
+        // B still has "one" on file: it unlocks, but the notes now use "two",
+        // so they stay closed and the session says so…
         b.lock();
-        let e = b.unlock(&pw("password one"), &notes(&l), None).unwrap_err();
-        assert!(e.to_string().contains("changed on another device"));
-        assert!(!b.is_unlocked());
+        assert!(b.unlock(&pw("password one"), &notes(&l), None).unwrap());
+        assert!(b.other_password());
+        let e = l.read_locked(&n2, b.ring()).unwrap_err();
+        assert!(e.to_string().contains("different password"));
+        // …and typing "two" makes it B's password.
+        b.lock();
         assert!(b.unlock(&pw("password two"), &notes(&l), None).unwrap());
+        assert!(!b.other_password());
         assert_eq!(
             l.read_locked(&n2, b.ring()).unwrap().body,
             "# Two\n\nsecond\n"

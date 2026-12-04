@@ -202,6 +202,9 @@ pub struct SyncReport {
     /// Notes left for the next sync (edited during this one, or still being
     /// uploaded by another device).
     pub skipped: usize,
+    /// Notes and attachments left out because the sync storage can't take
+    /// their name (paths or titles; also counted in `skipped`).
+    pub left_out: Vec<String>,
     /// Set when this sync would have deleted many notes here: those deletions
     /// wait until the user answers ([`SyncEngine::answer_deletions`]).
     pub question: Option<DeleteQuestion>,
@@ -331,7 +334,18 @@ fn hint(dir: &str) -> String {
 }
 
 fn same_version(h1: &str, p1: &str, h2: &str, p2: &str) -> bool {
-    h1 == h2 && dir_of(p1) == dir_of(p2)
+    h1 == h2 && remote_dir(dir_of(p1)) == remote_dir(dir_of(p2))
+}
+
+/// The folder a note gets in the sync storage: its own, unless the storage
+/// can't take that name (a control character, possible on Linux and macOS);
+/// then the cleaned name, which is also what other devices make of it.
+fn remote_dir(dir: &str) -> std::borrow::Cow<'_, str> {
+    if dir.is_empty() || object_store::path::Path::parse(dir).is_ok() {
+        dir.into()
+    } else {
+        library::clean_folder(dir).into()
+    }
 }
 
 fn now_ms() -> i64 {
@@ -1594,7 +1608,11 @@ impl SyncEngine {
                 .sync_once(lib, &mut report, attempt == MAX_ATTEMPTS, &answers)
                 .await?
             {
-                for v in [&mut report.changes.changed, &mut report.changes.removed] {
+                for v in [
+                    &mut report.changes.changed,
+                    &mut report.changes.removed,
+                    &mut report.left_out,
+                ] {
                     v.sort();
                     v.dedup();
                 }
@@ -1745,7 +1763,7 @@ impl SyncEngine {
         };
         let unchanged_object = u.object_has.as_deref() == Some(hash.as_str());
         if let Some(c) = cipher {
-            let path = lock(alloc).claim(&u.id, &u.dir, &title, prev_path.as_deref());
+            let path = lock(alloc).claim(&u.id, &remote_dir(&u.dir), &title, prev_path.as_deref());
             if unchanged_object {
                 return Ok((entry(path), false));
             }
@@ -1758,7 +1776,7 @@ impl SyncEngine {
         }
         let bytes = u.text.as_bytes().to_vec();
         for _ in 0..120 {
-            let cand = lock(alloc).claim(&u.id, &u.dir, &title, prev_path.as_deref());
+            let cand = lock(alloc).claim(&u.id, &remote_dir(&u.dir), &title, prev_path.as_deref());
             if prev_path.as_deref() == Some(cand.as_str()) {
                 if unchanged_object {
                     return Ok((entry(cand), false));
@@ -1809,7 +1827,7 @@ impl SyncEngine {
 
         // -- remote index ------------------------------------------------------
         let cache = self.states.load_cache();
-        let (manifest, mver, fresh_cache) = self.fetch_manifest(cipher, cache).await?;
+        let (mut manifest, mver, fresh_cache) = self.fetch_manifest(cipher, cache).await?;
         if manifest.is_none() && cipher.is_none() && self.remote.head(CRYPTO_KEY).await?.is_some() {
             return Err(Error::Auth(NEEDS_PASSPHRASE.into()));
         }
@@ -1852,12 +1870,41 @@ impl SyncEngine {
             st.folder_colors = None;
             st.hidden_folders = None;
             st.pending_deletes.clear();
+            st.purged.clear();
         }
         // Plain conflict copies of notes locked elsewhere stay on this device
         // until they are locked (see lock::hold_copy).
         for id in held {
             if !st.notes.contains_key(&id) {
                 locals.remove(&id);
+            }
+        }
+
+        // -- notes deleted for good stay deleted ------------------------------------
+        // The storage can serve an old (authentic) index again, from before a
+        // note was deleted for good; without its tombstone (or its base here)
+        // the note would come back. A live entry that isn't newer than a
+        // remembered tombstone (it doesn't include the deletion, nor is it an
+        // edit made without knowing of it) is such an old copy: it counts as
+        // the tombstone, which is written back so every device agrees.
+        // Restoring, or editing on a device that hadn't seen the deletion,
+        // makes a newer version, which goes through as before.
+        let mut restated = false;
+        if let Some(m) = manifest.as_mut() {
+            let now = now_ms();
+            st.remember_purged(&m.notes, now);
+            for (id, e) in m.notes.iter_mut() {
+                let Some(p) = st.purged.get(id) else {
+                    continue;
+                };
+                if !e.purged && matches!(vv_cmp(&e.vv, &p.vv), VvOrd::Less | VvOrd::Equal) {
+                    e.deleted = true;
+                    e.purged = true;
+                    e.vv = p.vv.clone();
+                    // Fresh, so it lasts long enough for every device to see it.
+                    e.updated = now;
+                    restated = true;
+                }
             }
         }
         let bucket = manifest
@@ -1902,7 +1949,13 @@ impl SyncEngine {
                     l.is_some_and(|(_, lh)| *lh == r.hash) || b.is_some_and(|b| b.hash == r.hash);
                 let older = b.is_some_and(|b| vv_cmp(&r.vv, &b.vv) == VvOrd::Less);
                 if !known && !older {
-                    fetch_ids.push((id.clone(), r.clone()));
+                    // A name the storage can't take (from an older version, or
+                    // made up): not fetched, so this note is skipped below.
+                    if self.remote.valid_key(&self.note_key(id, &r.path)) {
+                        fetch_ids.push((id.clone(), r.clone()));
+                    } else {
+                        report.left_out.push(r.path.clone());
+                    }
                 }
             }
             if l.is_some() && !quiet {
@@ -1964,6 +2017,15 @@ impl SyncEngine {
         for id in &ids {
             if stale.contains(id) {
                 report.skipped += 1;
+                continue;
+            }
+            // An id the storage can't take as a name (encrypted sync names
+            // objects after it): left alone rather than stopping every sync.
+            if cipher.is_some() && !self.remote.valid_key(&self.note_key(id, "")) {
+                report.skipped += 1;
+                if let Some((p, _)) = locals.get(id) {
+                    report.left_out.push(p.clone());
+                }
                 continue;
             }
             let l = locals.get(id).map(|(p, h)| Loc {
@@ -2072,6 +2134,10 @@ impl SyncEngine {
             }
         }
 
+        #[cfg(test)]
+        if let Some(f) = tests::BEFORE_APPLY.with(|h| h.borrow_mut().take()) {
+            f();
+        }
         // -- local changes (short lock per chunk) ------------------------------------
         for chunk in plans.chunks_mut(LOCK_CHUNK) {
             let mut l = lock(lib);
@@ -2095,7 +2161,15 @@ impl SyncEngine {
                 }
                 if let Some(expect) = &plan.expect {
                     let current = l.get(&plan.id).map(|m| m.hash.clone());
-                    if current != *expect {
+                    // The file itself is read again too: another program (an editor,
+                    // or a second Library on this folder such as the Android
+                    // background job while the app is open) may have changed it
+                    // since the scan, and this Library's list wouldn't know.
+                    let on_disk = current
+                        .as_ref()
+                        .and_then(|_| l.read_raw(&plan.id).ok())
+                        .map(|t| content_hash(&t));
+                    if current != *expect || on_disk != current {
                         // Edited while we were syncing: leave it for the next round.
                         plan.cancelled = true;
                         report.skipped += 1;
@@ -2218,7 +2292,19 @@ impl SyncEngine {
             .as_ref()
             .map(|m| m.attachments.clone())
             .unwrap_or_default();
-        let downloads: Vec<String> = remote_atts.difference(&local_atts).cloned().collect();
+        // Names the storage can't take are left out (not fatal).
+        let (downloads, bad): (Vec<String>, Vec<String>) = remote_atts
+            .difference(&local_atts)
+            .cloned()
+            .partition(|n| self.remote.valid_key(&self.att_key(n)));
+        let uploads: Vec<String> = local_atts.difference(&remote_atts).cloned().collect();
+        let (uploads, bad_up): (Vec<String>, Vec<String>) = uploads
+            .into_iter()
+            .partition(|n| self.remote.valid_key(&self.att_key(n)));
+        for name in bad.into_iter().chain(bad_up) {
+            report.skipped += 1;
+            report.left_out.push(join(ATTACHMENTS_DIR, &name));
+        }
         let got: Vec<Result<Option<Download>>> = stream::iter(downloads)
             .map(|name| async move {
                 // Too big (over 200 MB) or gone: skipped, not fatal.
@@ -2258,7 +2344,6 @@ impl SyncEngine {
             // tables. Best effort (otherwise the next scan does it).
             let _ = lock(lib).index_arrived_tables();
         }
-        let uploads: Vec<String> = local_atts.difference(&remote_atts).cloned().collect();
         let att_dir = root.join(ATTACHMENTS_DIR);
         let att_dir = &att_dir;
         let sent: Vec<Result<Option<String>>> = stream::iter(uploads)
@@ -2388,8 +2473,9 @@ impl SyncEngine {
             m.hidden_folders = Some(synced_hidden);
         }
         m.expire_tombstones(cx.now);
+        st.remember_purged(&m.notes, cx.now);
 
-        if manifest.as_ref() != Some(&m) {
+        if restated || manifest.as_ref() != Some(&m) {
             let json = serde_json::to_vec(&m).map_err(|e| Error::Other(e.to_string()))?;
             let bytes = match cipher {
                 Some(c) => c.encrypt(&json, MANIFEST_AAD)?,
@@ -2490,7 +2576,8 @@ impl SyncEngine {
         if !st.pending_deletes.is_empty() {
             let mut done = Vec::new();
             for key in &st.pending_deletes {
-                if self.remote.delete(key).await.is_ok() {
+                // A name the storage can't take was never stored: nothing to delete.
+                if !self.remote.valid_key(key) || self.remote.delete(key).await.is_ok() {
                     done.push(key.clone());
                 }
             }
@@ -2513,6 +2600,64 @@ fn parse_header(bytes: &[u8]) -> Result<CryptoHeader> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Runs once just before a sync writes its local changes (another
+        /// program changing a file at the worst moment).
+        pub(super) static BEFORE_APPLY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// A note changed on disk by another program (or the Android background
+    /// job's own Library) after the sync read it but before the sync writes the
+    /// other device's version: the file is left alone and merged next time.
+    #[tokio::test]
+    async fn file_changed_just_before_the_download_is_written_is_kept() {
+        let store = Arc::new(object_store::memory::InMemory::new());
+        let (ta, tb) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (ea, eb) = (
+            engine(&store, None, ta.path()),
+            engine(&store, None, tb.path()),
+        );
+        let la = Mutex::new(Library::open_in_memory(ta.path().join("notes")).unwrap());
+        let lb = Mutex::new(Library::open_in_memory(tb.path().join("notes")).unwrap());
+        let plan = "# Plan\n\none\n\ntwo\n\nthree\n";
+        let id = lock(&la).create("", plan).unwrap().id;
+        ea.sync(&la).await.unwrap();
+        eb.sync(&lb).await.unwrap();
+        lock(&lb)
+            .save_body(&id, "# Plan\n\nONE\n\ntwo\n\nthree\n")
+            .unwrap();
+        eb.sync(&lb).await.unwrap();
+
+        let file = ta
+            .path()
+            .join("notes")
+            .join(&lock(&la).get(&id).unwrap().path);
+        let outside = lock(&la)
+            .read_raw(&id)
+            .unwrap()
+            .replace("three", "THREE (elsewhere)");
+        let write = (file.clone(), outside.clone());
+        BEFORE_APPLY.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || std::fs::write(write.0, write.1).unwrap()))
+        });
+        let r = ea.sync(&la).await.unwrap();
+        assert!(
+            BEFORE_APPLY.with(|h| h.borrow().is_none()),
+            "hook didn't run"
+        );
+        assert_eq!(r.downloaded, 0);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+
+        for _ in 0..2 {
+            ea.sync(&la).await.unwrap();
+            eb.sync(&lb).await.unwrap();
+        }
+        let merged = "# Plan\n\nONE\n\ntwo\n\nTHREE (elsewhere)\n";
+        assert_eq!(lock(&la).read(&id).unwrap().body, merged);
+        assert_eq!(lock(&lb).read(&id).unwrap().body, merged);
+    }
 
     #[test]
     fn path_alloc_keeps_unique_case_insensitive_names() {

@@ -71,6 +71,62 @@ pub struct SyncState {
     /// Remote objects to delete once nothing references them any more.
     #[serde(default)]
     pub pending_deletes: BTreeSet<String>,
+    /// Notes deleted for good (seen as tombstones), remembered after the
+    /// storage forgets them: an old index served again (a storage that keeps
+    /// old copies) can't bring them back. See [`SyncState::remember_purged`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub purged: BTreeMap<String, Purged>,
+}
+
+/// A note deleted for good: its tombstone's version vector and when.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Purged {
+    pub vv: Vv,
+    /// When the tombstone was written (ms).
+    pub at: i64,
+}
+
+/// Purged notes are remembered this long (much longer than the storage keeps
+/// tombstones, see `manifest::TOMBSTONE_MS`)…
+pub const PURGED_KEEP_MS: i64 = 2 * 365 * 24 * 60 * 60 * 1000;
+/// …and at most this many (the oldest go first).
+pub const MAX_PURGED: usize = 20_000;
+
+impl SyncState {
+    /// Remembers the tombstones among `entries` (id, entry), then forgets
+    /// what is older than [`PURGED_KEEP_MS`] or over [`MAX_PURGED`].
+    pub fn remember_purged<'a>(
+        &mut self,
+        entries: impl IntoIterator<Item = (&'a String, &'a super::manifest::Entry)>,
+        now: i64,
+    ) {
+        for (id, e) in entries.into_iter().filter(|(_, e)| e.purged) {
+            let p = self.purged.entry(id.clone()).or_insert_with(|| Purged {
+                vv: Vv::new(),
+                at: e.updated,
+            });
+            p.vv = super::manifest::vv_join(&p.vv, &e.vv);
+            p.at = p.at.max(e.updated);
+        }
+        self.purged.retain(|_, p| p.at >= now - PURGED_KEEP_MS);
+        if self.purged.len() > MAX_PURGED {
+            let mut ats: Vec<i64> = self.purged.values().map(|p| p.at).collect();
+            ats.sort_unstable();
+            let cut = ats[self.purged.len() - MAX_PURGED];
+            self.purged.retain(|_, p| p.at >= cut);
+            // Ties at the cut: drop the extra ones (by id, to be stable).
+            while self.purged.len() > MAX_PURGED {
+                let id = self
+                    .purged
+                    .iter()
+                    .filter(|(_, p)| p.at == cut)
+                    .map(|(id, _)| id.clone())
+                    .next()
+                    .expect("over the cap means some at the cut");
+                self.purged.remove(&id);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -268,6 +324,46 @@ impl StateStore {
 mod tests {
     use super::*;
     use crate::sync::content_hash;
+
+    #[test]
+    fn purged_notes_are_remembered_for_a_while_and_capped() {
+        use super::super::manifest::Entry;
+        let now = 1_000 * PURGED_KEEP_MS;
+        let tomb = |vv: u64, updated: i64| Entry {
+            purged: true,
+            deleted: true,
+            updated,
+            vv: [("a".to_string(), vv)].into_iter().collect(),
+            ..Default::default()
+        };
+        let mut st = SyncState::default();
+        let notes: BTreeMap<String, Entry> = [
+            ("X".to_string(), tomb(3, now - 10)),
+            ("Live".to_string(), Entry::default()),
+            ("Old".to_string(), tomb(1, now - PURGED_KEEP_MS - 1)),
+        ]
+        .into_iter()
+        .collect();
+        st.remember_purged(&notes, now);
+        assert_eq!(st.purged.keys().collect::<Vec<_>>(), vec!["X"]);
+        // Seen again with a newer deletion: joined, dated by the newest.
+        let again: BTreeMap<String, Entry> =
+            [("X".to_string(), tomb(5, now))].into_iter().collect();
+        st.remember_purged(&again, now);
+        assert_eq!(st.purged["X"].vv["a"], 5);
+        assert_eq!(st.purged["X"].at, now);
+        // Over the cap: the oldest go.
+        let many: BTreeMap<String, Entry> = (0..MAX_PURGED + 10)
+            .map(|i| (format!("N{i:06}"), tomb(1, now - 1_000_000 + i as i64)))
+            .collect();
+        st.remember_purged(&many, now);
+        assert_eq!(st.purged.len(), MAX_PURGED);
+        assert!(st.purged.contains_key("X"), "the newest stays");
+        assert!(!st.purged.contains_key("N000000"));
+        // Not written at all while there are none (older versions read the file too).
+        let json = serde_json::to_string(&SyncState::default()).unwrap();
+        assert!(!json.contains("purged"));
+    }
 
     #[test]
     fn base_files_are_checked_and_never_named_by_strange_values() {

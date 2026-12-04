@@ -192,6 +192,10 @@ struct TestStore {
     /// the folder creation (a WebDAV server busy with parallel uploads into a
     /// new folder).
     locked_puts: AtomicUsize,
+    /// When an object whose path ends with the given text is downloaded, write
+    /// this text into this local file first (another program editing the note
+    /// while a sync is under way).
+    on_get_write: Mutex<Option<(String, std::path::PathBuf, String)>>,
 }
 
 impl TestStore {
@@ -205,6 +209,7 @@ impl TestStore {
             panic_on_get: AtomicBool::new(false),
             backdate: AtomicBool::new(false),
             locked_puts: AtomicUsize::new(0),
+            on_get_write: Mutex::new(None),
         })
     }
     fn puts(&self) -> usize {
@@ -277,6 +282,13 @@ impl ObjectStore for TestStore {
         if self.panic_on_get.load(Ordering::SeqCst) {
             panic!("injected crash reading {location}");
         }
+        let write = self.on_get_write.lock().unwrap().clone();
+        if let Some((suffix, file, text)) = write
+            && location.as_ref().ends_with(&suffix)
+        {
+            std::fs::write(&file, text).unwrap();
+            *self.on_get_write.lock().unwrap() = None;
+        }
         let mut r = self.inner.get_opts(location, options).await?;
         let claim = self.claim_size.lock().unwrap().clone();
         if let Some((suffix, size)) = claim
@@ -347,6 +359,43 @@ async fn non_overlapping_edits_merge_cleanly() {
     assert_eq!(a.files().len(), 1);
     assert_eq!(b.files().len(), 1);
     assert_eq!(a.files(), b.files());
+}
+
+/// Another program (an editor, or the Android background job's own Library
+/// while the app is open) changes the file after the sync looked at it but
+/// before the download is written: the sync must leave the file alone and
+/// merge the two next time, not overwrite the edit.
+#[tokio::test]
+async fn edit_on_disk_during_a_sync_is_not_overwritten() {
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let a = dev_with(custom(&ts, true), "Laptop", None);
+    let b = dev(&mem, "Phone");
+    let id = a.create("", PLAN);
+    a.sync().await;
+    b.sync().await;
+
+    b.edit(&id, "# Plan\n\nline ONE\n\nline two\n\nline three\n");
+    b.sync().await;
+
+    // While the laptop downloads the phone's version, an editor saves the file.
+    let file = a.dir.path().join("notes").join(&a.meta(&id).path);
+    let outside = a
+        .l()
+        .read_raw(&id)
+        .unwrap()
+        .replace("line three", "line three, edited elsewhere");
+    *ts.on_get_write.lock().unwrap() = Some((a.meta(&id).path, file.clone(), outside.clone()));
+    let r = a.sync().await;
+    assert!(ts.on_get_write.lock().unwrap().is_none(), "hook didn't run");
+    assert_eq!(r.downloaded, 0);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+
+    // The next syncs merge both edits.
+    converge(&[&a, &b]).await;
+    let merged = "# Plan\n\nline ONE\n\nline two\n\nline three, edited elsewhere\n";
+    assert_eq!(a.body(&id), merged);
+    assert_eq!(b.body(&id), merged);
 }
 
 #[tokio::test]
@@ -1016,6 +1065,50 @@ async fn purge_propagates_as_tombstone() {
     );
 }
 
+/// With end-to-end encryption the storage can't forge anything, but it can
+/// serve an old index (and old note objects) again, say from its version
+/// history. A note deleted for good must not come back from that.
+#[tokio::test]
+async fn an_old_index_served_again_doesnt_bring_back_erased_notes() {
+    use object_store::ObjectStoreExt;
+    let store = Arc::new(InMemory::new());
+    let pass = Some("correct horse battery");
+    let a = dev_with(BackendConfig::Memory(store.clone()), "Laptop", pass);
+    let b = dev_with(BackendConfig::Memory(store.clone()), "Phone", pass);
+    let gone = a.create("", "# Gone\n\nsecret plans\n");
+    let keep = a.create("", "# Keep\n");
+    converge(&[&a, &b]).await;
+    let old = remote_objects(&store).await;
+
+    a.l().trash(&gone).unwrap();
+    converge(&[&a, &b]).await;
+    a.l().purge(&gone).unwrap();
+    converge(&[&a, &b]).await;
+    assert!(b.l().get(&gone).is_none());
+    a.edit(&keep, "# Keep\n\nnewer\n");
+    converge(&[&a, &b]).await;
+
+    // The storage serves the old index and note objects again.
+    for (key, bytes) in &old {
+        store
+            .put(&Path::from(key.as_str()), bytes.clone().into())
+            .await
+            .unwrap();
+    }
+    for _ in 0..2 {
+        for d in [&a, &b] {
+            d.sync().await;
+            assert!(d.l().get(&gone).is_none(), "came back");
+            assert_eq!(d.body(&keep), "# Keep\n\nnewer\n");
+        }
+    }
+    // The deletion was written back: a new device doesn't get the note either.
+    let c = dev_with(BackendConfig::Memory(store.clone()), "Tablet", pass);
+    c.sync().await;
+    assert!(c.l().get(&gone).is_none());
+    assert_eq!(c.body(&keep), "# Keep\n\nnewer\n");
+}
+
 #[tokio::test]
 async fn purged_note_with_local_edits_is_reuploaded() {
     let store = Arc::new(InMemory::new());
@@ -1390,6 +1483,59 @@ async fn encrypted_round_trip_leaks_no_titles() {
             );
         }
     }
+}
+
+/// A note whose id the storage can't take as a name (from an older version,
+/// or another program) is left out; it doesn't stop the other notes syncing.
+#[tokio::test]
+async fn encrypted_sync_skips_a_note_id_the_storage_cant_take() {
+    let store = Arc::new(InMemory::new());
+    let pass = Some("correct horse battery");
+    let a = dev_with(BackendConfig::Memory(store.clone()), "Laptop", pass);
+    let b = dev_with(BackendConfig::Memory(store.clone()), "Phone", pass);
+    let good = a.create("", "# Good\n");
+    // Written past the scan (which would give it a new id).
+    a.l()
+        .write_raw("Bad.md", "---\nid: ..\n---\n# Bad\n")
+        .unwrap();
+    let r = a.sync().await;
+    assert!(r.skipped >= 1);
+    assert_eq!(r.left_out, vec!["Bad.md".to_string()]);
+    b.sync().await;
+    assert_eq!(b.titles(), vec!["Good"]);
+    assert_eq!(b.body(&good), "# Good\n");
+}
+
+/// Plain storage: a folder or attachment whose name has a control character
+/// (possible on Linux and macOS). The note goes into the cleaned folder name
+/// elsewhere, the attachment is left out, and nothing stops the sync.
+#[cfg(unix)]
+#[tokio::test]
+async fn names_with_control_characters_dont_stop_sync() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let root = a.dir.path().join("notes");
+    std::fs::create_dir_all(root.join("a\tb")).unwrap();
+    std::fs::write(root.join("a\tb/Plan.md"), "# Plan\n\nhello\n").unwrap();
+    std::fs::create_dir_all(root.join("_attachments")).unwrap();
+    std::fs::write(root.join("_attachments/x\u{1}y.png"), b"PNG").unwrap();
+    std::fs::write(root.join("_attachments/ok.png"), b"PNG").unwrap();
+    let r = a.sync().await;
+    assert_eq!(r.left_out, vec!["_attachments/x\u{1}y.png".to_string()]);
+    b.sync().await;
+    let plan = b.by_title("Plan");
+    assert_eq!(plan.path, "a b/Plan.md");
+    assert_eq!(
+        b.l().list_attachments().unwrap(),
+        vec!["ok.png".to_string()]
+    );
+    // Settled: nothing is sent again, and edits still go both ways.
+    assert_eq!(a.sync().await.uploaded, 0);
+    b.edit(&plan.id, "# Plan\n\nhello again\n");
+    b.sync().await;
+    a.sync().await;
+    assert_eq!(a.body(&plan.id), "# Plan\n\nhello again\n");
+    converge(&[&a, &b]).await;
 }
 
 #[tokio::test]

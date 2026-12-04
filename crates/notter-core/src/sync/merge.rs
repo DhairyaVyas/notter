@@ -28,6 +28,16 @@ pub enum Merged {
     Conflict,
 }
 
+/// Bodies bigger than this (bytes, or lines) aren't merged line by line: the
+/// line diff's cost grows with the square of the lines that differ, so one
+/// big note could hold up sync for minutes or hours. Both versions are kept.
+const MAX_MERGE_BYTES: usize = 1024 * 1024;
+const MAX_MERGE_LINES: usize = 20_000;
+
+fn too_big_to_merge(body: &str) -> bool {
+    body.len() > MAX_MERGE_BYTES || body.lines().count() > MAX_MERGE_LINES
+}
+
 pub fn dir_of(path: &str) -> &str {
     path.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
 }
@@ -151,6 +161,8 @@ pub fn merge_notes(base: Option<Side>, local: Side, remote: Side) -> Merged {
         // Two different ciphertexts (or a lock on one side, an edit on the
         // other) can't be combined: keep both versions.
         return Merged::Conflict;
+    } else if [&bb, &lbody, &rbody].iter().any(|b| too_big_to_merge(b)) {
+        return Merged::Conflict;
     } else {
         match diffy::merge(&bb, &lbody, &rbody) {
             Ok(m) => m,
@@ -242,6 +254,53 @@ mod tests {
 
     fn n(fm: &str, body: &str) -> String {
         format!("---\nid: A\ncreated: 2026-01-01T00:00:00Z\n{fm}---\n{body}")
+    }
+
+    #[test]
+    fn huge_bodies_are_kept_both_not_merged() {
+        // Edits far apart would merge, but the note is over the line cap.
+        let lines: Vec<String> = (0..MAX_MERGE_LINES + 1)
+            .map(|i| format!("line {i}"))
+            .collect();
+        let base = format!("# T\n{}\n", lines.join("\n"));
+        let l = base.replacen("line 1\n", "line ONE\n", 1);
+        let r = base.replace(&format!("line {}\n", MAX_MERGE_LINES), "last\n");
+        fn side(text: &str) -> Side<'_> {
+            Side { text, path: "T.md" }
+        }
+        let started = std::time::Instant::now();
+        assert_eq!(
+            merge_notes(
+                Some(side(&n("", &base))),
+                side(&n("", &l)),
+                side(&n("", &r))
+            ),
+            Merged::Conflict
+        );
+        // Over the size cap in a few lines (one side mostly new: the slow case).
+        let big = format!("# T\n{}\n", "x".repeat(MAX_MERGE_BYTES));
+        assert_eq!(
+            merge_notes(
+                Some(side(&n("", "# T\n"))),
+                side(&n("", "# T\nmine\n")),
+                side(&n("", &big))
+            ),
+            Merged::Conflict
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        // Just under the caps it still merges.
+        let small: Vec<String> = (0..1000).map(|i| format!("line {i}")).collect();
+        let base = format!("# T\n{}\n", small.join("\n"));
+        let l = base.replacen("line 1\n", "line ONE\n", 1);
+        let r = base.replace("line 999\n", "last\n");
+        assert!(matches!(
+            merge_notes(
+                Some(side(&n("", &base))),
+                side(&n("", &l)),
+                side(&n("", &r))
+            ),
+            Merged::Clean { .. }
+        ));
     }
 
     #[test]

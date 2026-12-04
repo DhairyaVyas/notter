@@ -14,8 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::Result;
-use crate::folder_colors::{self, DIR, MAX_ENTRIES, MAX_FILE_BYTES, clean_path};
-use crate::library::atomic_write;
+use crate::folder_colors::{self, DIR, MAX_ENTRIES, clean_path};
 
 /// Folder paths ("Work/Old").
 pub type HiddenFolders = BTreeSet<String>;
@@ -42,29 +41,21 @@ pub fn cleaned<'a>(paths: impl IntoIterator<Item = &'a String>) -> HiddenFolders
 /// The hidden folders of this notes folder (none if the file is missing or
 /// can't be read).
 pub fn load(root: &Path) -> HiddenFolders {
-    let path = file_path(root);
-    let Ok(meta) = std::fs::metadata(&path) else {
-        return HiddenFolders::new();
-    };
-    if meta.len() > MAX_FILE_BYTES {
-        return HiddenFolders::new();
-    }
-    std::fs::read(&path)
-        .ok()
+    folder_colors::read_small(root, &file_path(root))
         .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
         .map(|list| cleaned(&list))
         .unwrap_or_default()
 }
 
-/// Saves the list (nothing is created while there are none).
+/// Saves the list (nothing is created while there are none). Only valid
+/// paths, at most `MAX_ENTRIES`, so the file always loads again.
 pub fn save(root: &Path, hidden: &HiddenFolders) -> Result<()> {
     let path = file_path(root);
     if hidden.is_empty() && !path.exists() {
         return Ok(());
     }
-    let json = serde_json::to_vec_pretty(hidden).expect("folder list serializes");
-    atomic_write(&path, &json)?;
-    Ok(())
+    let json = serde_json::to_vec_pretty(&cleaned(hidden)).expect("folder list serializes");
+    folder_colors::write_small(root, &path, &json)
 }
 
 /// Whether a note in `folder` is hidden: the folder or one above it is.
@@ -134,6 +125,44 @@ mod tests {
         assert_eq!(load(dir.path()), set(&["Ok"]));
         std::fs::write(file_path(dir.path()), "not json").unwrap();
         assert!(load(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_full_list_saves_as_a_file_that_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let list: HiddenFolders = (0..MAX_ENTRIES + 50)
+            .map(|i| {
+                // Folder names are at most 80 characters: several of them.
+                let mut p = format!("{i:05}");
+                while p.len() < folder_colors::MAX_PATH_BYTES - 2 {
+                    let room = (folder_colors::MAX_PATH_BYTES - p.len() - 1) / 2;
+                    p.push('/');
+                    p.push_str(&"ü".repeat(room.min(40)));
+                }
+                p
+            })
+            .collect();
+        save(dir.path(), &list).unwrap();
+        let len = std::fs::metadata(file_path(dir.path())).unwrap().len();
+        assert!(len <= folder_colors::MAX_FILE_BYTES, "{len}");
+        assert_eq!(load(dir.path()).len(), MAX_ENTRIES);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_not_read_or_written_through() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("notes");
+        std::fs::create_dir_all(root.join(DIR)).unwrap();
+        symlink("/dev/zero", file_path(&root)).unwrap();
+        assert!(load(&root).is_empty());
+        std::fs::remove_dir_all(root.join(DIR)).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        symlink(&elsewhere, root.join(DIR)).unwrap();
+        assert!(save(&root, &set(&["Archive"])).is_err());
+        assert!(!elsewhere.join(FILE).exists());
     }
 
     #[test]

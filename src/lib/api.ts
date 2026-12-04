@@ -211,6 +211,8 @@ export interface LockStatus {
   hint: string | null
   /** Unlocked with a password shorter than 8 characters (set before that rule): suggest changing it. */
   shortPassword?: boolean
+  /** Unlocked, but some locked notes use a different (maybe newer) password: they stay closed until it is entered. */
+  otherPassword?: boolean
 }
 
 export interface Reencrypted {

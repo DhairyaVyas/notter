@@ -31,6 +31,12 @@
       {st.unlocked ? 'Unlocked: locked notes open without the password right now.' : 'Locked: the password is needed to open locked notes.'}
     </div>
     <p class="muted">Locked notes lock again by themselves after 15 minutes without use, and when the app closes.</p>
+    {#if st.unlocked && st.otherPassword}
+      <p class="suggest" role="note">
+        Some locked notes use a different password, maybe one changed on another device. They stay locked until you
+        enter that password. To make it this device's password too, choose Lock Now and unlock with it.
+      </p>
+    {/if}
     {#if st.shortPassword}
       <p class="suggest" role="note">
         Your password is shorter than 8 characters, which makes it easier to guess. It keeps working, but a longer one is

@@ -378,3 +378,57 @@ fn the_search_index_zeroes_removed_text() {
         "removed text still in the index file"
     );
 }
+
+// ---- Note ids that can't be names --------------------------------------------------
+
+#[test]
+fn unusable_note_ids_get_a_new_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut l = lib(tmp.path());
+    let root = tmp.path().join("notes");
+    fs::create_dir_all(&root).unwrap();
+    let long = "a".repeat(65);
+    let bad = ["..", "a/b", "tab\there", "has space", long.as_str()];
+    for (i, id) in bad.iter().enumerate() {
+        fs::write(
+            root.join(format!("n{i}.md")),
+            format!("---\nid: {id}\n---\n# Note {i}\n"),
+        )
+        .unwrap();
+    }
+    // A good one (and the longest allowed) is kept.
+    let ok = format!("01OK_-{}", "b".repeat(58));
+    fs::write(root.join("ok.md"), format!("---\nid: {ok}\n---\n# OK\n")).unwrap();
+    l.rescan().unwrap();
+    assert_eq!(l.len(), bad.len() + 1);
+    assert!(l.get(&ok).is_some());
+    let mut ids: Vec<String> = l.metas().map(|m| m.id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), bad.len() + 1);
+    for m in l.metas() {
+        assert!(
+            (1..=64).contains(&m.id.len())
+                && m.id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+            "{:?}",
+            m.id
+        );
+        // Written into the file too, so it stays.
+        let text = fs::read_to_string(root.join(&m.path)).unwrap();
+        assert!(text.contains(&format!("id: {}", m.id)), "{text}");
+    }
+    // The same bad id gets the same new one in another library (another device).
+    let tmp2 = tempfile::tempdir().unwrap();
+    let mut l2 = lib(tmp2.path());
+    fs::create_dir_all(tmp2.path().join("notes")).unwrap();
+    fs::write(
+        tmp2.path().join("notes/n0.md"),
+        "---\nid: ..\n---\n# Note 0\n",
+    )
+    .unwrap();
+    l2.rescan().unwrap();
+    let id2 = l2.metas().next().unwrap().id.clone();
+    assert!(l.get(&id2).is_some(), "{id2}");
+}

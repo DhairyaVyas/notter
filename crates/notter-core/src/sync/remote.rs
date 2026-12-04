@@ -386,6 +386,12 @@ impl Remote {
         Path::parse(&full).map_err(|e| Error::Invalid(format!("can't store {key:?} remotely: {e}")))
     }
 
+    /// Whether the storage can take `key` as a name (no `.`/`..` or empty
+    /// parts, no control characters).
+    pub fn valid_key(&self, key: &str) -> bool {
+        self.path(key).is_ok()
+    }
+
     /// GET of at most `limit` bytes; a bigger object is an error.
     pub async fn get(&self, key: &str, limit: usize) -> Result<Option<Got>> {
         match self.fetch(key, None, limit).await? {

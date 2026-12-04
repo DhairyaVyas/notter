@@ -160,14 +160,6 @@ pub fn session_locked() -> Error {
     Error::Auth("Locked notes are locked. Enter the password to open them.".into())
 }
 
-/// The typed password is this device's, but another device has changed it since.
-pub fn password_changed() -> Error {
-    Error::Auth(
-        "The password for locked notes was changed on another device. Enter the new password."
-            .into(),
-    )
-}
-
 fn too_short(what: &str) -> Error {
     Error::Invalid(format!(
         "Use at least {MIN_PASSWORD_CHARS} characters for the {what}."
@@ -1294,6 +1286,10 @@ pub struct Resolved {
     /// there was none yet, or the password was set or changed more recently
     /// on another device.
     pub adopted: bool,
+    /// Some locked notes use a newer key that this password doesn't open (a
+    /// password changed on another device, or notes from elsewhere). They stay
+    /// closed until their own password is typed; everything else opens.
+    pub others: bool,
 }
 
 /// How many other keys a typed password is tried against (each costs one Argon2 run).
@@ -1318,8 +1314,10 @@ fn plausible(k: &KeyInfo, now: i64) -> bool {
 ///    verifier), newest first, `prefer` first if eligible: a password set up
 ///    or changed on another device replaces this device's one. An older
 ///    password (or a typo) never does.
-/// 3. The verifier's password while a newer one exists is retired: the
-///    error says the password was changed on another device.
+/// 3. The verifier's password while a newer key it doesn't open exists still
+///    unlocks, with `others` set. Anyone who can put a file in the notes
+///    folder can make a key that looks newer, so such a key must never stop
+///    the real password from opening the notes sealed with it.
 ///
 /// Keys with Argon2 settings above [`KdfParams::MAX`] are never tried.
 /// `Ok(None)`: wrong password.
@@ -1329,26 +1327,6 @@ pub fn resolve_password(
     notes: &[KeyInfo],
     prefer: Option<&KeyInfo>,
 ) -> Result<Option<Resolved>> {
-    match resolve_inner(password, verifier, notes, prefer)? {
-        Outcome::Found(r) => Ok(Some(r)),
-        Outcome::Wrong => Ok(None),
-        Outcome::Retired(_) => Err(password_changed()),
-    }
-}
-
-enum Outcome {
-    Found(Resolved),
-    Wrong,
-    /// This device's password (its key), but a newer one exists.
-    Retired(LockKey),
-}
-
-fn resolve_inner(
-    password: &[u8],
-    verifier: Option<&KeyInfo>,
-    notes: &[KeyInfo],
-    prefer: Option<&KeyInfo>,
-) -> Result<Outcome> {
     let now = note::now_ms();
     let newer_than = verifier.map(|v| v.spec.created);
     let eligible = |k: &KeyInfo| {
@@ -1356,18 +1334,20 @@ fn resolve_inner(
             && newer_than.is_none_or(|t| k.spec.created > t)
             && verifier.is_none_or(|v| v.spec != k.spec)
     };
-    let mut retired = None;
+    let mut current = None;
     if let Some(v) = verifier {
         let key = LockKey::derive(password, v.spec)?;
         if key.opens(v) {
             if !notes.iter().any(eligible) {
-                return Ok(Outcome::Found(Resolved {
+                return Ok(Some(Resolved {
                     key,
                     adopted: false,
+                    others: false,
                 }));
             }
-            // Changed on another device since: only the newer password will do.
-            retired = Some(key);
+            // Maybe changed on another device since: if this password opens
+            // the newer key too, that key becomes this device's below.
+            current = Some(key);
         }
     }
     let mut candidates: Vec<KeyInfo> = Vec::new();
@@ -1383,13 +1363,18 @@ fn resolve_inner(
     for info in candidates.iter().take(MAX_CANDIDATES) {
         let key = LockKey::derive(password, info.spec)?;
         if key.opens(info) {
-            return Ok(Outcome::Found(Resolved { key, adopted: true }));
+            return Ok(Some(Resolved {
+                key,
+                adopted: true,
+                others: false,
+            }));
         }
     }
-    Ok(match retired {
-        Some(key) => Outcome::Retired(key),
-        None => Outcome::Wrong,
-    })
+    Ok(current.map(|key| Resolved {
+        key,
+        adopted: false,
+        others: true,
+    }))
 }
 
 /// What unlocking needs from the session (nothing secret), so the slow part
@@ -1660,6 +1645,9 @@ pub struct Session {
     /// The session's password is shorter than [`MIN_PASSWORD_CHARS`] (known
     /// only while unlocked; never stored).
     short: bool,
+    /// Unlocked, but some locked notes use a newer key the password doesn't
+    /// open (see [`Resolved::others`]).
+    others: bool,
 }
 
 impl std::fmt::Debug for Session {
@@ -1686,6 +1674,7 @@ impl Session {
             ring: KeyRing::new(),
             params: KdfParams::DEFAULT,
             short: false,
+            others: false,
         }
     }
 
@@ -1710,6 +1699,13 @@ impl Session {
         self.ring.is_unlocked() && self.short
     }
 
+    /// Unlocked, but some locked notes use a newer key the password doesn't
+    /// open (changed on another device, or notes from elsewhere): those stay
+    /// closed and ask for their own password.
+    pub fn other_password(&self) -> bool {
+        self.ring.is_unlocked() && self.others
+    }
+
     /// This device has a password check.
     pub fn has_verifier(&self) -> bool {
         self.verifier.is_some()
@@ -1726,6 +1722,7 @@ impl Session {
     pub fn lock(&mut self) {
         self.ring.lock();
         self.short = false;
+        self.others = false;
     }
 
     /// Records locked-note activity.
@@ -1738,6 +1735,7 @@ impl Session {
         let locked = self.ring.expire_if_idle(timeout);
         if locked {
             self.short = false;
+            self.others = false;
         }
         locked
     }
@@ -1755,6 +1753,7 @@ impl Session {
 
     fn start(&mut self, password: Secret, key: LockKey) {
         self.short = password.chars() < MIN_PASSWORD_CHARS;
+        self.others = false;
         self.ring.unlock(password, key);
     }
 
@@ -1816,13 +1815,13 @@ impl Session {
             self.adopt(&r.key, "")?;
         }
         self.start(password.clone(), r.key);
+        self.others = r.others;
         Ok(())
     }
 
     /// Checks a typed password (`notes`: the keys of all locked notes) and
-    /// unlocks the session with it. `Ok(false)`: wrong password. An error
-    /// (see [`password_changed`]) if it was this device's password but
-    /// another device has changed it since.
+    /// unlocks the session with it. `Ok(false)`: wrong password. See
+    /// [`Session::other_password`] for notes it may not open.
     pub fn unlock(
         &mut self,
         password: &Secret,
@@ -1878,7 +1877,6 @@ impl Session {
             let failure = match self.unlock(pw, &notes(), Some(info)) {
                 Ok(true) => None,
                 Ok(false) => Some(wrong_password()),
-                // E.g. a retired password: it may still be this note's own.
                 Err(e @ Error::Auth(_)) => Some(e),
                 Err(e) => return Err(e),
             };
@@ -1945,24 +1943,11 @@ impl Session {
         if verifier.is_none() && notes.is_empty() {
             return Err(no_password());
         }
-        let r = match resolve_inner(old.as_bytes(), verifier.as_ref(), notes, None)? {
-            Outcome::Found(r) => r,
-            Outcome::Wrong => return Err(Error::Auth("The current password is wrong.".into())),
-            // This device's password, retired by a change elsewhere: fine if
-            // the new one is that change (this device catches up with it).
-            Outcome::Retired(key) => {
-                let caught_up = matches!(
-                    resolve_inner(new.as_bytes(), verifier.as_ref(), notes, None),
-                    Ok(Outcome::Found(Resolved { adopted: true, .. }))
-                );
-                if !caught_up {
-                    return Err(password_changed());
-                }
-                Resolved {
-                    key,
-                    adopted: false,
-                }
-            }
+        // Notes with a newer key the old password doesn't open don't stop the
+        // change (it could be planted); the ones neither password opens are
+        // left as they are and listed as skipped.
+        let Some(r) = resolve_password(old.as_bytes(), verifier.as_ref(), notes, None)? else {
+            return Err(Error::Auth("The current password is wrong.".into()));
         };
         let new_key = LockKey::generate(new.as_bytes(), self.params)?;
         let mut old_ring = KeyRing::unlocked(old, r.key);
@@ -2508,13 +2493,13 @@ mod tests {
         let r = resolve_password(b"old", Some(&v), &[old.info(), older.info()], None)
             .unwrap()
             .unwrap();
-        assert!(!r.adopted && r.key.opens(&v));
-        // Changed on another device since: the old one is retired.
-        let err = resolve_password(b"old", Some(&v), &notes, None)
-            .err()
+        assert!(!r.adopted && !r.others && r.key.opens(&v));
+        // Changed on another device since: the old one still opens what it
+        // sealed (not adopted), and says other notes need another password.
+        let r = resolve_password(b"old", Some(&v), &notes, None)
+            .unwrap()
             .unwrap();
-        assert!(matches!(err, Error::Auth(_)));
-        assert!(err.to_string().contains("changed on another device"));
+        assert!(!r.adopted && r.others && r.key.opens(&v));
         // A newer password from another device replaces it.
         let r = resolve_password(b"new", Some(&v), &notes, None)
             .unwrap()
@@ -2573,7 +2558,34 @@ mod tests {
         let r = resolve_password(b"old", Some(&v), &[future, heavy], None)
             .unwrap()
             .unwrap();
-        assert!(!r.adopted);
+        assert!(!r.adopted && !r.others);
+        // A believable one (today's date, the usual settings, made without the
+        // password): the password still opens its notes, and isn't replaced.
+        let mut plausible = planted(KdfParams::DEFAULT, now);
+        plausible.spec.salt = [9; SALT_LEN];
+        let r = resolve_password(b"old", Some(&v), &[old.info(), plausible], None)
+            .unwrap()
+            .unwrap();
+        assert!(!r.adopted && r.others && r.key.opens(&v));
+        // Nor does it stop a password change.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("lock.json");
+        Verifier::new(&old, "").save(&path).unwrap();
+        let mut s = Session::new(&path, Verifier::load(&path).unwrap()).with_params(FAST);
+        assert!(
+            s.unlock(&Secret::from("old"), &[old.info(), plausible], None)
+                .unwrap()
+        );
+        assert!(s.is_unlocked() && s.other_password());
+        s.change_password(
+            Secret::from("old"),
+            Secret::from("new password"),
+            "",
+            &[old.info(), plausible],
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        assert!(s.is_unlocked() && !s.other_password());
         assert!(
             resolve_password(b"x", None, &[heavy], None)
                 .unwrap()
@@ -2634,7 +2646,7 @@ mod tests {
     }
 
     #[test]
-    fn a_password_changed_elsewhere_is_needed_here() {
+    fn a_password_changed_elsewhere_is_adopted_once_typed() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("lock.json");
         let old = key("old password");
@@ -2652,20 +2664,24 @@ mod tests {
         };
         let notes = [old.info(), newer.info()];
         let mut s = Session::new(&path, Verifier::load(&path).unwrap()).with_params(FAST);
-        let err = s
-            .unlock(&Secret::from("old password"), &notes, None)
-            .unwrap_err();
-        assert!(err.to_string().contains("changed on another device"));
-        assert!(!s.is_unlocked());
-        // A note still locked with the old password opens with it on its own…
+        // The old password still opens the notes locked with it; the ones
+        // with the new password stay closed, and the session says so.
         assert!(
-            !s.ensure_key(&old.info(), Some(&Secret::from("old password")), || notes
+            s.ensure_key(&old.info(), Some(&Secret::from("old password")), || notes
                 .to_vec())
                 .unwrap()
         );
-        assert!(!s.is_unlocked() && s.ring().cached(&old.info()).is_some());
-        // …and the new password unlocks everything and becomes this device's.
+        assert!(s.is_unlocked() && s.other_password());
+        assert!(s.ring().cached(&old.info()).is_some());
+        let err = s.ring().key_for(&newer.info()).err().unwrap();
+        assert!(err.to_string().contains("different password"));
+        assert_eq!(
+            Verifier::load(&path).unwrap().unwrap().key_info().unwrap(),
+            old.info()
+        );
         s.lock();
+        assert!(!s.other_password());
+        // The new password unlocks everything and becomes this device's.
         assert!(
             s.unlock(&Secret::from("new password"), &notes, None)
                 .unwrap()
