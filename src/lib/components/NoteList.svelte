@@ -263,7 +263,7 @@
       <h2>{viewTitle(store.view)}</h2>
       <span class="count">
         {noteCount} {noteCount === 1 ? 'note' : 'notes'}
-        {#if hiddenCount}<span title="{hiddenCount} {hiddenCount === 1 ? 'note is' : 'notes are'} in folders hidden from All Notes"> · {hiddenCount} hidden</span>{/if}
+        {#if hiddenCount}<span class="hidden-count" title="{hiddenCount} more {hiddenCount === 1 ? 'note is' : 'notes are'} in folders hidden from All Notes" aria-label="{hiddenCount} hidden"><Icon name="eye-off" size={12} />{hiddenCount}</span>{/if}
       </span>
     </div>
     {/if}
@@ -719,6 +719,13 @@
     font-weight: 700;
     color: var(--text-muted);
     letter-spacing: 0.01em;
+  }
+
+  .hidden-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 4px;
   }
 
   .empty {

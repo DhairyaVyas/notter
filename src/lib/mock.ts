@@ -59,6 +59,7 @@ const settings: Settings = {
   selectAll: 'progressive',
   linkTitles: true,
   outlineVisible: false,
+  toolbar: 'simple',
   outlineSide: 'right',
   dateFormat: 'D MMM YYYY',
   timeFormat: 'HH:mm',

@@ -886,7 +886,7 @@
     {/if}
 
     {#if meta && !readOnly && !store.narrow && lockedId !== meta.id}
-      <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} compact={false} />
+      <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} onfile={() => void pickFile()} onsketch={() => void openSketch(null)} compact={false} />
     {:else}
       <div class="spacer"></div>
     {/if}
@@ -1038,7 +1038,7 @@
   {#if meta && !readOnly && store.narrow && lockedId !== meta.id}
     <!-- On phones the formatting bar sits at the bottom, just above the keyboard. -->
     <div class="bottom-bar">
-      <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} compact={true} />
+      <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} onfile={() => void pickFile()} onsketch={() => void openSketch(null)} compact={true} />
     </div>
   {/if}
 </section>

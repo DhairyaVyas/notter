@@ -44,6 +44,8 @@ export interface Settings {
   /** A web address pasted on its own becomes a link showing the page's title. */
   linkTitles: boolean
   outlineVisible: boolean
+  /** Formatting bar: list types and inserting grouped behind one button each ('simple'), or every button. */
+  toolbar: 'simple' | 'full'
   outlineSide: 'left' | 'right'
   dateFormat: string
   timeFormat: string

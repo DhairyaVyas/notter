@@ -331,6 +331,18 @@
 
         <section>
           <h3>Editing</h3>
+          <div class="field">
+            <span>Formatting bar</span>
+            <div class="segmented" role="radiogroup" aria-label="Formatting bar">
+              {#each [['simple', 'Simple'], ['full', 'Every button']] as [value, label] (value)}
+                <button role="radio" aria-checked={(s.toolbar ?? 'simple') === value} class:on={(s.toolbar ?? 'simple') === value} onclick={() => store.updateSettings({ toolbar: value as 'simple' | 'full' })}>{label}</button>
+              {/each}
+            </div>
+          </div>
+          <p class="muted">
+            Simple: the four list types are behind the checklist button, and tables, links, pictures, files and sketches behind <b>+</b>.
+            {isPhone ? 'Tap either to see them.' : 'Point at either to see them; a click on the list button makes a checklist.'}
+          </p>
 {#if !isPhone}
           <div class="field">
             <span>{isMac ? '⌘A' : 'Ctrl+A'} selects</span>

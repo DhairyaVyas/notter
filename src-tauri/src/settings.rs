@@ -43,6 +43,9 @@ pub struct Settings {
     pub link_titles: bool,
     /// Heading outline next to the note.
     pub outline_visible: bool,
+    /// Formatting bar: "simple" (list types and inserting behind one button
+    /// each) or "full" (every button).
+    pub toolbar: String,
     /// "left" or "right".
     pub outline_side: String,
     /// Patterns for /today, /time etc. (tokens like D MMM YYYY, HH:mm).
@@ -145,6 +148,7 @@ impl Default for Settings {
             select_all: "progressive".into(),
             link_titles: true,
             outline_visible: false,
+            toolbar: "simple".into(),
             outline_side: "right".into(),
             date_format: "D MMM YYYY".into(),
             time_format: "HH:mm".into(),
