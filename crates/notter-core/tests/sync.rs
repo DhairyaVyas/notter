@@ -192,6 +192,10 @@ struct TestStore {
     /// the folder creation (a WebDAV server busy with parallel uploads into a
     /// new folder).
     locked_puts: AtomicUsize,
+    /// When an object whose path ends with the given text is downloaded, write
+    /// this text into this local file first (another program editing the note
+    /// while a sync is under way).
+    on_get_write: Mutex<Option<(String, std::path::PathBuf, String)>>,
 }
 
 impl TestStore {
@@ -205,6 +209,7 @@ impl TestStore {
             panic_on_get: AtomicBool::new(false),
             backdate: AtomicBool::new(false),
             locked_puts: AtomicUsize::new(0),
+            on_get_write: Mutex::new(None),
         })
     }
     fn puts(&self) -> usize {
@@ -277,6 +282,13 @@ impl ObjectStore for TestStore {
         if self.panic_on_get.load(Ordering::SeqCst) {
             panic!("injected crash reading {location}");
         }
+        let write = self.on_get_write.lock().unwrap().clone();
+        if let Some((suffix, file, text)) = write
+            && location.as_ref().ends_with(&suffix)
+        {
+            std::fs::write(&file, text).unwrap();
+            *self.on_get_write.lock().unwrap() = None;
+        }
         let mut r = self.inner.get_opts(location, options).await?;
         let claim = self.claim_size.lock().unwrap().clone();
         if let Some((suffix, size)) = claim
@@ -347,6 +359,43 @@ async fn non_overlapping_edits_merge_cleanly() {
     assert_eq!(a.files().len(), 1);
     assert_eq!(b.files().len(), 1);
     assert_eq!(a.files(), b.files());
+}
+
+/// Another program (an editor, or the Android background job's own Library
+/// while the app is open) changes the file after the sync looked at it but
+/// before the download is written: the sync must leave the file alone and
+/// merge the two next time, not overwrite the edit.
+#[tokio::test]
+async fn edit_on_disk_during_a_sync_is_not_overwritten() {
+    let mem = Arc::new(InMemory::new());
+    let ts = TestStore::new(mem.clone());
+    let a = dev_with(custom(&ts, true), "Laptop", None);
+    let b = dev(&mem, "Phone");
+    let id = a.create("", PLAN);
+    a.sync().await;
+    b.sync().await;
+
+    b.edit(&id, "# Plan\n\nline ONE\n\nline two\n\nline three\n");
+    b.sync().await;
+
+    // While the laptop downloads the phone's version, an editor saves the file.
+    let file = a.dir.path().join("notes").join(&a.meta(&id).path);
+    let outside = a
+        .l()
+        .read_raw(&id)
+        .unwrap()
+        .replace("line three", "line three, edited elsewhere");
+    *ts.on_get_write.lock().unwrap() = Some((a.meta(&id).path, file.clone(), outside.clone()));
+    let r = a.sync().await;
+    assert!(ts.on_get_write.lock().unwrap().is_none(), "hook didn't run");
+    assert_eq!(r.downloaded, 0);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+
+    // The next syncs merge both edits.
+    converge(&[&a, &b]).await;
+    let merged = "# Plan\n\nline ONE\n\nline two\n\nline three, edited elsewhere\n";
+    assert_eq!(a.body(&id), merged);
+    assert_eq!(b.body(&id), merged);
 }
 
 #[tokio::test]

@@ -2072,6 +2072,10 @@ impl SyncEngine {
             }
         }
 
+        #[cfg(test)]
+        if let Some(f) = tests::BEFORE_APPLY.with(|h| h.borrow_mut().take()) {
+            f();
+        }
         // -- local changes (short lock per chunk) ------------------------------------
         for chunk in plans.chunks_mut(LOCK_CHUNK) {
             let mut l = lock(lib);
@@ -2095,7 +2099,15 @@ impl SyncEngine {
                 }
                 if let Some(expect) = &plan.expect {
                     let current = l.get(&plan.id).map(|m| m.hash.clone());
-                    if current != *expect {
+                    // The file itself is read again too: another program (an editor,
+                    // or a second Library on this folder such as the Android
+                    // background job while the app is open) may have changed it
+                    // since the scan, and this Library's list wouldn't know.
+                    let on_disk = current
+                        .as_ref()
+                        .and_then(|_| l.read_raw(&plan.id).ok())
+                        .map(|t| content_hash(&t));
+                    if current != *expect || on_disk != current {
                         // Edited while we were syncing: leave it for the next round.
                         plan.cancelled = true;
                         report.skipped += 1;
@@ -2513,6 +2525,64 @@ fn parse_header(bytes: &[u8]) -> Result<CryptoHeader> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// Runs once just before a sync writes its local changes (another
+        /// program changing a file at the worst moment).
+        pub(super) static BEFORE_APPLY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// A note changed on disk by another program (or the Android background
+    /// job's own Library) after the sync read it but before the sync writes the
+    /// other device's version: the file is left alone and merged next time.
+    #[tokio::test]
+    async fn file_changed_just_before_the_download_is_written_is_kept() {
+        let store = Arc::new(object_store::memory::InMemory::new());
+        let (ta, tb) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (ea, eb) = (
+            engine(&store, None, ta.path()),
+            engine(&store, None, tb.path()),
+        );
+        let la = Mutex::new(Library::open_in_memory(ta.path().join("notes")).unwrap());
+        let lb = Mutex::new(Library::open_in_memory(tb.path().join("notes")).unwrap());
+        let plan = "# Plan\n\none\n\ntwo\n\nthree\n";
+        let id = lock(&la).create("", plan).unwrap().id;
+        ea.sync(&la).await.unwrap();
+        eb.sync(&lb).await.unwrap();
+        lock(&lb)
+            .save_body(&id, "# Plan\n\nONE\n\ntwo\n\nthree\n")
+            .unwrap();
+        eb.sync(&lb).await.unwrap();
+
+        let file = ta
+            .path()
+            .join("notes")
+            .join(&lock(&la).get(&id).unwrap().path);
+        let outside = lock(&la)
+            .read_raw(&id)
+            .unwrap()
+            .replace("three", "THREE (elsewhere)");
+        let write = (file.clone(), outside.clone());
+        BEFORE_APPLY.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || std::fs::write(write.0, write.1).unwrap()))
+        });
+        let r = ea.sync(&la).await.unwrap();
+        assert!(
+            BEFORE_APPLY.with(|h| h.borrow().is_none()),
+            "hook didn't run"
+        );
+        assert_eq!(r.downloaded, 0);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+
+        for _ in 0..2 {
+            ea.sync(&la).await.unwrap();
+            eb.sync(&lb).await.unwrap();
+        }
+        let merged = "# Plan\n\nONE\n\ntwo\n\nTHREE (elsewhere)\n";
+        assert_eq!(lock(&la).read(&id).unwrap().body, merged);
+        assert_eq!(lock(&lb).read(&id).unwrap().body, merged);
+    }
 
     #[test]
     fn path_alloc_keeps_unique_case_insensitive_names() {
