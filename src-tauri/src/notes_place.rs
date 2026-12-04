@@ -572,12 +572,15 @@ mod android {
         // The visible folder was removed (with a file manager): nothing to
         // copy, only the switch.
         let copy = from.is_dir();
+        let history = state.data_dir.join("history");
+        // Whether the version history was copied to go with the notes.
+        let mut history_copied = false;
         if copy {
             let copied = relocate(from, to)?;
             log::info!("copied {} files ({} bytes)", copied.files, copied.bytes);
-            let history = state.data_dir.join("history");
-            if let Err(e) = notter_core::HistoryStore::copy_for_moved_folder(&history, from, to) {
-                log::warn!("version history didn't come along: {e}");
+            match notter_core::HistoryStore::copy_for_moved_folder(&history, from, to) {
+                Ok(done) => history_copied = done,
+                Err(e) => log::warn!("version history didn't come along: {e}"),
             }
             crate::state::prepare_index(&state.data_dir, to);
         } else {
@@ -604,11 +607,15 @@ mod android {
                     from.display()
                 );
             }
-            let file = notter_core::HistoryStore::file_for(&state.data_dir.join("history"), from);
-            for suffix in ["", "-wal", "-shm"] {
-                let mut name = file.clone().into_os_string();
-                name.push(suffix);
-                let _ = std::fs::remove_file(PathBuf::from(name));
+            // The old history goes only once its copy is made: if copying
+            // failed, it is kept rather than losing every version.
+            let file = notter_core::HistoryStore::file_for(&history, from);
+            if history_copied && file != notter_core::HistoryStore::file_for(&history, to) {
+                for suffix in ["", "-wal", "-shm"] {
+                    let mut name = file.clone().into_os_string();
+                    name.push(suffix);
+                    let _ = std::fs::remove_file(PathBuf::from(name));
+                }
             }
         }
         Ok(())
