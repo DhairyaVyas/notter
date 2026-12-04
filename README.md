@@ -576,7 +576,7 @@ NDK) in `~/android/sdk`; `scripts/android-build.sh` picks them up.
 | `npm run test:core` | Rust core tests (storage, search, sync, math) |
 | `npm run check` | Type-checks the frontend |
 | `cargo run --release -p notter-core --example bench -- <empty dir>` | The 10,000-note speed test |
-| `npm run release -- 0.2.0` | Publishes version 0.2.0: GitHub builds every installer and makes a Release |
+| `npm run release -- 0.2.0` | Publishes version 0.2.0: GitHub builds every installer (about 15 minutes) and makes a Release. It shows as a pre-release while building and is offered as an update only once every installer is there |
 
 **Notter Dev** (all local builds, computer and Android) uses its own name, app id, data folder and a
 **sky-blue icon** (the real Notter is orange), so testing never touches the real app's notes. Its default

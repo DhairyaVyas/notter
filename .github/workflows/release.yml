@@ -32,6 +32,11 @@ env:
   RELEASE_REPO: ${{ vars.RELEASES_NAME && format('{0}/{1}', vars.RELEASES_OWNER || github.repository_owner, vars.RELEASES_NAME) || github.repository }}
 
 jobs:
+  # The release is made as a pre-release and becomes the latest one (the one the
+  # update check reads, releases/latest/download/latest.json) only in `publish`,
+  # once every installer is attached. Before 0.6.2 it was public from the start,
+  # so a Mac checking during the build got "None of the fallback platforms
+  # ["darwin-aarch64-app", …] were found": latest.json had only Linux and Windows.
   create-release:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -43,7 +48,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           gh release view "$GITHUB_REF_NAME" --repo "$RELEASE_REPO" >/dev/null 2>&1 || \
-          gh release create "$GITHUB_REF_NAME" --repo "$RELEASE_REPO" --title "$GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" --repo "$RELEASE_REPO" --title "$GITHUB_REF_NAME" --prerelease \
             --notes "Download the file for your system below. Install steps: https://github.com/${{ github.repository }}#installing"
 
   desktop:
@@ -101,7 +106,7 @@ jobs:
           tagName: ${{ env.IS_TAG == 'true' && github.ref_name || '' }}
           releaseName: ${{ env.IS_TAG == 'true' && github.ref_name || '' }}
           releaseDraft: false
-          prerelease: false
+          prerelease: true
           owner: ${{ vars.RELEASES_NAME && (vars.RELEASES_OWNER || github.repository_owner) || '' }}
           repo: ${{ vars.RELEASES_NAME || '' }}
           uploadWorkflowArtifacts: ${{ env.IS_TAG != 'true' }}
@@ -273,3 +278,17 @@ jobs:
         with:
           name: android-apk
           path: ${{ steps.apk.outputs.file }}
+
+  publish:
+    needs: [desktop, addon, android]
+    # Runs only when all of them succeeded; otherwise the previous version stays
+    # the latest until the failed part is built again.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Make it the latest release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN || secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$RELEASE_REPO" --prerelease=false --latest
