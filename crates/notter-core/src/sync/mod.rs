@@ -43,7 +43,7 @@
 mod crypto;
 mod manifest;
 mod merge;
-mod motw;
+pub mod motw;
 mod remote;
 pub use remote::{http_download, http_get_bytes, http_get_text};
 mod state;

@@ -402,6 +402,8 @@ pub async fn lock_note(
         session.touch();
         state.sync.edited();
         lock_held(app, state, session);
+        #[cfg(desktop)]
+        crate::addons::forget_index(&state.data_dir);
         Ok(meta)
     })
     .await

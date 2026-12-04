@@ -97,6 +97,15 @@ fn when(t: NaiveDateTime) -> String {
 }
 
 /// The notification's title and text.
+/// Text for a notification service that reads markup (`<b>`, `<a href>`): shown
+/// as written, never as markup.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn plain_markup(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 fn notification_text(
     title: &str,
     texts: &[String],
@@ -347,6 +356,10 @@ mod desktop {
 
     fn show(app: &AppHandle, a: &Alert) {
         let (title, body) = notification_text(&a.title, &a.texts, a.due, a.missed);
+        // Some Linux notification services (KDE, Xfce) read the text as markup
+        // and make links clickable: a note's text is shown as written.
+        #[cfg(target_os = "linux")]
+        let body = super::plain_markup(&body);
         let shown = app
             .notification()
             .builder()
@@ -587,6 +600,14 @@ mod tests {
 
     fn at(s: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()
+    }
+
+    #[test]
+    fn markup_in_notes_is_shown_as_written() {
+        assert_eq!(
+            plain_markup(r#"<a href="https://x">Sync & sign in</a>"#),
+            r#"&lt;a href="https://x"&gt;Sync &amp; sign in&lt;/a&gt;"#
+        );
     }
 
     #[test]

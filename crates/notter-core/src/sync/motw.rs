@@ -16,7 +16,7 @@ pub(crate) fn zone_identifier() -> &'static str {
 }
 
 /// Marks `path` as downloaded from the internet (Windows only, best effort).
-pub(crate) fn mark_from_internet(path: &Path) {
+pub fn mark_from_internet(path: &Path) {
     #[cfg(windows)]
     {
         // (Writing the stream of a missing file would create an empty file.)

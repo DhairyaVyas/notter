@@ -1002,6 +1002,37 @@ fn openable(path: &std::path::Path) -> bool {
         .is_some_and(|e| OPENABLE.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// Files Windows Explorer reads just by showing them (shortcuts, folder and
+/// library settings, themes): never opened or shown in their folder.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+fn shortcut_like(path: &std::path::Path) -> bool {
+    const KINDS: &[&str] = &[
+        "url",
+        "lnk",
+        "scf",
+        "library-ms",
+        "searchconnector-ms",
+        "theme",
+        "themepack",
+        "desktopthemepack",
+        "ini",
+    ];
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| KINDS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+#[cfg_attr(target_os = "android", allow(dead_code))]
+fn not_shown(path: &std::path::Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!(
+        "For safety, Notter doesn't open or show shortcut files like \u{201c}{name}\u{201d}. If you trust it, find it in the notes folder's _attachments folder yourself."
+    )
+}
+
 fn not_openable(path: &std::path::Path) -> String {
     let name = path
         .file_name()
@@ -1041,11 +1072,20 @@ pub async fn open_attachment(
         }
         let copy = crate::lock::open_file_dir(&app)?.join(file_name);
         std::fs::write(&copy, &file.data).map_err(err)?;
+        // Its key comes with the link, so it may have been made by anyone: Windows
+        // treats it as downloaded (Office's Protected View), like synced files.
+        notter_core::sync::motw::mark_from_internet(&copy);
         return open_path(&app, copy).await;
     }
     let path = attachment_path(&state, &id, &href)?;
     #[cfg(not(target_os = "android"))]
     if !openable(&path) {
+        // Showing a shortcut-like file in Explorer makes Windows read it (its
+        // icon may point at another computer, which leaks the Windows sign-in
+        // hash): those aren't shown either.
+        if shortcut_like(&path) {
+            return Err(not_shown(&path));
+        }
         use tauri_plugin_opener::OpenerExt;
         app.opener().reveal_item_in_dir(&path).map_err(err)?;
         return Err(not_openable(&path));
@@ -1333,6 +1373,26 @@ mod tests {
             "noext",
         ] {
             assert!(!super::openable(Path::new(no)), "{no}");
+        }
+    }
+
+    #[test]
+    fn shortcut_files_are_not_even_shown() {
+        use std::path::Path;
+        for no in [
+            "a.url",
+            "b.LNK",
+            "x.library-ms",
+            "y.searchConnector-ms",
+            "desktop.ini",
+            "t.theme",
+            "s.scf",
+        ] {
+            assert!(super::shortcut_like(Path::new(no)), "{no}");
+            assert!(!super::openable(Path::new(no)), "{no}");
+        }
+        for shown in ["a.exe", "b.zip", "c.html", "noext"] {
+            assert!(!super::shortcut_like(Path::new(shown)), "{shown}");
         }
     }
 }

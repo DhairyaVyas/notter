@@ -225,11 +225,21 @@ fn verify_with_key(
     }
 }
 
+/// The AI add-on's own search index (`<data>/addons/index`, see notter-mcp's
+/// config.rs) holds the text of every note it has seen. Deleted when the add-on
+/// is removed and when a note is locked (it would keep the note's old plain
+/// text); the add-on builds a new one the next time an AI app asks. Best
+/// effort: a file the running add-on holds open (Windows) goes at the next try.
+pub fn forget_index(data_dir: &std::path::Path) {
+    let _ = std::fs::remove_dir_all(data_dir.join("addons").join("index"));
+}
+
 pub fn remove(app: &AppHandle) -> Result<(), String> {
     for p in claude_desktop_configs() {
         set_server(&p, None)?;
     }
     let data_dir = app.state::<AppState>().data_dir.clone();
+    forget_index(&data_dir);
     let _ = std::fs::remove_file(version_path(&data_dir));
     match std::fs::remove_file(mcp_path(&data_dir)) {
         Ok(()) => Ok(()),
