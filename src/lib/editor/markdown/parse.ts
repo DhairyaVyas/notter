@@ -5,6 +5,7 @@
 // schema. See serialize.ts for the opposite direction and the format rules.
 
 import { Marked, type Token, type TokenizerExtension, type Tokens } from 'marked'
+import { linearEmphasis } from './emphasis'
 import type { Mark, Node as PMNode, NodeType, Schema } from '@tiptap/pm/model'
 import { decodeEntities } from './entities'
 import {
@@ -12,10 +13,10 @@ import {
   COLUMN_BREAK,
   COLUMNS_CLOSE,
   COLUMNS_OPEN,
-  MARK_STYLE_TAG,
+  highlightValue,
   MAX_COLUMNS,
   MIN_COLUMNS,
-  SPAN_COLOR_TAG,
+  textColorValue,
 } from './formats'
 import { blockFormulaExtension, charBefore, inlineFormulaExtension, startWithin } from '../formula-scan'
 import { splitImageSize } from './imagesize'
@@ -88,6 +89,7 @@ function highlightEnd(src: string): number {
 const lexer = new Marked({ gfm: true, breaks: false, pedantic: false, silent: true, extensions: [highlightSyntax] })
 // LaTeX formulas ("$x^2$", "$$" blocks) are kept exactly as written (no escapes or emphasis inside).
 lexer.use({ extensions: [blockFormulaExtension, inlineFormulaExtension] })
+lexer.use(linearEmphasis)
 
 /** The paragraph text that stands for an empty paragraph (an empty line in the editor). */
 export const EMPTY_PARAGRAPH = '&nbsp;'
@@ -501,8 +503,8 @@ class Converter {
   private colourMark(raw: string): { mark: Mark; tag: string } | null {
     const { highlight, textColor } = this.schema.marks
     if (highlight && /^<mark\s*>$/i.test(raw)) return { mark: highlight.create({ tag: null }), tag: 'mark' }
-    if (highlight && MARK_STYLE_TAG.test(raw)) return { mark: highlight.create({ tag: raw }), tag: 'mark' }
-    if (textColor && SPAN_COLOR_TAG.test(raw)) return { mark: textColor.create({ tag: raw }), tag: 'span' }
+    if (highlight && highlightValue(raw)) return { mark: highlight.create({ tag: raw }), tag: 'mark' }
+    if (textColor && textColorValue(raw)) return { mark: textColor.create({ tag: raw }), tag: 'span' }
     return null
   }
 }

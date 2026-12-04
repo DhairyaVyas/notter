@@ -62,6 +62,14 @@ describe('sketch SVG files', () => {
     expect(svgToSketch(svg.replace('{"v"', '{v'))).toBeNull()
   })
 
+  it('read a crafted picture quickly', () => {
+    const svg = '<svg>' + '<metadata '.repeat(100_000) + '</svg>'
+    const start = performance.now()
+    expect(svgToSketch(svg)).toBeNull()
+    expect(svgToSketch(svg + 'id="notter-sketch">{}</metadata>')).toBeNull()
+    expect(performance.now() - start).toBeLessThan(500)
+  })
+
   it('escape the data so the file stays valid XML', () => {
     const svg = sketchToSvg(sample)
     const meta = /<metadata[^>]*>([\s\S]*?)<\/metadata>/.exec(svg)![1]

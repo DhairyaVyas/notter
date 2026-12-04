@@ -29,7 +29,8 @@ export const MIN_COLUMNS = 2
 export const MAX_COLUMNS = 3
 
 /** "[!NOTE]", "[!tip]-", "[!warning]+ Title": type, fold sign, title. */
-export const CALLOUT_MARKER = /^\[!([A-Za-z][\w-]*)\]([-+]?)(?:[ \t]+(.*?))?[ \t]*$/
+// (The title ends at its last non-space: ".*?" before "[ \t]*$" was quadratic on a long run of spaces.)
+export const CALLOUT_MARKER = /^\[!([A-Za-z][\w-]*)\]([-+]?)(?:[ \t]+(.*\S))?[ \t]*$/
 
 /** The five GitHub alert types. */
 export type CalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution'
@@ -102,10 +103,15 @@ export const TEXT_COLORS: readonly ColorChoice[] = [
   { key: 'gray', label: 'Grey', value: '#8B8D98' },
 ]
 
-/** `<mark style="background: X;">` (any spacing, optional ";", "background-color" too). */
-export const MARK_STYLE_TAG = /^<mark\s+style\s*=\s*"\s*background(?:-color)?\s*:\s*([^;"<>]+?)\s*;?\s*"\s*>$/i
+/**
+ * `<mark style="background: X;">` (any spacing, optional ";", "background-color"
+ * too). The colour is the first group, trimmed (see highlightValue). Each space
+ * can be matched one way only: the earlier `\s*([^;"<>]+?)\s*;?\s*` was cubic on
+ * a long run of spaces (a 2 KB note froze the app for seconds).
+ */
+export const MARK_STYLE_TAG = /^<mark\s+style\s*=\s*"\s*background(?:-color)?\s*:([^;"<>]*)(?:;\s*)?"\s*>$/i
 /** `<span style="color: X;">`. */
-export const SPAN_COLOR_TAG = /^<span\s+style\s*=\s*"\s*color\s*:\s*([^;"<>]+?)\s*;?\s*"\s*>$/i
+export const SPAN_COLOR_TAG = /^<span\s+style\s*=\s*"\s*color\s*:([^;"<>]*)(?:;\s*)?"\s*>$/i
 
 export const highlightTag = (value: string) => `<mark style="background: ${value};">`
 export const textColorTag = (value: string) => `<span style="color: ${value};">`
@@ -119,11 +125,11 @@ export function colorKey(choices: readonly ColorChoice[], value: string | null |
 
 /** The colour inside a highlight tag (null for the default "==" highlight). */
 export function highlightValue(tag: string | null | undefined): string | null {
-  return tag ? (MARK_STYLE_TAG.exec(tag)?.[1] ?? null) : null
+  return tag ? MARK_STYLE_TAG.exec(tag)?.[1]?.trim() || null : null
 }
 
 export function textColorValue(tag: string | null | undefined): string | null {
-  return tag ? (SPAN_COLOR_TAG.exec(tag)?.[1] ?? null) : null
+  return tag ? SPAN_COLOR_TAG.exec(tag)?.[1]?.trim() || null : null
 }
 
 /** A colour value that is safe to put in a style attribute. */

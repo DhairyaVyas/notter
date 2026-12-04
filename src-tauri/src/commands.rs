@@ -987,8 +987,8 @@ const OPENABLE: &[&str] = &[
     // documents
     "pdf", "txt", "md", "markdown", "rtf", "csv", "tsv", "doc", "docx", "xls", "xlsx", "ppt",
     "pptx", "odt", "ods", "odp", "pages", "numbers", "key", "epub", "ics", "vcf",
-    // pictures
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", "svg",
+    // pictures (not .svg: it usually opens in a web browser, where script in it runs)
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif",
     // audio
     "mp3", "m4a", "wav", "ogg", "oga", "opus", "flac", "aac", "aif", "aiff", // video
     "mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv",
@@ -1370,6 +1370,7 @@ mod tests {
             "n.sh",
             "o.html",
             "p.docm",
+            "q.svg",
             "noext",
         ] {
             assert!(!super::openable(Path::new(no)), "{no}");

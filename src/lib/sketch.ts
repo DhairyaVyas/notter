@@ -221,13 +221,28 @@ export function sketchToSvg(sketch: Sketch): string {
 const isColor = (c: unknown): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)
 const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
 
+/**
+ * The text of `<metadata id="notter-sketch">…</metadata>`, found with indexOf: a
+ * pattern with `[^>]*` around the id was quadratic on a picture full of
+ * "<metadata " (any synced .svg is read when it's double-clicked).
+ */
+function sketchMetadata(svg: string): string | null {
+  const id = svg.indexOf('id="notter-sketch"')
+  if (id < 0) return null
+  const open = svg.lastIndexOf('<metadata', id)
+  if (open < 0 || !/[\s]/.test(svg[open + 9] ?? '') || svg.slice(open, id).includes('>')) return null
+  const start = svg.indexOf('>', id)
+  const end = start < 0 ? -1 : svg.indexOf('</metadata>', start)
+  return end < 0 ? null : svg.slice(start + 1, end)
+}
+
 /** The strokes saved in a sketch's SVG, or null if it wasn't drawn in Notter (or is damaged). */
 export function svgToSketch(svg: string): Sketch | null {
-  const m = /<metadata\b[^>]*\bid="notter-sketch"[^>]*>([\s\S]*?)<\/metadata>/.exec(svg)
-  if (!m) return null
+  const body = sketchMetadata(svg)
+  if (body === null) return null
   let data: unknown
   try {
-    data = JSON.parse(unescapeXml(m[1].trim()))
+    data = JSON.parse(unescapeXml(body.trim()))
   } catch {
     return null
   }

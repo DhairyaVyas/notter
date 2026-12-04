@@ -2,10 +2,11 @@
 // pictures keep their size, and ==highlights== become <mark> as in the editor.
 
 import { Marked, type Tokens } from 'marked'
+import { linearEmphasis } from './emphasis'
 import { sizedImages } from './imagesize'
 import { highlightSyntax } from './parse'
 
-export const htmlMarked = new Marked(sizedImages, {
+export const htmlMarked = new Marked(sizedImages, linearEmphasis, {
   extensions: [
     {
       ...highlightSyntax,
