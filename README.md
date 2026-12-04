@@ -97,6 +97,9 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Undo and Redo buttons on phones (right end of the formatting bar) | 0.6.1 | — (on the toolbar already) | — | — | ✅ |
 | Move a folder into another folder from its menu (**Move to…**), not only by dragging | 0.6.1 | ✅ | ✅ | ✅ | ✅ |
 | A new version is offered when Notter starts (**Update Now** on computers, **Download** on phones) | 0.6.1 | ✅ | ✅ | ✅ (AppImage) | ✅ |
+| Hide a folder's notes from All Notes (folder menu → **Hide from All Notes**; synced) | 0.6.2 | ✅ | ✅ | ✅ | ✅ |
+| Simpler formatting bar: the list types behind one button, tables / links / pictures / files / sketches behind **+** (Settings → Editor → Formatting bar → **Every button** brings the old bar back) | 0.6.2 | ✅ | ✅ | ✅ | ✅ |
+| Security fixes from a fourth review: crafted notes can't freeze Notter, updates must be signed for their version, Android Share can't be tricked into copying a locked note, and more (see the release notes) | 0.6.2 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -185,6 +188,13 @@ Download the file for your system from the **Releases** page of this repository.
   computer you can also drag notes onto folders to move them, or drag a folder onto another folder. Folder
   colours are saved with your notes (in a hidden `.notter` folder inside the notes folder), so they sync to your
   other devices.
+- **Hide a folder from All Notes:** right-click it (phone: press and hold) → **Hide from All Notes**. Its notes,
+  and its subfolders' notes, stay in the folder and in search, but All Notes (and the phone widgets' Pinned and
+  Recent lists) leave them out; the number next to "All Notes" shows how many are hidden. **Show in All Notes**
+  undoes it. Like colours, this syncs to your other devices.
+- **The formatting bar** is simple by default: point at the list button for bulleted, dashed and numbered lists
+  (a click makes a checklist), and at **+** for a table, link, picture, file (PDF, …) or sketch. On a phone, tap
+  them. Settings → Editor → **Formatting bar** → **Every button** shows every button instead.
 - **Pin, duplicate, move or share** a note from its ••• menu or by right-clicking it; pinned notes stay on top.
   **Share** copies the note (as text or Markdown), saves it as a file (.md, .txt, web page), prints it or saves
   it as a PDF; on Android it opens the share sheet. **Print or Save as PDF…** works on Android too (since 0.6.1):
