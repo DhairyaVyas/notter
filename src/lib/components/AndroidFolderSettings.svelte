@@ -62,7 +62,7 @@
       <p class="where">Inside Notter (only Notter can see them)</p>
     {:else}
       <div class="path" title={place.folder}>{shortPath(place.folder)}</div>
-      <p class="muted">Other apps on this phone can see and edit these notes.</p>
+      <p class="muted">Other apps on this phone can see and edit these notes, and any app can add files here.</p>
       {#if !place.access}
         <p class="error" role="alert">
           Notter can't read this folder any more: Android's "All files access" for Notter was turned off. Allow it
@@ -78,6 +78,7 @@
         <p>Your notes move to <b>{shortPath(place.visibleFolder)}</b>:</p>
         <ul>
           <li>Other apps on this phone (file managers, Markor, Obsidian) can see and edit them there.</li>
+          <li>Any app can add files there, even without asking. Notter treats them like your notes (and syncs them).</li>
           <li>Locked notes stay encrypted.</li>
           <li>
             Android's own phone backup only includes notes kept inside Notter. Use Sync or Back Up All Notes to keep

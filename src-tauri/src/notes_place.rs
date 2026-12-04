@@ -6,6 +6,9 @@
 //! * A visible folder, Documents/Notter: file managers and other apps (Markor,
 //!   Obsidian, …) can open and edit the notes. That needs Android's "All files
 //!   access" for Notter (Android 11 and newer). Locked notes stay encrypted.
+//!   Any app may add files there (Android lets it). A `.nomedia` file keeps
+//!   the notes' pictures out of Gallery and away from apps that may only see
+//!   the phone's photos and media.
 //!
 //! Moving the notes never puts them at risk: everything is copied into a
 //! hidden folder next to the new place and compared with the original, byte
@@ -118,7 +121,13 @@ pub fn startup_folder(app: &AppHandle, state: &AppState) -> Option<PathBuf> {
                 log::warn!("not opening the notes folder ({why}): see Settings");
                 None
             }
-            None => Some(visible_folder(&settings).unwrap_or(inside)),
+            None => Some(match visible_folder(&settings) {
+                Some(visible) => {
+                    keep_media_private(&visible);
+                    visible
+                }
+                None => inside,
+            }),
         }
     }
     #[cfg(not(target_os = "android"))]
@@ -138,7 +147,43 @@ pub fn job_folder(data_dir: &Path, settings: &Settings, access: bool) -> Option<
     if problem(settings, access, |p| p.is_dir()).is_some() {
         return None;
     }
-    Some(visible_folder(settings).unwrap_or_else(|| data_dir.join("notes")))
+    Some(match visible_folder(settings) {
+        Some(visible) => {
+            keep_media_private(&visible);
+            visible
+        }
+        None => data_dir.join("notes"),
+    })
+}
+
+/// The file that tells Android a folder has no photos, videos or music: its
+/// pictures stay out of Gallery and Photos, and apps that may see only the
+/// phone's media can't read them. Notter skips it like any hidden file, and
+/// sync leaves it out.
+const NO_MEDIA: &str = ".nomedia";
+
+/// Makes sure the visible notes folder `dir` has its `.nomedia` (it may have
+/// been deleted with a file manager). Best effort.
+fn keep_media_private(dir: &Path) {
+    if let Err(e) = add_no_media(dir) {
+        log::warn!(
+            "couldn't keep the pictures in {} out of Gallery: {e}",
+            dir.display()
+        );
+    }
+}
+
+/// Adds an empty `.nomedia` to `dir` unless one is there.
+fn add_no_media(dir: &Path) -> io::Result<()> {
+    let file = dir.join(NO_MEDIA);
+    if fs::symlink_metadata(&file).is_ok() {
+        return Ok(());
+    }
+    match File::options().write(true).create_new(true).open(&file) {
+        Ok(f) => f.sync_all(),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 /// When no notes folder is open and none was picked (first start, or Android
@@ -340,7 +385,9 @@ fn staging_for(to: &Path) -> Option<PathBuf> {
 /// into a hidden folder next to `to` first, checked against `from` byte for
 /// byte, and only then given its name. `from` stays as it is. On any problem
 /// `to` stays as it was (a leftover hidden folder is removed by the next try).
-fn relocate(from: &Path, to: &Path) -> Result<Copied, String> {
+/// `no_media` (a visible folder): the copy gets its `.nomedia` before it's
+/// given its name, so its pictures never show in Gallery.
+fn relocate(from: &Path, to: &Path, no_media: bool) -> Result<Copied, String> {
     if !from.is_dir() {
         return Err(format!(
             "Your notes folder isn't there ({}).",
@@ -370,6 +417,9 @@ fn relocate(from: &Path, to: &Path) -> Result<Copied, String> {
         let copied =
             copy_tree(from, &staging).map_err(|e| format!("Couldn't copy your notes: {e}"))?;
         verify_tree(from, &staging)?;
+        if no_media {
+            add_no_media(&staging).map_err(|e| format!("Couldn't copy your notes: {e}"))?;
+        }
         if to.exists() {
             fs::remove_dir(to).map_err(|e| format!("Couldn't use {}: {e}", to.display()))?;
         }
@@ -573,8 +623,12 @@ mod android {
         // copy, only the switch.
         let copy = from.is_dir();
         if copy {
-            let copied = relocate(from, to)?;
+            let copied = relocate(from, to, visible)?;
             log::info!("copied {} files ({} bytes)", copied.files, copied.bytes);
+            if !visible {
+                // Only the visible folder needs it.
+                let _ = std::fs::remove_file(to.join(NO_MEDIA));
+            }
             let history = state.data_dir.join("history");
             if let Err(e) = notter_core::HistoryStore::copy_for_moved_folder(&history, from, to) {
                 log::warn!("version history didn't come along: {e}");
@@ -582,6 +636,9 @@ mod android {
             crate::state::prepare_index(&state.data_dir, to);
         } else {
             std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+            if visible {
+                keep_media_private(to);
+            }
         }
         // The switch: from here on the notes are at `to`.
         let mut settings = state.settings();
@@ -638,7 +695,7 @@ mod tests {
         let tmp = tempdir();
         let (from, to) = (tmp.join("notes"), tmp.join("Documents/Notter"));
         tree(&from);
-        let copied = relocate(&from, &to).unwrap();
+        let copied = relocate(&from, &to, false).unwrap();
         assert_eq!(copied.files, 5);
         assert_eq!(listing(&from).unwrap(), listing(&to).unwrap());
         assert!(to.join("Empty folder").is_dir());
@@ -657,19 +714,42 @@ mod tests {
     }
 
     #[test]
+    fn the_visible_folder_keeps_its_pictures_out_of_gallery() {
+        let tmp = tempdir();
+        let (from, to) = (tmp.join("notes"), tmp.join("Documents/Notter"));
+        tree(&from);
+        relocate(&from, &to, true).unwrap();
+        assert_eq!(fs::read(to.join(".nomedia")).unwrap(), b"");
+        assert!(!from.join(".nomedia").exists());
+        // Already there: left as it is (and put back if it's gone).
+        add_no_media(&to).unwrap();
+        fs::remove_file(to.join(".nomedia")).unwrap();
+        keep_media_private(&to);
+        assert!(to.join(".nomedia").is_file());
+        // Notter itself sees neither a note nor a picture in it.
+        let mut lib = notter_core::Library::open_in_memory(&to).unwrap();
+        lib.rescan().unwrap();
+        let mut paths: Vec<_> = lib.list().into_iter().map(|m| m.path).collect();
+        paths.sort();
+        assert_eq!(paths, [".trash/Old.md", "Plan.md", "Work/Deep/Note.md"]);
+        assert_eq!(lib.list_attachments().unwrap(), ["photo.png"]);
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
     fn a_folder_with_files_is_never_mixed_into() {
         let tmp = tempdir();
         let (from, to) = (tmp.join("notes"), tmp.join("Notter"));
         tree(&from);
         fs::create_dir_all(&to).unwrap();
         fs::write(to.join("mine.txt"), b"keep").unwrap();
-        let e = relocate(&from, &to).unwrap_err();
+        let e = relocate(&from, &to, false).unwrap_err();
         assert!(e.contains("already a folder"), "{e}");
         assert_eq!(fs::read(to.join("mine.txt")).unwrap(), b"keep");
         assert_eq!(fs::read_dir(&to).unwrap().count(), 1);
         // An empty folder is fine.
         fs::remove_file(to.join("mine.txt")).unwrap();
-        relocate(&from, &to).unwrap();
+        relocate(&from, &to, false).unwrap();
         let _ = fs::remove_dir_all(tmp);
     }
 
@@ -681,7 +761,7 @@ mod tests {
         // A half copy from before (Notter was stopped while copying).
         fs::create_dir_all(tmp.join(".Notter-moving/Work")).unwrap();
         fs::write(tmp.join(".Notter-moving/Plan.md"), b"half").unwrap();
-        relocate(&from, &to).unwrap();
+        relocate(&from, &to, false).unwrap();
         assert_eq!(
             fs::read(to.join("Plan.md")).unwrap(),
             fs::read(from.join("Plan.md")).unwrap()
@@ -717,7 +797,7 @@ mod tests {
         fs::create_dir_all(tmp.join("secret")).unwrap();
         fs::write(tmp.join("secret/key"), b"x").unwrap();
         std::os::unix::fs::symlink(tmp.join("secret"), from.join("link")).unwrap();
-        relocate(&from, &to).unwrap();
+        relocate(&from, &to, false).unwrap();
         assert!(!to.join("link").exists());
         let _ = fs::remove_dir_all(tmp);
     }

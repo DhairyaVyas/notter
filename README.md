@@ -425,13 +425,14 @@ terminal. Claude can then search and read your notes (and, if you allow it, crea
 - **Android:** inside Notter, where only Notter can see them. Use **Settings → General → Back Up All Notes…**
   to save or share a copy. To open and edit them with other apps too (file managers, Markor, Obsidian), use
   **Settings → General → Notes folder → Move to a Visible Folder…** (Android 11 or newer): Notter asks for
-  "All files access" and moves them to `Documents/Notter`. Locked notes stay encrypted there. Notes in the
-  visible folder aren't in the phone's own backup, so use sync or **Back Up All Notes**. **Move Back Inside
-  Notter…** brings them back. A `Documents/Notter` that already has files in it isn't used. If you turn
-  "All files access" off later, Notter tells you when it opens and offers to allow it again or to move the
-  notes back inside. The phone's own backup (Google backup, copying to a new phone) takes along only the
-  notes (locked ones stay encrypted), and Google backup only when it's end-to-end encrypted (the phone has a
-  screen lock). Settings, sync passwords, the locked-notes password check and version history stay on the old
+  "All files access" and moves them to `Documents/Notter`. Locked notes stay encrypted there. Any app can add
+  files to that folder (Notter treats them like your notes), and a `.nomedia` file keeps the notes' pictures out
+  of Gallery. Notes in the visible folder aren't in the phone's own backup, so use sync or **Back Up All
+  Notes**. **Move Back Inside Notter…** brings them back. A `Documents/Notter` that already has files in it
+  isn't used. If you turn "All files access" off later, Notter tells you when it opens and offers to allow it
+  again or to move the notes back inside. The phone's own backup (Google backup, copying to a new phone) takes
+  along only the notes (locked ones stay encrypted), and Google backup only when it's end-to-end encrypted (the
+  phone has a screen lock). Settings, sync passwords, the locked-notes password check and version history stay on the old
   phone: after a restore, set up sync again, and enter the locked-notes password once (the hint isn't kept).
 
 Each note looks like this on disk. Only the few lines at the top are added by the app:
