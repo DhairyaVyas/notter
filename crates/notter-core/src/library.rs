@@ -225,6 +225,19 @@ pub fn clean_folder(path: &str) -> String {
         .join("/")
 }
 
+/// A folder path for a per-folder setting (colour, hidden), or a plain error.
+fn folder_setting_path(path: &str) -> Result<String> {
+    folder_colors::clean_path(path).ok_or_else(|| {
+        if !path.is_empty() && clean_folder(path) == path {
+            Error::Invalid(
+                "This folder's path is too long for that. Use a shorter folder name.".into(),
+            )
+        } else {
+            Error::Invalid(format!("\"{path}\" isn't a folder"))
+        }
+    })
+}
+
 /// Whether `id` can be a note id: 1 to 64 letters, digits, `-` or `_`. Ids
 /// become file and storage names (`.notter/e/<id>` with encrypted sync), so
 /// anything else (`..`, slashes, control characters, a huge id) gets a new one.
@@ -1606,8 +1619,7 @@ impl Library {
 
     /// Sets one folder's icon colour (`#rrggbb`), or removes it (`None`).
     pub fn set_folder_color(&mut self, path: &str, color: Option<&str>) -> Result<()> {
-        let path = folder_colors::clean_path(path)
-            .ok_or_else(|| Error::Invalid(format!("\"{path}\" isn't a folder")))?;
+        let path = folder_setting_path(path)?;
         let mut colors = self.folder_colors();
         match color {
             None => {
@@ -1616,6 +1628,12 @@ impl Library {
             Some(c) => {
                 let c = folder_colors::clean_color(c)
                     .ok_or_else(|| Error::Invalid(format!("\"{c}\" isn't a colour")))?;
+                if !colors.contains_key(&path) && colors.len() >= folder_colors::MAX_ENTRIES {
+                    return Err(Error::Invalid(format!(
+                        "You can give at most {} folders a colour.",
+                        folder_colors::MAX_ENTRIES
+                    )));
+                }
                 colors.insert(path, c);
             }
         }
@@ -1650,9 +1668,14 @@ impl Library {
 
     /// Hides a folder's notes from All Notes, or shows them again.
     pub fn set_folder_hidden(&mut self, path: &str, hidden: bool) -> Result<()> {
-        let path = folder_colors::clean_path(path)
-            .ok_or_else(|| Error::Invalid(format!("\"{path}\" isn't a folder")))?;
+        let path = folder_setting_path(path)?;
         let mut list = self.hidden_folders();
+        if hidden && !list.contains(&path) && list.len() >= folder_colors::MAX_ENTRIES {
+            return Err(Error::Invalid(format!(
+                "You can hide at most {} folders.",
+                folder_colors::MAX_ENTRIES
+            )));
+        }
         let changed = if hidden {
             list.insert(path)
         } else {
