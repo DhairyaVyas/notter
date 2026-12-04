@@ -229,10 +229,19 @@ fn open_files_dir(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// Deletes the decrypted copies of locked files (a file an app still has
-/// open may stay until the next start, on Windows).
+/// open may stay until the next start, on Windows). Android: also the note
+/// and backup last handed to another app through the share sheet (they're
+/// made in the cache: `export_note`, `export_zip_share`), as a shared note
+/// may be a locked note's text. (An app that is reading one still finishes.)
 pub(crate) fn forget_open_files(app: &AppHandle) {
     if let Some(dir) = open_files_dir(app) {
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[cfg(target_os = "android")]
+    if let Ok(cache) = app.path().app_cache_dir() {
+        for shared in ["share", "backup"] {
+            let _ = std::fs::remove_dir_all(cache.join(shared));
+        }
     }
 }
 
@@ -548,7 +557,7 @@ pub async fn change_lock_password(
 
 /// Locks the session after 15 idle minutes even if the UI never calls in,
 /// and locks held conflict copies that sync brought while unlocked.
-/// Decrypted files left from the last run are deleted first.
+/// Decrypted and shared files left from the last run are deleted first.
 pub fn start(app: AppHandle) {
     forget_open_files(&app);
     tauri::async_runtime::spawn(async move {
