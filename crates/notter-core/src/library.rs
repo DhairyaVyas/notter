@@ -225,6 +225,16 @@ pub fn clean_folder(path: &str) -> String {
         .join("/")
 }
 
+/// Whether `id` can be a note id: 1 to 64 letters, digits, `-` or `_`. Ids
+/// become file and storage names (`.notter/e/<id>` with encrypted sync), so
+/// anything else (`..`, slashes, control characters, a huge id) gets a new one.
+pub(crate) fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// A short, stable hex hash of a string (e.g. to name a file after a path).
 pub fn short_hash(text: &str) -> String {
     blake3::hash(text.as_bytes()).to_hex()[..16].to_string()
@@ -944,7 +954,17 @@ impl Library {
         let mut rewrite = false;
 
         let id = match fm.id.clone() {
-            Some(id) if !claimed.contains(&id) => id,
+            Some(id) if valid_id(&id) && !claimed.contains(&id) => id,
+            // Not usable as an id: a new one made from it, so every device
+            // that sees this file picks the same one.
+            Some(bad)
+                if !valid_id(&bad) && !claimed.contains(&format!("x{}", short_hash(&bad))) =>
+            {
+                let id = format!("x{}", short_hash(&bad));
+                fm.id = Some(id.clone());
+                rewrite = true;
+                id
+            }
             _ => {
                 // Missing id, or a copy of another note's file: give it its own id.
                 let id = ulid::Ulid::generate().to_string();

@@ -1441,6 +1441,59 @@ async fn encrypted_round_trip_leaks_no_titles() {
     }
 }
 
+/// A note whose id the storage can't take as a name (from an older version,
+/// or another program) is left out; it doesn't stop the other notes syncing.
+#[tokio::test]
+async fn encrypted_sync_skips_a_note_id_the_storage_cant_take() {
+    let store = Arc::new(InMemory::new());
+    let pass = Some("correct horse battery");
+    let a = dev_with(BackendConfig::Memory(store.clone()), "Laptop", pass);
+    let b = dev_with(BackendConfig::Memory(store.clone()), "Phone", pass);
+    let good = a.create("", "# Good\n");
+    // Written past the scan (which would give it a new id).
+    a.l()
+        .write_raw("Bad.md", "---\nid: ..\n---\n# Bad\n")
+        .unwrap();
+    let r = a.sync().await;
+    assert!(r.skipped >= 1);
+    assert_eq!(r.left_out, vec!["Bad.md".to_string()]);
+    b.sync().await;
+    assert_eq!(b.titles(), vec!["Good"]);
+    assert_eq!(b.body(&good), "# Good\n");
+}
+
+/// Plain storage: a folder or attachment whose name has a control character
+/// (possible on Linux and macOS). The note goes into the cleaned folder name
+/// elsewhere, the attachment is left out, and nothing stops the sync.
+#[cfg(unix)]
+#[tokio::test]
+async fn names_with_control_characters_dont_stop_sync() {
+    let store = Arc::new(InMemory::new());
+    let (a, b) = (dev(&store, "Laptop"), dev(&store, "Phone"));
+    let root = a.dir.path().join("notes");
+    std::fs::create_dir_all(root.join("a\tb")).unwrap();
+    std::fs::write(root.join("a\tb/Plan.md"), "# Plan\n\nhello\n").unwrap();
+    std::fs::create_dir_all(root.join("_attachments")).unwrap();
+    std::fs::write(root.join("_attachments/x\u{1}y.png"), b"PNG").unwrap();
+    std::fs::write(root.join("_attachments/ok.png"), b"PNG").unwrap();
+    let r = a.sync().await;
+    assert_eq!(r.left_out, vec!["_attachments/x\u{1}y.png".to_string()]);
+    b.sync().await;
+    let plan = b.by_title("Plan");
+    assert_eq!(plan.path, "a b/Plan.md");
+    assert_eq!(
+        b.l().list_attachments().unwrap(),
+        vec!["ok.png".to_string()]
+    );
+    // Settled: nothing is sent again, and edits still go both ways.
+    assert_eq!(a.sync().await.uploaded, 0);
+    b.edit(&plan.id, "# Plan\n\nhello again\n");
+    b.sync().await;
+    a.sync().await;
+    assert_eq!(a.body(&plan.id), "# Plan\n\nhello again\n");
+    converge(&[&a, &b]).await;
+}
+
 #[tokio::test]
 async fn wrong_or_missing_passphrase_is_a_clear_error() {
     let store = Arc::new(InMemory::new());

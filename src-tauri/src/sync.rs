@@ -329,14 +329,24 @@ impl SyncManager {
         // background loop keeps running.)
         match engine.sync(&lib).await {
             Ok(report) => {
-                let message = if report.conflicts.is_empty() {
-                    None
-                } else {
-                    Some(format!(
+                let mut notes = Vec::new();
+                if !report.conflicts.is_empty() {
+                    notes.push(format!(
                         "Edited on two devices, both versions kept: {}",
                         report.conflicts.join(", ")
-                    ))
-                };
+                    ));
+                }
+                if !report.left_out.is_empty() {
+                    log::warn!(
+                        "not synced, names the storage can't take: {:?}",
+                        report.left_out
+                    );
+                    notes.push(format!(
+                        "Not synced because of an unusual character in the name (rename to sync): {}",
+                        report.left_out.join(", ")
+                    ));
+                }
+                let message = (!notes.is_empty()).then(|| notes.join(" "));
                 // Waiting for an answer isn't an error, and it doesn't make the
                 // loop sync any more often: it asks again on the next round.
                 let question = report.question.clone();

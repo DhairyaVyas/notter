@@ -202,6 +202,9 @@ pub struct SyncReport {
     /// Notes left for the next sync (edited during this one, or still being
     /// uploaded by another device).
     pub skipped: usize,
+    /// Notes and attachments left out because the sync storage can't take
+    /// their name (paths or titles; also counted in `skipped`).
+    pub left_out: Vec<String>,
     /// Set when this sync would have deleted many notes here: those deletions
     /// wait until the user answers ([`SyncEngine::answer_deletions`]).
     pub question: Option<DeleteQuestion>,
@@ -331,7 +334,18 @@ fn hint(dir: &str) -> String {
 }
 
 fn same_version(h1: &str, p1: &str, h2: &str, p2: &str) -> bool {
-    h1 == h2 && dir_of(p1) == dir_of(p2)
+    h1 == h2 && remote_dir(dir_of(p1)) == remote_dir(dir_of(p2))
+}
+
+/// The folder a note gets in the sync storage: its own, unless the storage
+/// can't take that name (a control character, possible on Linux and macOS);
+/// then the cleaned name, which is also what other devices make of it.
+fn remote_dir(dir: &str) -> std::borrow::Cow<'_, str> {
+    if dir.is_empty() || object_store::path::Path::parse(dir).is_ok() {
+        dir.into()
+    } else {
+        library::clean_folder(dir).into()
+    }
 }
 
 fn now_ms() -> i64 {
@@ -1594,7 +1608,11 @@ impl SyncEngine {
                 .sync_once(lib, &mut report, attempt == MAX_ATTEMPTS, &answers)
                 .await?
             {
-                for v in [&mut report.changes.changed, &mut report.changes.removed] {
+                for v in [
+                    &mut report.changes.changed,
+                    &mut report.changes.removed,
+                    &mut report.left_out,
+                ] {
                     v.sort();
                     v.dedup();
                 }
@@ -1745,7 +1763,7 @@ impl SyncEngine {
         };
         let unchanged_object = u.object_has.as_deref() == Some(hash.as_str());
         if let Some(c) = cipher {
-            let path = lock(alloc).claim(&u.id, &u.dir, &title, prev_path.as_deref());
+            let path = lock(alloc).claim(&u.id, &remote_dir(&u.dir), &title, prev_path.as_deref());
             if unchanged_object {
                 return Ok((entry(path), false));
             }
@@ -1758,7 +1776,7 @@ impl SyncEngine {
         }
         let bytes = u.text.as_bytes().to_vec();
         for _ in 0..120 {
-            let cand = lock(alloc).claim(&u.id, &u.dir, &title, prev_path.as_deref());
+            let cand = lock(alloc).claim(&u.id, &remote_dir(&u.dir), &title, prev_path.as_deref());
             if prev_path.as_deref() == Some(cand.as_str()) {
                 if unchanged_object {
                     return Ok((entry(cand), false));
@@ -1902,7 +1920,13 @@ impl SyncEngine {
                     l.is_some_and(|(_, lh)| *lh == r.hash) || b.is_some_and(|b| b.hash == r.hash);
                 let older = b.is_some_and(|b| vv_cmp(&r.vv, &b.vv) == VvOrd::Less);
                 if !known && !older {
-                    fetch_ids.push((id.clone(), r.clone()));
+                    // A name the storage can't take (from an older version, or
+                    // made up): not fetched, so this note is skipped below.
+                    if self.remote.valid_key(&self.note_key(id, &r.path)) {
+                        fetch_ids.push((id.clone(), r.clone()));
+                    } else {
+                        report.left_out.push(r.path.clone());
+                    }
                 }
             }
             if l.is_some() && !quiet {
@@ -1964,6 +1988,15 @@ impl SyncEngine {
         for id in &ids {
             if stale.contains(id) {
                 report.skipped += 1;
+                continue;
+            }
+            // An id the storage can't take as a name (encrypted sync names
+            // objects after it): left alone rather than stopping every sync.
+            if cipher.is_some() && !self.remote.valid_key(&self.note_key(id, "")) {
+                report.skipped += 1;
+                if let Some((p, _)) = locals.get(id) {
+                    report.left_out.push(p.clone());
+                }
                 continue;
             }
             let l = locals.get(id).map(|(p, h)| Loc {
@@ -2230,7 +2263,19 @@ impl SyncEngine {
             .as_ref()
             .map(|m| m.attachments.clone())
             .unwrap_or_default();
-        let downloads: Vec<String> = remote_atts.difference(&local_atts).cloned().collect();
+        // Names the storage can't take are left out (not fatal).
+        let (downloads, bad): (Vec<String>, Vec<String>) = remote_atts
+            .difference(&local_atts)
+            .cloned()
+            .partition(|n| self.remote.valid_key(&self.att_key(n)));
+        let uploads: Vec<String> = local_atts.difference(&remote_atts).cloned().collect();
+        let (uploads, bad_up): (Vec<String>, Vec<String>) = uploads
+            .into_iter()
+            .partition(|n| self.remote.valid_key(&self.att_key(n)));
+        for name in bad.into_iter().chain(bad_up) {
+            report.skipped += 1;
+            report.left_out.push(join(ATTACHMENTS_DIR, &name));
+        }
         let got: Vec<Result<Option<Download>>> = stream::iter(downloads)
             .map(|name| async move {
                 // Too big (over 200 MB) or gone: skipped, not fatal.
@@ -2270,7 +2315,6 @@ impl SyncEngine {
             // tables. Best effort (otherwise the next scan does it).
             let _ = lock(lib).index_arrived_tables();
         }
-        let uploads: Vec<String> = local_atts.difference(&remote_atts).cloned().collect();
         let att_dir = root.join(ATTACHMENTS_DIR);
         let att_dir = &att_dir;
         let sent: Vec<Result<Option<String>>> = stream::iter(uploads)
@@ -2502,7 +2546,8 @@ impl SyncEngine {
         if !st.pending_deletes.is_empty() {
             let mut done = Vec::new();
             for key in &st.pending_deletes {
-                if self.remote.delete(key).await.is_ok() {
+                // A name the storage can't take was never stored: nothing to delete.
+                if !self.remote.valid_key(key) || self.remote.delete(key).await.is_ok() {
                     done.push(key.clone());
                 }
             }
