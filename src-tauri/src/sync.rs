@@ -133,7 +133,18 @@ pub fn build_config(
 /// `url` unless it's plain `http://` to a server on the internet: that would send
 /// the password and the notes unprotected. Plain http is fine for a server on
 /// the user's own network (a NAS at 192.168.1.10, `nas.local`, this computer).
+/// A user name or password inside the address is refused too: it would show
+/// up in error messages and the log.
 fn secure_address(url: String) -> Result<String, String> {
+    let rest = url.trim().split_once("://").map_or(url.trim(), |(_, r)| r);
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or("");
+    let in_url = tauri::Url::parse(url.trim())
+        .is_ok_and(|u| !u.username().is_empty() || u.password().is_some());
+    if in_url || authority.contains('@') {
+        return Err(
+            "Put the user name and password in their own boxes, not in the address.".into(),
+        );
+    }
     let lower = url.trim_start().to_ascii_lowercase();
     if !lower.starts_with("http://") {
         return Ok(url);
@@ -606,6 +617,21 @@ mod tests {
         ] {
             assert!(secure_address(no.into()).is_err(), "{no}");
         }
+        // A user name or password in the address (it would end up in messages).
+        for no in [
+            "https://me:secret@dav.example.com/notes",
+            "https://me@dav.example.com/notes",
+            "http://me:secret@192.168.1.10/dav",
+            "me:secret@dav.example.com",
+        ] {
+            let e = secure_address(no.into()).unwrap_err();
+            assert!(e.contains("their own boxes"), "{no}: {e}");
+        }
+        // An @ further on is fine.
+        assert!(
+            secure_address("https://dav.example.com/remote.php/dav/files/me@example.com/".into())
+                .is_ok()
+        );
     }
 
     #[test]
