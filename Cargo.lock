@@ -2983,7 +2983,7 @@ dependencies = [
 
 [[package]]
 name = "notter"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "android-native-keyring-store",
  "apple-native-keyring-store",
@@ -3018,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "notter-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -3050,7 +3050,7 @@ dependencies = [
 
 [[package]]
 name = "notter-mcp"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "blake3",
  "chrono",
