@@ -320,6 +320,14 @@
 
   .toolbar.compact {
     justify-content: flex-start;
+    gap: 0;
+  }
+  /* Phones: the simple bar fits a 412-point-wide screen without scrolling. */
+  .toolbar.compact .icon-btn {
+    width: 36px;
+  }
+  .toolbar.compact .sep {
+    margin: 0 2px;
   }
 
   .text {
