@@ -56,16 +56,14 @@ object ShareInbox {
 
     /** The text of a shared file, or null if it can't be read, isn't text, is over 1 MB or takes too long. */
     fun readText(context: Context, uri: Uri): String? {
-        // Only files another app hands over (content://). A file:// address would be
-        // read with Notter's own access, so another app could make Notter copy its
-        // private files (settings, the password check) into a note that syncs.
-        if (uri.scheme != "content" || uri.authority == context.packageName + ".fileprovider") return null
-        val type = try { context.contentResolver.getType(uri) } catch (e: Exception) { null }
-        if (type != null && !type.startsWith("text/")) return null
+        if (!fromAnotherApp(context, uri)) return null
         val limit = 1024 * 1024
         val stream = AtomicReference<InputStream?>(null)
         val executor = Executors.newSingleThreadExecutor()
         val task = executor.submit<String?> {
+            // Asks the sender's app, so it counts towards the time limit too.
+            val type = try { context.contentResolver.getType(uri) } catch (e: Exception) { null }
+            if (type != null && !type.startsWith("text/")) return@submit null
             context.contentResolver.openInputStream(uri)?.use { input ->
                 stream.set(input)
                 val out = ByteArrayOutputStream()
@@ -89,5 +87,27 @@ object ShareInbox {
         } finally {
             executor.shutdownNow()
         }
+    }
+
+    /**
+     * Only files another app hands over: a content:// address served by an app
+     * that isn't Notter. Notter reads the file with its own access, so otherwise
+     * another app could make Notter copy files only Notter may read into a note
+     * that syncs: a file:// address (settings, the password check), or Notter's
+     * own FileProvider (a locked note just shared as a text file). The address
+     * is checked the way Android reads it: "content://0@<Notter's provider>/…"
+     * opens Notter's provider too (the part before "@" picks the phone's user),
+     * so such an address is refused, and the provider must be a real one.
+     */
+    private fun fromAnotherApp(context: Context, uri: Uri): Boolean {
+        if (uri.scheme != "content" || uri.userInfo != null) return false
+        val authority = uri.authority?.substringAfterLast('@')
+        if (authority.isNullOrEmpty()) return false
+        val provider = try {
+            context.packageManager.resolveContentProvider(authority, 0)
+        } catch (e: Exception) {
+            null
+        }
+        return provider != null && provider.packageName != context.packageName
     }
 }
