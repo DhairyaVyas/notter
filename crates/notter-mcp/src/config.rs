@@ -94,16 +94,85 @@ pub fn default_settings_path(exe_dir: &Path) -> PathBuf {
 pub struct Settings {
     pub notes_folder: Option<String>,
     pub ai_allow_edits: bool,
+    pub prefs: Prefs,
 }
 
-/// Reads `notesFolder` and `aiAllowEdits`; every other key is ignored, and a
-/// value of the wrong type counts as missing.
+/// How the user writes things in Notter (for the writing guide and the
+/// reminder tools).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Prefs {
+    /// For /today, /date ("D MMM YYYY"; tokens as in src/lib/editor/dateformat.ts).
+    pub date_format: String,
+    /// For /time ("HH:mm").
+    pub time_format: String,
+    /// Settings → Reminders: notifications on.
+    pub reminder_notifications: bool,
+    /// The user's own slash commands: (trigger, text).
+    pub snippets: Vec<(String, String)>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            date_format: "D MMM YYYY".into(),
+            time_format: "HH:mm".into(),
+            reminder_notifications: true,
+            snippets: Vec::new(),
+        }
+    }
+}
+
+/// Snippets taken (more than anyone has; keeps a strange file small).
+const MAX_SNIPPETS: usize = 200;
+const MAX_SNIPPET_TEXT: usize = 10_000;
+
+fn parse_prefs(v: &Value) -> Prefs {
+    let d = Prefs::default();
+    let format = |key: &str, default: String| {
+        v.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 100)
+            .map_or(default, String::from)
+    };
+    let snippets = v
+        .get("snippets")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|s| {
+                    let trigger = s.get("trigger")?.as_str()?.trim().trim_start_matches('/');
+                    let text = s.get("text")?.as_str()?;
+                    (!trigger.is_empty()
+                        && trigger.len() <= 64
+                        && !trigger.contains(char::is_whitespace)
+                        && text.len() <= MAX_SNIPPET_TEXT)
+                        .then(|| (trigger.to_string(), text.to_string()))
+                })
+                .take(MAX_SNIPPETS)
+                .collect()
+        })
+        .unwrap_or_default();
+    Prefs {
+        date_format: format("dateFormat", d.date_format),
+        time_format: format("timeFormat", d.time_format),
+        reminder_notifications: v
+            .get("reminderNotifications")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        snippets,
+    }
+}
+
+/// Reads `notesFolder`, `aiAllowEdits` and the writing preferences ([`Prefs`]);
+/// every other key is ignored, and a value of the wrong type counts as missing.
 pub fn parse_settings(text: &str) -> Result<Settings, String> {
     let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if !v.is_object() {
         return Err("expected a JSON object".into());
     }
     Ok(Settings {
+        prefs: parse_prefs(&v),
         notes_folder: v
             .get("notesFolder")
             .and_then(Value::as_str)
@@ -165,6 +234,8 @@ pub struct Current {
     /// The notes folder, or a message explaining why there is none.
     pub notes_dir: Result<PathBuf, String>,
     pub allow_edits: bool,
+    /// From Notter's settings (defaults with `--notes` alone).
+    pub prefs: Prefs,
 }
 
 impl Config {
@@ -209,6 +280,10 @@ impl Config {
     pub fn current(&self) -> Current {
         let settings = self.settings.as_deref().map(read_settings);
         let allow_edits = self.allow_edits || matches!(&settings, Some(Ok(s)) if s.ai_allow_edits);
+        let prefs = match &settings {
+            Some(Ok(s)) => s.prefs.clone(),
+            _ => Prefs::default(),
+        };
         let notes_dir = match (&self.notes, settings) {
             (Some(dir), _) => Ok(dir.clone()),
             (None, Some(Ok(s))) => s
@@ -229,6 +304,7 @@ impl Config {
         Current {
             notes_dir,
             allow_edits,
+            prefs,
         }
     }
 }
@@ -296,6 +372,18 @@ mod tests {
         assert!(s.ai_allow_edits);
         let s = parse_settings(r#"{"notesFolder":null,"aiAllowEdits":"yes"}"#).unwrap();
         assert_eq!(s, Settings::default());
+        let s = parse_settings(
+            r##"{"dateFormat":"dddd, D MMMM","timeFormat":" h:mm a ","reminderNotifications":false,
+               "snippets":[{"trigger":"/meeting","text":"Meeting {date}"},{"trigger":"two words","text":"x"},{"trigger":"sig"}]}"##,
+        )
+        .unwrap();
+        assert_eq!(s.prefs.date_format, "dddd, D MMMM");
+        assert_eq!(s.prefs.time_format, "h:mm a");
+        assert!(!s.prefs.reminder_notifications);
+        assert_eq!(
+            s.prefs.snippets,
+            vec![("meeting".to_string(), "Meeting {date}".to_string())]
+        );
         assert_eq!(
             parse_settings(r#"{"notesFolder":"  "}"#)
                 .unwrap()
@@ -343,7 +431,8 @@ mod tests {
             c.current(),
             Current {
                 notes_dir: Ok("/n".into()),
-                allow_edits: false
+                allow_edits: false,
+                prefs: Prefs::default(),
             }
         );
 
@@ -394,7 +483,8 @@ mod tests {
             c.current(),
             Current {
                 notes_dir: Ok(notes),
-                allow_edits: true
+                allow_edits: true,
+                prefs: Prefs::default(),
             }
         );
     }

@@ -99,6 +99,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | A new version is offered when Notter starts (**Update Now** on computers, **Download** on phones) | 0.6.1 | ✅ | ✅ | ✅ (AppImage) | ✅ |
 | Hide a folder's notes from All Notes (folder menu → **Hide from All Notes**; synced) | 0.6.2 | ✅ | ✅ | ✅ | ✅ |
 | Simpler formatting bar: the list types behind one button, tables / links / pictures / files / sketches behind **+** (Settings → Editor → Formatting bar → **Every button** brings the old bar back) | 0.6.2 | ✅ | ✅ | ✅ | ✅ |
+| Claude (AI add-on) sets real reminders and countdowns (date pills that notify), knows every **/** command's format, lists reminders, moves and pins notes | 0.6.2 | ✅ | ✅ | ✅ | — |
 | Security fixes from a fourth review: crafted notes can't freeze Notter, updates must be signed for their version, Android Share can't be tricked into copying a locked note, and more (see the release notes) | 0.6.2 | ✅ | ✅ | ✅ | ✅ |
 
 ---
@@ -428,6 +429,13 @@ notes; they lock again after 15 minutes or when you close the window (or with th
 for this version of Notter), then
 **Connect to Claude** sets up the Claude desktop app. For Claude Code, copy the command shown there into a
 terminal. Claude can then search and read your notes (and, if you allow it, create and edit them, never delete).
+
+Since 0.6.2 Claude knows how Notter writes everything in the **/** menu (callouts, columns, colours, note links,
+formulas, diagrams, your date format and your snippets), and it has tools to **set reminders and countdowns**
+(they appear as date pills and the reminders notify you), list your reminders, and move and pin notes. Ask it, for
+example, "remind me tomorrow at noon to review the CPO note" or "turn the date in that line into a real reminder".
+After updating Notter, open **Settings → AI** and click **Update** so Claude gets the new add-on (quit Claude first
+on Windows).
 
 ### Where your notes are
 - **Desktop:** the folder you chose on first start (default: `Documents/Notter`).

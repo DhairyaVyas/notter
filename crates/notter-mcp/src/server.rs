@@ -40,11 +40,16 @@ const SETTINGS_POLL: Duration = Duration::from_secs(2);
 const INSTRUCTIONS: &str = "Notter is the user's notes app. Each note is a Markdown file; notes are \
 organised in folders (subfolders are written as paths like \"Work/Meetings\"), and the first line \
 of a note is its title. Use search_notes to find notes about something, list_notes and \
-list_folders to browse, and read_note to get a note's full text. Results include each note's id: \
-pass it to read_note and the editing tools. The editing tools (create_note, append_to_note, \
-edit_note) are only available when the user has allowed AI edits in Notter; always read a note \
-before editing it. Notes marked (locked) are password-protected and can't be read or changed \
-here. Notes can't be deleted from here.";
+list_folders to browse, read_note to get a note's full text, and list_reminders for what's coming \
+up. Results include each note's id: pass it to read_note and the editing tools. The editing tools \
+(create_note, append_to_note, edit_note, set_reminder, add_countdown, move_note, pin_note) are only \
+available when the user has allowed AI edits in Notter; always read a note before editing it. \
+Anything the user can add by typing \"/\" in a note can be written in its Markdown: call \
+notter_guide once to learn the exact forms (callouts, columns, colours, dates in the user's format, \
+formulas, diagrams, the user's snippets). Reminders and countdowns: always use set_reminder or \
+add_countdown, never a date in words, so Notter shows them as date pills and notifies on time. \
+Notes marked (locked) are password-protected and can't be read or changed here. Notes can't be \
+deleted from here.";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Era {

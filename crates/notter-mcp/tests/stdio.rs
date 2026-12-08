@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use chrono::Datelike;
 use serde_json::{Value, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_notter-mcp");
@@ -290,15 +291,28 @@ fn id_of(text: &str, title: &str) -> String {
     rest[id_at..id_at + 26].to_string()
 }
 
-const READ_TOOLS: [&str; 4] = ["search_notes", "list_notes", "list_folders", "read_note"];
-const ALL_TOOLS: [&str; 7] = [
+const READ_TOOLS: [&str; 6] = [
     "search_notes",
     "list_notes",
     "list_folders",
     "read_note",
+    "list_reminders",
+    "notter_guide",
+];
+const ALL_TOOLS: [&str; 13] = [
+    "search_notes",
+    "list_notes",
+    "list_folders",
+    "read_note",
+    "list_reminders",
+    "notter_guide",
     "create_note",
     "append_to_note",
     "edit_note",
+    "set_reminder",
+    "add_countdown",
+    "move_note",
+    "pin_note",
 ];
 
 // ---------------------------------------------------------------------------
@@ -443,7 +457,10 @@ fn modern_stateless_requests() {
 
     let r = mcp.request("tools/list", json!({ "_meta": meta("2026-07-28") }));
     assert_eq!(r["result"]["resultType"], "complete");
-    assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        r["result"]["tools"].as_array().unwrap().len(),
+        READ_TOOLS.len()
+    );
     assert!(r["result"]["ttlMs"].is_u64());
 
     let r = mcp.request(
@@ -645,6 +662,95 @@ fn changes_on_disk_are_seen_without_restarting() {
     assert!(
         mcp.ok("search_notes", json!({ "query": "kayak" }))
             .contains("Lake weekend")
+    );
+}
+
+#[test]
+fn reminders_countdowns_moving_pinning_and_the_guide() {
+    let f = Fixture::new();
+    f.write(
+        "Work/CPO.md",
+        "# CPO\n\n- [ ] Reminder: review the sections by Wed Dec 9, 12:00 pm\n\nOnboarding:\n\n- [ ] Meet with Zala\n",
+    );
+    let mut mcp = f.start(&["--allow-edits"]);
+    let next_year = chrono::Local::now().year() + 1;
+
+    // A date written in words becomes a real reminder (a pill in Notter).
+    let text = mcp.ok(
+        "set_reminder",
+        json!({ "note": "CPO", "when": format!("{next_year}-12-09 12:00"), "line": "Reminder: review the sections", "remove": "Wed Dec 9, 12:00 pm" }),
+    );
+    assert!(
+        text.contains("Set a reminder") && text.contains("date pill"),
+        "{text}"
+    );
+    let file = f.read("Work/CPO.md");
+    assert!(
+        file.contains(&format!(
+            "- [ ] Reminder: review the sections by ⏰ {next_year}-12-09 12:00\n"
+        )),
+        "{file}"
+    );
+    // A new checklist line under the title.
+    mcp.ok(
+        "set_reminder",
+        json!({ "note": "CPO", "when": format!("{next_year}-01-05"), "text": "Plan the offsite", "position": "top" }),
+    );
+    assert!(
+        f.read("Work/CPO.md").contains(&format!(
+            "# CPO\n\n- [ ] Plan the offsite ⏰ {next_year}-01-05\n\n- [ ] Reminder:"
+        )),
+        "{}",
+        f.read("Work/CPO.md")
+    );
+    let list = mcp.ok("list_reminders", json!({}));
+    assert!(
+        list.contains("Plan the offsite") && list.contains("Reminder: review the sections by"),
+        "{list}"
+    );
+    assert!(
+        list.find("Plan the offsite") < list.find("review the sections"),
+        "soonest first: {list}"
+    );
+
+    // The past and words are refused with a way out.
+    let e = mcp.err(
+        "set_reminder",
+        json!({ "note": "CPO", "when": "2020-01-01 09:00", "text": "Too late" }),
+    );
+    assert!(e.contains("already passed"), "{e}");
+    let e = mcp.err(
+        "set_reminder",
+        json!({ "note": "CPO", "when": "Wed Dec 9, 12:00 pm", "text": "x" }),
+    );
+    assert!(e.contains("2026-12-09 14:30"), "{e}");
+
+    let text = mcp.ok(
+        "add_countdown",
+        json!({ "note": "CPO", "date": format!("{next_year}-12-25"), "text": "Christmas" }),
+    );
+    assert!(text.contains("Added a countdown"), "{text}");
+    assert!(
+        f.read("Work/CPO.md")
+            .ends_with(&format!("Christmas ⏳ {next_year}-12-25\n"))
+    );
+
+    let text = mcp.ok(
+        "move_note",
+        json!({ "note": "CPO", "folder": "Archive/2026" }),
+    );
+    assert!(text.contains("folder: Archive/2026"), "{text}");
+    assert!(f.notes().join("Archive/2026/CPO.md").is_file());
+    let text = mcp.ok("pin_note", json!({ "note": "CPO" }));
+    assert!(text.starts_with("Pinned"), "{text}");
+    assert!(f.read("Archive/2026/CPO.md").contains("pinned: true"));
+
+    let guide = mcp.ok("notter_guide", json!({}));
+    assert!(
+        guide.contains("/countdown")
+            && guide.contains("> [!NOTE]")
+            && guide.contains("<!-- column -->"),
+        "{guide}"
     );
 }
 
@@ -1001,7 +1107,10 @@ fn modern_subscription_hears_about_tool_changes() {
         "listen-1"
     );
     let r = mcp.request("tools/list", json!({ "_meta": meta }));
-    assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(
+        r["result"]["tools"].as_array().unwrap().len(),
+        ALL_TOOLS.len()
+    );
     assert_eq!(
         r["result"]["ttlMs"], 0,
         "the list follows the app's settings"

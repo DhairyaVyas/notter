@@ -10,7 +10,9 @@
 //! stdout carries protocol messages only; everything else goes to stderr.
 
 mod config;
+mod guide;
 mod notes;
+mod reminder;
 mod server;
 mod tools;
 
