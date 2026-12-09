@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use notter_core::Library;
 use notter_core::sync::{SyncEngine, SyncReport};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::settings::Settings;
@@ -61,6 +61,64 @@ pub fn schedule(app: &AppHandle, on: bool) {
     }
     #[cfg(not(target_os = "android"))]
     let _ = (app, on);
+}
+
+/// Settings > Sync on Android: how the background sync is doing.
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BackgroundSyncStatus {
+    /// There is one (Android; computers sync from the tray or menu bar).
+    supported: bool,
+    /// Android has the job (sync is set up).
+    scheduled: bool,
+    /// When it last ran, milliseconds since 1970 (0: not yet).
+    last_run: i64,
+    /// It synced then (else `message` says why not).
+    ran: bool,
+    message: String,
+    /// Android doesn't hold Notter back in the background to save battery.
+    unrestricted: bool,
+}
+
+#[cfg(target_os = "android")]
+async fn ask_phone(app: &AppHandle, command: &str) -> Result<BackgroundSyncStatus, String> {
+    let handle = app
+        .state::<crate::mobile::NotterMobile<tauri::Wry>>()
+        .0
+        .clone();
+    let mut status: BackgroundSyncStatus = handle
+        .run_mobile_plugin_async(command, ())
+        .await
+        .map_err(|e| e.to_string())?;
+    status.supported = true;
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn background_sync_status(app: AppHandle) -> Result<BackgroundSyncStatus, String> {
+    #[cfg(target_os = "android")]
+    {
+        ask_phone(&app, "backgroundSyncStatus").await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(BackgroundSyncStatus::default())
+    }
+}
+
+/// Asks Android to let the background sync run without holding it back.
+#[tauri::command]
+pub async fn allow_background_sync(app: AppHandle) -> Result<BackgroundSyncStatus, String> {
+    #[cfg(target_os = "android")]
+    {
+        ask_phone(&app, "allowBackgroundSync").await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Err("Only phones sync in the background this way.".into())
+    }
 }
 
 /// What the job asked for (from Kotlin, so checked before use).
@@ -170,7 +228,7 @@ async fn with_app(app: &AppHandle, folders: &[String]) -> Outcome {
         return not_run("No notes folder is open.");
     };
     let l = lib.lock().unwrap_or_else(|e| e.into_inner());
-    finish(&report, &l, &state.settings(), folders)
+    finish(&report, &l, &state.settings(), folders, &state.data_dir)
 }
 
 /// One sync without the app: what the app would do, from its saved settings.
@@ -220,14 +278,20 @@ fn standalone(job: &Job) -> Outcome {
         match engine.sync(&lib).await {
             Ok(report) => {
                 let l = lib.lock().unwrap_or_else(|e| e.into_inner());
-                finish(&report, &l, &settings, &job.folders)
+                finish(&report, &l, &settings, &job.folders, &job.data_dir)
             }
             Err(e) => not_run(e.to_string()),
         }
     })
 }
 
-fn finish(report: &SyncReport, lib: &Library, settings: &Settings, folders: &[String]) -> Outcome {
+fn finish(
+    report: &SyncReport,
+    lib: &Library,
+    settings: &Settings,
+    folders: &[String],
+    data_dir: &std::path::Path,
+) -> Outcome {
     let mut message = format!("{} sent, {} received", report.uploaded, report.downloaded);
     if let Some(q) = &report.question {
         message.push_str(&format!(
@@ -244,6 +308,7 @@ fn finish(report: &SyncReport, lib: &Library, settings: &Settings, folders: &[St
         alarms: Some(crate::reminders::alarms_in(
             settings.reminder_notifications,
             lib,
+            data_dir,
         )),
     }
 }

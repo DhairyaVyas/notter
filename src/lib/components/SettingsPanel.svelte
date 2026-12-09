@@ -7,6 +7,7 @@
   import { store, type SettingsTab } from '../store.svelte'
   import AddonSettings from './AddonSettings.svelte'
   import AndroidFolderSettings from './AndroidFolderSettings.svelte'
+  import BackgroundSyncSettings from './BackgroundSyncSettings.svelte'
   import AiSettings from './AiSettings.svelte'
   import CaptureSettings from './CaptureSettings.svelte'
   import Icon from './Icon.svelte'
@@ -513,6 +514,9 @@
           </div>
           {#if syncMsg}<p class={syncMsg.ok ? 'ok' : 'err'} role="status">{syncMsg.text}</p>{/if}
         </section>
+        {#if store.info?.platform === 'android' && (store.settings as Settings).sync.provider !== 'none'}
+          <BackgroundSyncSettings />
+        {/if}
       {:else if store.settingsTab === 'lock'}
         <LockSettings />
       {:else if store.settingsTab === 'ai'}

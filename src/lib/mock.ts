@@ -20,7 +20,7 @@ import type {
   VersionReason,
   ZipSummary,
 } from './api'
-import type { Backlink, NotificationPermission, OutgoingLink, Reminder, TagCount } from './api'
+import type { Backlink, BackgroundSyncStatus, NotificationPermission, OutgoingLink, Reminder, TagCount } from './api'
 import { BREAK, isLinkableTitle, scanText, tagKey, titleKey as noteLinkKey, type TextLink } from './editor/linkscan'
 import { formatDate } from './editor/dateformat'
 import { scanWhen } from './editor/whenscan'
@@ -894,6 +894,17 @@ const reminderHandlers: Record<string, (a: Args) => unknown> = {
       .sort((x, y) => (x.due < y.due ? -1 : x.due > y.due ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0)),
   reminder_permission: (): NotificationPermission => ({ granted: true, canOpenSettings: false }),
   open_notification_settings: () => undefined,
+  background_sync_status: (): BackgroundSyncStatus => ({
+    supported: false,
+    scheduled: false,
+    lastRun: 0,
+    ran: false,
+    message: '',
+    unrestricted: false,
+  }),
+  allow_background_sync: () => {
+    throw new Error('Only phones sync in the background this way.')
+  },
   move_to_background: () => undefined,
   take_reminder_tap: (): string | null => null,
   // Android home-screen widgets: none in the browser.

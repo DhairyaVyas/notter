@@ -45,7 +45,11 @@
     <span>Reminder notifications</span>
   </label>
   {#if android}
-    <p class="muted hint">Your phone shows them on time, also when Notter is closed.</p>
+    <p class="muted hint">
+      Your phone shows them on time, also when Notter is closed. Reminders added on another device arrive with the
+      phone's next sync (about every 30 minutes, see Settings → Sync); if that's after their time, they pop up then,
+      marked as missed.
+    </p>
     {#if s.reminderNotifications && permission && !permission.granted}
       <p class="error hint" role="alert">
         Notifications are turned off for Notter on this phone, so reminders can't pop up.
@@ -55,8 +59,8 @@
   {:else}
     <p class="muted hint">
       They pop up while Notter is running, also hidden in the {isMac ? 'menu bar' : 'tray'} (see Quick Note above:
-      keep it running, and open it when you sign in). Reminders that went off while Notter was closed show up when it
-      starts, if they're at most a day old.{#if isMac}
+      keep it running, and open it when you sign in). Reminders that went off while Notter was closed, or that arrived
+      from another device after their time, pop up later, marked as missed, if they're at most a day old.{#if isMac}
         If none appear, allow Notter in System Settings → Notifications.{/if}
     </p>
   {/if}

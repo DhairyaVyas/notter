@@ -325,6 +325,43 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** `{ scheduled, lastRun, ran, message, unrestricted }` (see BackgroundSync.status). */
+    @Command
+    fun backgroundSyncStatus(invoke: Invoke) {
+        invoke.resolve(JSObject(BackgroundSync.status(activity).toString()))
+    }
+
+    /**
+     * Asks Android to let Notter sync in the background without holding it
+     * back to save battery (its own "Allow" dialog; else the battery settings).
+     * Answers with the status when the user comes back.
+     */
+    @Command
+    fun allowBackgroundSync(invoke: Invoke) {
+        val pkg = activity.packageName
+        val intents = listOf(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg")),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")),
+        )
+        for (intent in intents) {
+            try {
+                startActivityForResult(invoke, intent, "allowBackgroundSyncResult")
+                return
+            } catch (e: ActivityNotFoundException) {
+                // This phone has no such screen: try the next one.
+            } catch (e: SecurityException) {
+                // Not allowed here: try the next one.
+            }
+        }
+        invoke.reject("Couldn't open Android's settings. Set Notter's battery use to Unrestricted in Settings > Apps > Notter.")
+    }
+
+    @ActivityCallback
+    fun allowBackgroundSyncResult(invoke: Invoke, result: ActivityResult) {
+        invoke.resolve(JSObject(BackgroundSync.status(activity).toString()))
+    }
+
     /** `{ supported, granted, documents }`: a visible notes folder is possible, "All files access" is allowed, the Documents folder (see StorageAccess). */
     @Command
     fun storageAccess(invoke: Invoke) {

@@ -5,14 +5,18 @@
 //!   notes change) and shows it as a system notification with
 //!   tauri-plugin-notification. That works while Notter runs, and it keeps
 //!   running in the tray by default. Reminders that went off while it wasn't
-//!   running are shown once at the next start (if at most a day old). What was
-//!   shown is remembered in `<app data>/reminders.json` (never synced: each
-//!   device notifies on its own). Clicking a notification opens its note.
+//!   running, or came by sync after their time, are shown once later (if at
+//!   most a day old, see notter_core::reminders::Planner). What was shown is
+//!   remembered in `<app data>/reminders.json` (never synced: each device
+//!   notifies on its own). Clicking a notification opens its note.
 //! * Android: the phone shows them itself, also when Notter is closed or the
 //!   phone sleeps. The reminders coming up are handed to NotterPlugin.kt
 //!   (gen/android/.../Reminders.kt), which keeps them and sets exact alarms;
-//!   they're handed over again after start, edits and sync. Tapping a
-//!   notification opens its note (`take_reminder_tap`).
+//!   they're handed over again after start, edits and sync (also the
+//!   background sync). Ones the phone only got after their time (sync) are
+//!   handed over once with that time, and it shows them right away as missed.
+//!   What was handed over is remembered in the same `reminders.json`. Tapping
+//!   a notification opens its note (`take_reminder_tap`).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -239,31 +243,52 @@ fn epoch_ms(t: NaiveDateTime) -> Option<i64> {
         .map(|d| d.timestamp_millis())
 }
 
-/// Android: the reminders coming up in `lib`, as alarms (one per note and
-/// time); none when reminder notifications are off. Also used by the
-/// background sync (background_sync.rs), without the app.
+/// Android: what to hand to the phone now (as alarms, one per note and time):
+/// the reminders coming up, and once each, those it got only after they went
+/// off (sync), with their time in the past, which it shows right away. None
+/// when reminder notifications are off. Also used by the background sync
+/// (background_sync.rs), without the app: `data_dir` keeps what was handed over.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub fn alarms_in(enabled: bool, lib: &notter_core::Library) -> Vec<Alarm> {
+pub fn alarms_in(enabled: bool, lib: &notter_core::Library, data_dir: &Path) -> Vec<Alarm> {
+    // The app and the background sync may ask at once (same process).
+    static HANDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = HANDING.lock().unwrap_or_else(|e| e.into_inner());
+    let now = now_local();
+    let mut planner = Planner::new(load_log(data_dir), now);
+    let alarms = plan_alarms(enabled, lib, &mut planner, now);
+    save_log(data_dir, planner.log());
+    alarms
+}
+
+/// [`alarms_in`] with the log at hand.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn plan_alarms(
+    enabled: bool,
+    lib: &notter_core::Library,
+    planner: &mut Planner,
+    now: NaiveDateTime,
+) -> Vec<Alarm> {
     if !enabled {
+        planner.skip(now);
         return Vec::new();
     }
-    let now = now_local();
+    let (went_off, _) = due_in(lib, planner.window_start(now), now);
+    let late = planner.take(&went_off, now);
     let far = now + chrono::Duration::days(366 * 100);
-    let (due, _) = due_in(lib, now, far);
-    // Everything after the current minute is still to come.
-    let mut planner = Planner::new(NotifyLog::default(), now);
-    let alerts: Vec<Alert> = planner.take(&due, far);
-    alerts
-        .into_iter()
-        .take(MAX_ALARMS)
+    let (coming, _) = due_in(lib, now, far);
+    let mut coming = notter_core::reminders::upcoming(&coming, now);
+    coming.truncate(MAX_ALARMS);
+    planner.remember(&coming, now);
+    late.iter()
+        .chain(&coming)
         .filter_map(|a| {
-            let (title, body) = notification_text(&a.title, &a.texts, a.due, false);
+            let (title, body) = notification_text(&a.title, &a.texts, a.due, a.missed);
             Some(Alarm {
                 id: notification_id(&a.key()),
                 at: epoch_ms(a.due)?,
                 title,
                 body,
-                note: a.note,
+                note: a.note.clone(),
             })
         })
         .collect()
@@ -337,7 +362,7 @@ mod desktop {
     ) -> Option<NaiveDateTime> {
         let state = app.state::<AppState>();
         let now = now_local();
-        let (due, next) = due_and_next(&state, planner.window_start(), now);
+        let (due, next) = due_and_next(&state, planner.window_start(now), now);
         let alerts = if state.settings().reminder_notifications {
             planner.take(&due, now)
         } else {
@@ -423,7 +448,7 @@ mod android {
             .clone()
     }
 
-    /// The reminders coming up, as alarms (one per note and time).
+    /// The reminders to hand over, as alarms (one per note and time).
     fn alarms(app: &AppHandle) -> Vec<Alarm> {
         let state = app.state::<AppState>();
         let enabled = state.settings().reminder_notifications;
@@ -433,7 +458,7 @@ mod android {
         let Ok(l) = lib.lock() else {
             return Vec::new();
         };
-        alarms_in(enabled, &l)
+        alarms_in(enabled, &l, &state.data_dir)
     }
 
     pub async fn run(app: AppHandle, mgr: std::sync::Arc<Reminders>) {
@@ -600,6 +625,58 @@ mod tests {
 
     fn at(s: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()
+    }
+
+    /// A notes folder with `(file, changed at, body)` notes.
+    fn library(name: &str, notes: &[(&str, &str, &str)]) -> (PathBuf, notter_core::Library) {
+        let dir = std::env::temp_dir().join(format!("notter-rem-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let folder = dir.join("notes");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (file, changed, body) in notes {
+            let ms = epoch_ms(NaiveDateTime::parse_from_str(changed, "%Y-%m-%d %H:%M:%S").unwrap()).unwrap();
+            let t = notter_core::note::format_time(ms);
+            let text = format!("---\nid: {file}\ncreated: {t}\nupdated: {t}\n---\n{body}\n");
+            std::fs::write(folder.join(format!("{file}.md")), text).unwrap();
+        }
+        let mut lib = notter_core::Library::open(&folder, &dir.join("index.db")).unwrap();
+        lib.rescan().unwrap();
+        (dir, lib)
+    }
+
+    #[test]
+    fn a_phone_gets_the_ones_coming_up_and_once_those_that_came_late() {
+        let (dir, lib) = library(
+            "late",
+            &[
+                ("cpo", "2026-12-01 13:10:00", "# CPO\n- [ ] Review the plan ⏰ 2026-12-01 14:00"),
+                ("past", "2026-12-01 14:20:00", "# Log\n- [ ] Written late ⏰ 2026-12-01 14:00"),
+                ("soon", "2026-12-01 13:00:00", "# Later\n- [ ] Call ⏰ 2026-12-01 18:00"),
+                ("done", "2026-12-01 13:00:00", "# Done\n- [x] Ticked ⏰ 2026-12-01 14:00"),
+            ],
+        );
+        // The phone has been looking since noon; at 14:30 sync brought these.
+        let mut planner = Planner::new(NotifyLog::default(), at("2026-12-01 12:00"));
+        let now = at("2026-12-01 14:30");
+        let alarms = plan_alarms(true, &lib, &mut planner, now);
+        let got: Vec<(&str, &str)> = alarms.iter().map(|a| (a.note.as_str(), a.body.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("cpo", "Review the plan\nMissed: it was due Tue 1 Dec, 14:00"),
+                ("soon", "Call"),
+            ]
+        );
+        assert_eq!(alarms[0].at, epoch_ms(at("2026-12-01 14:00")).unwrap());
+        // Handed over once: next time only the one coming up.
+        let again = plan_alarms(true, &lib, &mut planner, at("2026-12-01 14:31"));
+        assert_eq!(again.iter().map(|a| a.note.as_str()).collect::<Vec<_>>(), ["soon"]);
+        // 18:00 came and the phone's alarm showed it: not again as missed.
+        assert!(plan_alarms(true, &lib, &mut planner, at("2026-12-01 18:05")).is_empty());
+        // Notifications off: nothing, and nothing from meanwhile later.
+        assert!(plan_alarms(false, &lib, &mut planner, at("2026-12-01 18:06")).is_empty());
+        drop(lib);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

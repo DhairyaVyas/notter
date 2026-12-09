@@ -25,7 +25,8 @@ import java.util.Date
  * SharedPreferences and armed as exact alarms (AlarmManager), so Android shows
  * them on time also when Notter is closed or the phone sleeps. After a phone
  * restart (or an app update) they're armed again, and the ones that came due
- * while the phone was off are shown then (if at most a day old). Tapping a
+ * while the phone was off are shown then (if at most a day old). Reminders the
+ * phone got by sync only after their time are shown as soon as they arrive. Tapping a
  * notification opens Notter at its note (MainActivity -> offer -> takeTapped).
  *
  * Exact alarms: Android 13+ grants USE_EXACT_ALARM when the app is installed
@@ -47,15 +48,22 @@ object ReminderAlarms {
     /** The note of a tapped notification, until the app takes it. */
     private var tapped: String? = null
 
-    /** The reminders coming up, replacing the ones handed over before. */
+    /**
+     * The reminders coming up, replacing the ones handed over before. Ones
+     * with a time already past are those the phone got only afterwards (sync):
+     * shown right away (each is handed over once).
+     */
     @Synchronized
     fun replace(context: Context, alarms: List<Alarm>) {
-        val keep = alarms.map { it.at }.toSet()
+        val now = System.currentTimeMillis()
+        val (past, future) = alarms.partition { it.at <= now }
+        val keep = future.map { it.at }.toSet()
         for (old in load(context)) {
             if (old.at !in keep) cancel(context, old.at)
         }
-        save(context, alarms)
+        save(context, future)
         for (at in keep) arm(context, at)
+        for (a in past) if (now - a.at <= MISSED_MS) show(context, a)
     }
 
     /** An alarm went off: shows the reminders due at `at`. */

@@ -253,6 +253,8 @@ pub fn run() {
             notewindows::open_note_window,
             reminders::list_reminders,
             reminders::reminder_permission,
+            background_sync::background_sync_status,
+            background_sync::allow_background_sync,
             reminders::open_notification_settings,
             mobile::move_to_background,
             reminders::take_reminder_tap,

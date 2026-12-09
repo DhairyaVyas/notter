@@ -7,6 +7,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,6 +23,7 @@ object BackgroundSync {
     private const val PERIOD_MS = 30L * 60 * 1000
     private const val FLEX_MS = 10L * 60 * 1000
     const val TAG = "NotterSync"
+    private const val PREFS = "notter_background_sync"
 
     /** The periodic job on (sync is set up) or off. */
     fun schedule(context: Context, on: Boolean) {
@@ -63,6 +65,7 @@ object BackgroundSync {
         ) ?: return
         val out = JSONObject(answer)
         Log.i(TAG, "background sync: " + (if (out.optBoolean("ran")) "done, " else "not run, ") + out.optString("message"))
+        remember(app, out.optBoolean("ran"), if (out.isNull("message")) "" else out.optString("message"))
         if (!out.optBoolean("ran")) return
         if (!out.isNull("widgets")) NotterWidgets.saveData(app, out.getString("widgets"))
         out.optJSONArray("alarms")?.let { list ->
@@ -72,6 +75,33 @@ object BackgroundSync {
             }
             ReminderAlarms.replace(app, alarms)
         }
+    }
+
+    /** What the last run did (Settings > Sync shows it). */
+    fun remember(context: Context, ran: Boolean, message: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("at", System.currentTimeMillis())
+            .putBoolean("ran", ran)
+            .putString("message", message.take(300))
+            .apply()
+    }
+
+    /**
+     * `{ scheduled, lastRun, ran, message, unrestricted }`: the job is set up,
+     * when it last ran (0: not yet) and what it did, and whether Android lets
+     * Notter run in the background without holding it back to save battery.
+     */
+    fun status(context: Context): JSONObject {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val pending = app.getSystemService(JobScheduler::class.java)?.getPendingJob(JOB_ID)
+        val power = app.getSystemService(PowerManager::class.java)
+        return JSONObject()
+            .put("scheduled", pending != null)
+            .put("lastRun", prefs.getLong("at", 0L))
+            .put("ran", prefs.getBoolean("ran", false))
+            .put("message", prefs.getString("message", "") ?: "")
+            .put("unrestricted", power?.isIgnoringBatteryOptimizations(app.packageName) ?: false)
     }
 
     /** The app id in Notter's own config (saved passwords are kept under it), as its start-up reads it. */
@@ -91,6 +121,7 @@ class SyncJob : JobService() {
                 BackgroundSync.run(applicationContext)
             } catch (e: Throwable) {
                 Log.w(BackgroundSync.TAG, "background sync failed", e)
+                BackgroundSync.remember(applicationContext, false, "It stopped with an error: " + (e.message ?: e.javaClass.simpleName))
             }
             jobFinished(params, false)
         }, "notter-background-sync").start()

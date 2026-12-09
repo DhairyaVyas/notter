@@ -18,8 +18,8 @@
 //!
 //! The editor (src/lib/editor/reminders.ts) applies the same rules to what it
 //! shows. Notifications are the app's business: [`Planner`] decides which
-//! reminders to show on a device that runs Notter (desktop), given what it
-//! showed before ([`NotifyLog`]).
+//! reminders a device shows, given what it showed (or, on a phone, handed to
+//! its alarms) before ([`NotifyLog`]).
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -42,9 +42,12 @@ pub const DEFAULT_HOUR: u32 = 9;
 /// How a due time is written in notes and in the index ("2026-12-01 09:00").
 /// Sorts like the time it stands for.
 pub const DUE_FORMAT: &str = "%Y-%m-%d %H:%M";
-/// Reminders that came due while Notter wasn't running are still shown at the
-/// next start when they are at most this old.
+/// Reminders that came due while Notter wasn't running, or before this device
+/// knew about them (they came by sync later), are still shown when they are
+/// at most this old.
 pub const MISSED_HOURS: i64 = 24;
+/// A reminder shown later than this after its time is "missed".
+const LATE_MINUTES: i64 = 2;
 
 /// Longest line text kept for a reminder (characters).
 const MAX_TEXT: usize = 200;
@@ -336,12 +339,25 @@ pub struct Reminder {
     /// Its line as plain text.
     pub text: String,
     pub done: bool,
+    /// When its note was last changed (local time; `updated` in the note, so
+    /// the time on the device that changed it).
+    #[serde(skip)]
+    pub edited: Option<NaiveDateTime>,
 }
 
 impl Reminder {
     pub fn due_at(&self) -> Option<NaiveDateTime> {
         parse_due(&self.due)
     }
+}
+
+/// A note's `updated` (milliseconds since 1970) as local time.
+pub fn local_time(ms: i64) -> Option<NaiveDateTime> {
+    use chrono::TimeZone;
+    chrono::Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|t| t.naive_local())
 }
 
 pub fn parse_due(s: &str) -> Option<NaiveDateTime> {
@@ -383,9 +399,14 @@ impl Library {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NotifyLog {
-    /// Local time ("2026-12-01 09:00:30") up to which reminders were looked at.
+    /// Local time ("2026-12-01 09:00:30") of the last look at the reminders.
     pub checked: Option<String>,
-    /// Notifications shown: "note id|due" -> local time shown.
+    /// Local time since when this device has been looking, with notifications
+    /// on: reminders that went off before weren't its business. (Logs from
+    /// before it was kept: `checked`.)
+    pub since: Option<String>,
+    /// Notifications shown, and on a phone also the alarms handed to it (the
+    /// phone shows those itself): "note id|due" -> local time.
     pub shown: BTreeMap<String, String>,
 }
 
@@ -400,7 +421,8 @@ pub struct Alert {
     /// The reminders' lines (one per line; may be empty).
     pub texts: Vec<String>,
     pub due: NaiveDateTime,
-    /// It went off a while ago (Notter wasn't running, or the computer slept).
+    /// It went off a while ago (Notter wasn't running, the computer slept, or
+    /// it came by sync after its time).
     pub missed: bool,
 }
 
@@ -415,32 +437,72 @@ fn alert_key(note: &str, due: NaiveDateTime) -> String {
     format!("{note}|{}", due.format(DUE_FORMAT))
 }
 
-/// Decides which reminders to show. Each pass looks at the reminders that
-/// went off since the last one, so a reminder written with a time in the past
-/// doesn't pop up; those that went off while Notter wasn't running are shown
-/// at the next start (up to [`MISSED_HOURS`] old). None is shown twice.
+/// One notification per note and time for the reminders `due` that `keep`
+/// accepts (not ticked off), soonest first.
+fn alerts_of(
+    due: &[Reminder],
+    now: NaiveDateTime,
+    mut keep: impl FnMut(&Reminder, NaiveDateTime) -> bool,
+) -> Vec<Alert> {
+    let mut alerts: Vec<Alert> = Vec::new();
+    // Where the alert of each note and time is in `alerts`.
+    let mut at_index: HashMap<(&str, NaiveDateTime), usize> = HashMap::new();
+    for r in due {
+        let Some(at) = r.due_at() else { continue };
+        if r.done || !keep(r, at) {
+            continue;
+        }
+        match at_index.entry((r.id.as_str(), at)) {
+            Entry::Occupied(e) => alerts[*e.get()].texts.push(r.text.clone()),
+            Entry::Vacant(e) => {
+                e.insert(alerts.len());
+                alerts.push(Alert {
+                    note: r.id.clone(),
+                    title: r.title.clone(),
+                    texts: vec![r.text.clone()],
+                    due: at,
+                    missed: now - at > Duration::minutes(LATE_MINUTES),
+                });
+            }
+        }
+    }
+    alerts.sort_by(|a, b| a.due.cmp(&b.due).then_with(|| a.note.cmp(&b.note)));
+    alerts
+}
+
+/// The reminders in `due` going off after `now`, one alarm per note and time,
+/// soonest first (a phone sets alarms for them).
+pub fn upcoming(due: &[Reminder], now: NaiveDateTime) -> Vec<Alert> {
+    alerts_of(due, now, |_, at| at > now)
+}
+
+/// Decides which reminders to show. Each reminder that went off pops up once:
+/// on time, or later when this device wasn't running then (or asleep) or only
+/// learned about it afterwards from sync, if it's at most [`MISSED_HOURS`] old
+/// and its note wasn't changed after it went off (it was there in time). So a
+/// reminder written with a time in the past doesn't pop up, and nothing from
+/// before the device started looking does.
 #[derive(Debug, Clone)]
 pub struct Planner {
     log: NotifyLog,
-    from: NaiveDateTime,
+    since: NaiveDateTime,
 }
 
 impl Planner {
-    /// `now`: the local time. The first pass covers the time since the last
-    /// check of the previous run (none: nothing before `now`).
+    /// `now`: the local time. Without a log (first run) nothing before `now` shows.
     pub fn new(log: NotifyLog, now: NaiveDateTime) -> Self {
-        let earliest = now - Duration::hours(MISSED_HOURS);
-        let from = log
-            .checked
+        let since = log
+            .since
             .as_deref()
+            .or(log.checked.as_deref())
             .and_then(|c| NaiveDateTime::parse_from_str(c, CHECKED_FORMAT).ok())
-            .map_or(now, |c| c.max(earliest).min(now));
-        Self { log, from }
+            .map_or(now, |c| c.min(now));
+        Self { log, since }
     }
 
-    /// The reminders going off after this (and up to now) are due to be shown.
-    pub fn window_start(&self) -> NaiveDateTime {
-        self.from
+    /// Reminders going off after this (and up to `now`) may be due to be shown.
+    pub fn window_start(&self, now: NaiveDateTime) -> NaiveDateTime {
+        self.since.max(now - Duration::hours(MISSED_HOURS))
     }
 
     pub fn log(&self) -> &NotifyLog {
@@ -448,48 +510,42 @@ impl Planner {
     }
 
     /// The notifications to show now, from `due` (reminders such as
-    /// [`Library::reminders_due`] returns for `window_start()..=now`; others
-    /// are ignored), and remembers them as shown. The next pass starts at `now`.
+    /// [`Library::reminders_due`] returns for `window_start(now)..=now`;
+    /// others are ignored), and remembers them as shown.
     pub fn take(&mut self, due: &[Reminder], now: NaiveDateTime) -> Vec<Alert> {
-        let mut alerts: Vec<Alert> = Vec::new();
-        // Where the alert of each note and time is in `alerts`.
-        let mut at_index: HashMap<(&str, NaiveDateTime), usize> = HashMap::new();
-        for r in due {
-            let Some(at) = r.due_at() else { continue };
-            if r.done || at <= self.from || at > now {
-                continue;
+        let start = self.window_start(now);
+        let shown = &self.log.shown;
+        let alerts = alerts_of(due, now, |r, at| {
+            if at <= start || at > now || shown.contains_key(&alert_key(&r.id, at)) {
+                return false;
             }
-            let key = alert_key(&r.id, at);
-            if self.log.shown.contains_key(&key) {
-                continue;
-            }
-            match at_index.entry((r.id.as_str(), at)) {
-                Entry::Occupied(e) => alerts[*e.get()].texts.push(r.text.clone()),
-                Entry::Vacant(e) => {
-                    e.insert(alerts.len());
-                    alerts.push(Alert {
-                        note: r.id.clone(),
-                        title: r.title.clone(),
-                        texts: vec![r.text.clone()],
-                        due: at,
-                        missed: now - at > Duration::minutes(2),
-                    });
-                }
-            }
-        }
-        alerts.sort_by(|a, b| a.due.cmp(&b.due).then_with(|| a.note.cmp(&b.note)));
-        let shown_at = now.format(CHECKED_FORMAT).to_string();
-        for a in &alerts {
-            self.log.shown.insert(a.key(), shown_at.clone());
-        }
-        self.skip(now);
+            // A while ago: only if it was there then.
+            now - at <= Duration::minutes(LATE_MINUTES) || r.edited.is_some_and(|e| e <= at)
+        });
+        self.remember(&alerts, now);
+        self.moved_on(now);
         alerts
     }
 
-    /// Moves on to `now` without showing anything (notifications are off).
+    /// Remembers alarms handed to a phone, which shows them itself (so they
+    /// don't come up again as missed).
+    pub fn remember(&mut self, alerts: &[Alert], now: NaiveDateTime) {
+        let at = now.format(CHECKED_FORMAT).to_string();
+        for a in alerts {
+            self.log.shown.insert(a.key(), at.clone());
+        }
+    }
+
+    /// Moves on to `now` without showing anything (notifications are off):
+    /// what goes off meanwhile is never shown.
     pub fn skip(&mut self, now: NaiveDateTime) {
-        self.from = self.from.max(now);
-        self.log.checked = Some(self.from.format(CHECKED_FORMAT).to_string());
+        self.since = self.since.max(now);
+        self.moved_on(now);
+    }
+
+    fn moved_on(&mut self, now: NaiveDateTime) {
+        self.log.since = Some(self.since.format(CHECKED_FORMAT).to_string());
+        self.log.checked = Some(now.format(CHECKED_FORMAT).to_string());
         // Older entries can't come up again (the window never reaches back that far).
         let oldest = (now - Duration::hours(MISSED_HOURS * 2))
             .format(DUE_FORMAT)
@@ -664,17 +720,19 @@ mod tests {
             timed: true,
             text: text.into(),
             done: false,
+            // Written well before.
+            edited: Some(at("2026-11-01 00:00:00")),
         }
     }
 
     #[test]
-    fn planner_shows_what_went_off_since_the_last_pass() {
+    fn planner_shows_each_reminder_once_on_time() {
         let now = at("2026-12-01 08:00:00");
         let mut p = Planner::new(NotifyLog::default(), now);
         // First run ever: nothing from before now.
-        assert_eq!(p.window_start(), now);
+        assert_eq!(p.window_start(now), now);
         let list = [
-            reminder("a", "2026-12-01 07:00", "past when written"),
+            reminder("a", "2026-12-01 07:00", "before this device looked"),
             reminder("b", "2026-12-01 09:00", "dentist"),
             reminder("c", "2026-12-01 09:00", "bins"),
             reminder("b", "2026-12-01 09:00", "and floss"),
@@ -712,28 +770,75 @@ mod tests {
 
     #[test]
     fn planner_shows_missed_reminders_once_at_the_next_start() {
-        // The last run checked up to 08:00 and then quit.
+        // The last run looked from 07:00 to 08:00 and then quit.
         let mut p = Planner::new(NotifyLog::default(), at("2026-12-01 07:00:00"));
         assert!(p.take(&[], at("2026-12-01 08:00:00")).is_empty());
         let log = p.log().clone();
         let list = [
-            reminder("a", "2026-12-01 07:59", "before the last check"),
+            reminder("a", "2026-12-01 07:59", "came by sync after the last look"),
             reminder("b", "2026-12-01 09:00", "while closed"),
             reminder("c", "2026-12-01 13:00", "not yet"),
+            reminder("z", "2026-12-01 06:00", "before this device looked"),
         ];
         // Started again at 12:00.
         let now = at("2026-12-01 12:00:00");
         let mut p = Planner::new(log.clone(), now);
-        assert_eq!(p.window_start(), at("2026-12-01 08:00:00"));
+        assert_eq!(p.window_start(now), at("2026-12-01 07:00:00"));
         let alerts = p.take(&list, now);
-        assert_eq!(alerts.len(), 1);
-        assert_eq!((alerts[0].note.as_str(), alerts[0].missed), ("b", true));
-        // Started yet again (quit before the window moved on): still not twice.
+        let got: Vec<(&str, bool)> = alerts.iter().map(|a| (a.note.as_str(), a.missed)).collect();
+        assert_eq!(got, [("a", true), ("b", true)]);
+        // Started yet again: still not twice.
         let mut again = Planner::new(p.log().clone(), now);
         assert!(again.take(&list, now).is_empty());
         // Closed for days: only the last 24 hours count.
-        let p = Planner::new(log, at("2026-12-05 12:00:00"));
-        assert_eq!(p.window_start(), at("2026-12-04 12:00:00"));
+        let later = at("2026-12-05 12:00:00");
+        assert_eq!(Planner::new(log, later).window_start(later), at("2026-12-04 12:00:00"));
+    }
+
+    #[test]
+    fn planner_shows_reminders_that_came_by_sync_after_their_time() {
+        let mut p = Planner::new(NotifyLog::default(), at("2026-12-01 12:00:00"));
+        assert!(p.take(&[], at("2026-12-01 13:00:00")).is_empty());
+        let mut written_before = reminder("x", "2026-12-01 14:00", "call the CPO");
+        written_before.edited = Some(at("2026-12-01 13:10:00"));
+        // Written (or changed) after its time: it wasn't there in time.
+        let mut written_after = reminder("y", "2026-12-01 14:00", "past when written");
+        written_after.edited = Some(at("2026-12-01 14:20:00"));
+        let mut unknown = reminder("u", "2026-12-01 14:00", "edit time unknown");
+        unknown.edited = None;
+        // Just now: shown as usual, whenever it was written.
+        let mut just_now = reminder("n", "2026-12-01 14:29", "just now");
+        just_now.edited = Some(at("2026-12-01 14:29:30"));
+        let list = [written_before, written_after, unknown, just_now];
+        // They all arrive by sync at 14:30.
+        let alerts = p.take(&list, at("2026-12-01 14:30:00"));
+        let got: Vec<(&str, bool)> = alerts.iter().map(|a| (a.note.as_str(), a.missed)).collect();
+        assert_eq!(got, [("x", true), ("n", false)]);
+        assert!(p.take(&list, at("2026-12-01 14:31:00")).is_empty());
+        // A device that started after the reminder went off never shows it.
+        let mut fresh = Planner::new(NotifyLog::default(), at("2026-12-01 14:30:00"));
+        assert!(fresh.take(&list, at("2026-12-01 14:30:00")).is_empty());
+    }
+
+    #[test]
+    fn alarms_handed_to_a_phone_dont_come_up_as_missed() {
+        let now = at("2026-12-01 08:00:00");
+        let mut p = Planner::new(NotifyLog::default(), now);
+        let list = [
+            reminder("a", "2026-12-01 07:00", "past"),
+            reminder("b", "2026-12-01 09:00", "one"),
+            reminder("b", "2026-12-01 09:00", "two"),
+            reminder("c", "2026-12-01 10:00", ""),
+        ];
+        let alarms = upcoming(&list, now);
+        let got: Vec<(&str, usize, bool)> = alarms
+            .iter()
+            .map(|a| (a.note.as_str(), a.texts.len(), a.missed))
+            .collect();
+        assert_eq!(got, [("b", 2, false), ("c", 1, false)]);
+        p.remember(&alarms, now);
+        // The phone showed them itself.
+        assert!(p.take(&list, at("2026-12-01 11:00:00")).is_empty());
     }
 
     #[test]
@@ -742,9 +847,22 @@ mod tests {
         p.skip(at("2026-12-01 10:00:00"));
         let list = [reminder("a", "2026-12-01 09:00", "")];
         assert!(p.take(&list, at("2026-12-01 10:00:01")).is_empty());
+        // Also not when notifications come back on later.
+        let mut p = Planner::new(p.log().clone(), at("2026-12-01 11:00:00"));
+        assert!(p.take(&list, at("2026-12-01 11:00:00")).is_empty());
         // The clock going back doesn't bring old ones back.
         p.skip(at("2026-12-01 05:00:00"));
-        assert_eq!(p.window_start(), at("2026-12-01 10:00:01"));
+        assert_eq!(p.window_start(at("2026-12-01 05:00:00")), at("2026-12-01 10:00:00"));
+    }
+
+    #[test]
+    fn a_log_from_before_since_was_kept_starts_at_its_last_look() {
+        let log = NotifyLog {
+            checked: Some("2026-12-01 08:00:00".into()),
+            ..Default::default()
+        };
+        let now = at("2026-12-01 12:00:00");
+        assert_eq!(Planner::new(log, now).window_start(now), at("2026-12-01 08:00:00"));
     }
 
     #[test]

@@ -320,6 +320,21 @@ export interface NotificationPermission {
   canOpenSettings: boolean
 }
 
+/** Settings → Sync on Android: syncing while Notter is closed. */
+export interface BackgroundSyncStatus {
+  /** Only phones have it (computers sync from the tray or menu bar). */
+  supported: boolean
+  /** Android has the job (sync is set up). */
+  scheduled: boolean
+  /** When it last ran, ms since 1970 (0: not yet). */
+  lastRun: number
+  /** It synced then; otherwise `message` says why not. */
+  ran: boolean
+  message: string
+  /** Android doesn't hold Notter back in the background to save battery. */
+  unrestricted: boolean
+}
+
 /** Desktop: a reminder notification was clicked; the payload is the note's id. */
 export const OPEN_NOTE_EVENT = 'open-note'
 /** Android: a reminder notification was tapped while Notter runs (call `api.takeReminderTap`). */
@@ -580,6 +595,10 @@ export const api = {
   reminderPermission: (request = false) => call<NotificationPermission>('reminder_permission', { request }),
   /** Android: opens the system's notification settings for Notter. */
   openNotificationSettings: () => call<void>('open_notification_settings'),
+  /** Android: how the sync while Notter is closed is doing. */
+  backgroundSyncStatus: () => call<BackgroundSyncStatus>('background_sync_status'),
+  /** Android: asks the phone not to hold the background sync back (battery); the status afterwards. */
+  allowBackgroundSync: () => call<BackgroundSyncStatus>('allow_background_sync'),
   /** Android: Back on the top screen puts Notter in the background (it keeps running), like other apps. */
   moveToBackground: () => call<void>('move_to_background'),
   /** Android: the note of the reminder notification tapped since the last call. */

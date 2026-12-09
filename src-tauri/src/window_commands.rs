@@ -99,6 +99,8 @@ pub const COMMANDS: &[&str] = &[
     "open_note_window",
     "list_reminders",
     "reminder_permission",
+    "background_sync_status",
+    "allow_background_sync",
     "open_notification_settings",
     "take_reminder_tap",
     "widgets_update",
@@ -154,6 +156,8 @@ pub const MAIN_ONLY: &[&str] = &[
     "change_lock_password",
     "check_for_update",
     "reminder_permission",
+    "background_sync_status",
+    "allow_background_sync",
     "open_notification_settings",
     "take_share",
     "take_reminder_tap",
@@ -462,6 +466,14 @@ mod tests {
         (
             "open_notification_settings",
             "store.ensureNotifications: Android only",
+        ),
+        (
+            "background_sync_status",
+            "BackgroundSyncSettings: Settings > Sync, Android only",
+        ),
+        (
+            "allow_background_sync",
+            "BackgroundSyncSettings: Settings > Sync, Android only",
         ),
         ("export_zip_share", "backup.ts: Android's share sheet"),
         (

@@ -683,7 +683,7 @@ impl Index {
     pub fn reminders(&self, range: Option<(String, String)>) -> Result<Vec<Reminder>> {
         let (from, to) = range.unwrap_or_else(|| (String::new(), "~".into()));
         let mut stmt = self.conn.prepare_cached(
-            "SELECT n.id, n.title, n.folder, r.due, r.timed, r.text, r.done
+            "SELECT n.id, n.title, n.folder, r.due, r.timed, r.text, r.done, n.updated
              FROM note_reminders r JOIN notes n ON n.rowid = r.note
              WHERE r.done = 0 AND r.due >= ?1 AND r.due <= ?2 AND n.deleted IS NULL
              ORDER BY r.due, n.id, r.pos",
@@ -698,6 +698,7 @@ impl Index {
                     timed: r.get::<_, i64>(4)? != 0,
                     text: r.get(5)?,
                     done: r.get::<_, i64>(6)? != 0,
+                    edited: crate::reminders::local_time(r.get(7)?),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
