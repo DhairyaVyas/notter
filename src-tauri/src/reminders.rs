@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use chrono::{Local, NaiveDateTime};
-use notter_core::reminders::{Alert, NotifyLog, Planner, Reminder};
+use notter_core::reminders::{NotifyLog, Planner, Reminder};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tokio::sync::Notify;
@@ -299,6 +299,8 @@ fn plan_alarms(
 #[cfg(desktop)]
 mod desktop {
     use std::time::Instant;
+
+    use notter_core::reminders::Alert;
 
     use tauri::{AppHandle, Emitter, Manager};
     use tauri_plugin_notification::NotificationExt;

@@ -101,6 +101,8 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Simpler formatting bar: the list types behind one button, tables / links / pictures / files / sketches behind **+** (Settings → Editor → Formatting bar → **Every button** brings the old bar back) | 0.6.2 | ✅ | ✅ | ✅ | ✅ |
 | Claude (AI add-on) sets real reminders and countdowns (date pills that notify), knows every **/** command's format, lists reminders, moves and pins notes | 0.6.2 | ✅ | ✅ | ✅ | — |
 | Security fixes from a fourth review: crafted notes can't freeze Notter, updates must be signed for their version, Android Share can't be tricked into copying a locked note, and more (see the release notes) | 0.6.2 | ✅ | ✅ | ✅ | ✅ |
+| A reminder that reaches a device after its time (the phone synced late, the computer was asleep) still pops up once, marked "Missed", if it's at most a day old | 0.6.3 | ✅ | ✅ | ✅ | ✅ |
+| Settings → Sync shows when the phone last synced in the background, and **Allow Background Sync** stops Android holding it back to save battery | 0.6.3 | — | — | — | ✅ |
 
 ---
 
@@ -325,6 +327,9 @@ Download the file for your system from the **Releases** page of this repository.
     phone shows only **Reminder** and the time, not the note's title or text.
   - Each device notifies on its own (a reminder synced to your phone and your PC pops up on both). Turn them off in
     Settings → General → Reminders. Locked notes never notify (their text is encrypted).
+  - A reminder added on another device reaches this one with its next sync. If that's after the reminder's time
+    (the phone syncs about every 30 minutes while Notter is closed), it pops up as soon as it arrives, marked
+    "Missed", if it's at most a day old. A reminder written with a time that has already passed never pops up.
 - **Reminders list:** **Reminders** in the sidebar lists the notes with reminders, soonest first (overdue ones at
   the top); the number is how many are still to come. Search with `has:reminder`.
 - **Countdowns:** type `/countdown` and pick a day: `⏳ 2026-12-25` shows as **⏳ 25 Dec · in 26 days** (then "today",
@@ -514,6 +519,9 @@ notes unprotected over the internet.
   your other devices arrive without opening the app. Android picks the exact times and may wait longer to save
   battery. After **Force stop** in Android's settings it stops until you open Notter again. If such a sync
   would delete many notes, it waits and asks the next time you open Notter.
+  **Settings → Sync → While Notter is closed** shows when it last ran and what it did (since 0.6.3). If it says
+  Android may hold it back, tap **Allow Background Sync** and then **Allow**: Android then lets it run on time.
+  (Same as setting Notter's battery use to **Unrestricted** in Android's Settings → Apps → Notter → Battery.)
 - Works fully offline: changes wait and sync later.
 - If the same note was edited on two devices, the changes are merged. If they can't be merged,
   you get both: the original and a copy named "Title (conflict – Device – date)". Text is never silently lost.
