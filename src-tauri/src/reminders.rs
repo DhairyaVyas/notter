@@ -343,6 +343,7 @@ fn agenda_at(lib: &notter_core::Library, now: NaiveDateTime) -> serde_json::Valu
         .unwrap_or_default();
     let mut countdowns = Vec::new();
     let mut reminders = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for r in due {
         let Some(at) = r.due_at() else { continue };
         let entry = |when: NaiveDateTime| {
@@ -364,7 +365,11 @@ fn agenda_at(lib: &notter_core::Library, now: NaiveDateTime) -> serde_json::Valu
                 countdowns.push(entry(end));
             }
         } else if at >= now && reminders.len() < MAX_REMINDERS {
-            reminders.push(entry(at));
+            // A repeating one once, at its next time.
+            let key = (r.id.clone(), r.text.clone());
+            if r.repeat.is_empty() || seen.insert(key) {
+                reminders.push(entry(at));
+            }
         }
     }
     serde_json::json!({ "countdowns": countdowns, "reminders": reminders })
@@ -943,7 +948,7 @@ mod tests {
             &[(
                 "a",
                 "2026-11-01 10:00:00",
-                "# Plans\nLaunch ⏳ 2026-12-02 18:00\nNew year ⏳ 2027-01-01\nToday's party ⏳ 2026-12-01\nOld ⏳ 2026-11-01\nCall ⏰ 2026-12-01 15:00\nEarlier ⏰ 2026-12-01 09:00",
+                "# Plans\nLaunch ⏳ 2026-12-02 18:00\nNew year ⏳ 2027-01-01\nToday's party ⏳ 2026-12-01\nOld ⏳ 2026-11-01\nCall ⏰ 2026-12-01 15:00\nEarlier ⏰ 2026-12-01 09:00\nStretch ⏰ 2026-11-01 08:00 🔁 every day",
             )],
         );
         let a = agenda_at(&lib, at("2026-12-01 12:00"));
@@ -956,7 +961,8 @@ mod tests {
                 .collect()
         };
         assert_eq!(texts("countdowns"), ["Today's party", "Launch", "New year"]);
-        assert_eq!(texts("reminders"), ["Call"]);
+        // A repeating one once, at its next time.
+        assert_eq!(texts("reminders"), ["Call", "Stretch"]);
         // A countdown without a time ends at the start of its day.
         assert_eq!(
             a["countdowns"][2]["at"].as_i64(),
