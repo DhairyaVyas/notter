@@ -68,6 +68,7 @@ object BackgroundSync {
         remember(app, out.optBoolean("ran"), if (out.isNull("message")) "" else out.optString("message"))
         if (!out.optBoolean("ran")) return
         if (!out.isNull("widgets")) NotterWidgets.saveData(app, out.getString("widgets"))
+        if (out.has("agenda") && !out.isNull("agenda")) NotterWidgets.saveAgenda(app, out.getString("agenda"))
         out.optJSONArray("alarms")?.let { list ->
             val alarms = (0 until list.length()).map { i ->
                 val a = list.getJSONObject(i)

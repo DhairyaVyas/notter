@@ -18,4 +18,20 @@
     <string name="widget_today">Today</string>
     <string name="widget_last">Last note</string>
     <string name="widget_search">Search</string>
+    <string name="widget_countdown_name">Countdown</string>
+    <string name="widget_countdown_description">Time left until a countdown in your notes</string>
+    <string name="widget_countdown_next">The next countdown</string>
+    <string name="widget_countdown_none">No countdown coming up.\nType /countdown in a note.</string>
+    <string name="widget_countdown_choose">Count down to</string>
+    <string name="widget_countdown_today">Today</string>
+    <string name="widget_countdown_now">Now</string>
+    <string name="widget_today_name">Today</string>
+    <string name="widget_today_description">The date, your next reminders and today\'s note</string>
+    <string name="widget_today_nothing">No reminders coming up.</string>
+    <string name="widget_todays_note">Today\'s note</string>
+    <string name="widget_tomorrow">Tomorrow</string>
+    <plurals name="widget_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
 </resources>

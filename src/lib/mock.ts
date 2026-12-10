@@ -1000,6 +1000,13 @@ const reminderHandlers: Record<string, (a: Args) => unknown> = {
     return start && end ? remindersBetween(start, end) : []
   },
   reminder_permission: (): NotificationPermission => ({ granted: true, canOpenSettings: false }),
+  // Fingerprint unlock: Android only.
+  biometric_status: () => ({ available: false, enabled: false }),
+  biometric_enable: () => {
+    throw new Error('Fingerprint unlock is only on phones.')
+  },
+  biometric_unlock: () => ({}),
+  biometric_disable: () => undefined,
   open_notification_settings: () => undefined,
   background_sync_status: (): BackgroundSyncStatus => ({
     supported: false,

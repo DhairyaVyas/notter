@@ -189,6 +189,8 @@ struct Outcome {
     widgets: Option<String>,
     /// The reminders coming up (they replace the alarms set before).
     alarms: Option<Vec<crate::reminders::Alarm>>,
+    /// What the countdown and Today widgets show (JSON text, see reminders::agenda_json).
+    agenda: Option<String>,
 }
 
 fn not_run(why: impl Into<String>) -> Outcome {
@@ -310,6 +312,7 @@ fn finish(
             lib,
             data_dir,
         )),
+        agenda: Some(crate::reminders::agenda_json(lib)),
     }
 }
 

@@ -1,4 +1,9 @@
 <resources>
     <string name="app_name">"Notter"</string>
     <string name="main_activity_title">"Notter"</string>
+    <!-- Fingerprint unlock for locked notes (Biometric.kt). -->
+    <string name="biometric_enable_title">Turn on fingerprint unlock</string>
+    <string name="biometric_unlock_title">Unlock locked notes</string>
+    <string name="biometric_use_password">Use password</string>
+    <string name="biometric_changed">The fingerprints on this phone changed, so fingerprint unlock was turned off. Type the password, then turn it on again in Settings.</string>
 </resources>

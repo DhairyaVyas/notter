@@ -171,13 +171,42 @@
     else if (!d.body.trim() && d.deleted == null) editor.focus(true)
   }
 
+  // Android: fingerprint unlock (Settings → Locked notes) asks for the
+  // fingerprint as soon as a locked note shows its lock screen.
+  let fingerprint = $state(false)
+  if (store.info?.platform === 'android') void api.biometricStatus().then((b) => (fingerprint = b.enabled)).catch(() => {})
+
+  async function unlockWithFingerprint(id: string) {
+    if (unlockBusy || lockedId !== id) return
+    unlockErr = null
+    let pw: string | null = null
+    try {
+      pw = await api.biometricUnlock()
+    } catch (e) {
+      unlockErr = String(e instanceof Error ? e.message : e)
+      // Turned off (the fingerprints changed): the password then.
+      fingerprint = (await api.biometricStatus().catch(() => null))?.enabled ?? false
+    }
+    if (!pw) {
+      if (lockedId === id) void tick().then(() => unlockInput?.focus())
+      return
+    }
+    unlockBusy = true
+    try {
+      await load(id, pw)
+    } finally {
+      unlockBusy = false
+    }
+  }
+
   function showLockScreen(id: string, error: string | null) {
     if (loadingId !== id) return
     lockedId = id
     unlockPw = ''
     unlockErr = error
     showHint = false
-    void tick().then(() => unlockInput?.focus())
+    if (fingerprint && !error) void unlockWithFingerprint(id)
+    else void tick().then(() => unlockInput?.focus())
   }
 
   async function unlock(e: SubmitEvent) {
@@ -1050,6 +1079,9 @@
         <input bind:this={unlockInput} type="password" bind:value={unlockPw} placeholder="Password" aria-label="Password" autocomplete="current-password" />
         {#if unlockErr}<p class="lock-err" role="alert">{unlockErr}</p>{/if}
         <button type="submit" class="primary" disabled={!unlockPw || unlockBusy}>{unlockBusy ? 'Unlocking…' : 'Unlock'}</button>
+        {#if fingerprint}
+          <button type="button" class="secondary" disabled={unlockBusy} onclick={() => meta && void unlockWithFingerprint(meta.id)}>Use Fingerprint</button>
+        {/if}
         {#if store.lockStatus?.hint}
           {#if showHint}<p class="lock-hint">Hint: {store.lockStatus.hint}</p>
           {:else}<button type="button" class="link-btn" onclick={() => (showHint = true)}>Show hint</button>{/if}

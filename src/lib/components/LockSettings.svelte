@@ -1,15 +1,53 @@
 <script lang="ts">
   // Settings → Locked Notes.
   import { onMount } from 'svelte'
-  import { api } from '../api'
+  import { api, type BiometricStatus } from '../api'
   import { store } from '../store.svelte'
+
+  // Android: fingerprint unlock.
+  let bio = $state<BiometricStatus | null>(null)
+  let bioPw = $state('')
+  let bioAsking = $state(false)
+  let bioBusy = $state(false)
+  let bioErr = $state<string | null>(null)
 
   onMount(() => {
     void api
       .lockStatus()
       .then((s) => (store.lockStatus = s))
       .catch(() => {})
+    if (store.info?.platform === 'android') void api.biometricStatus().then((b) => (bio = b)).catch(() => {})
   })
+
+  async function bioToggle(on: boolean) {
+    bioErr = null
+    if (!on) {
+      await api.biometricDisable().catch((e) => store.showError(e))
+      bio = await api.biometricStatus().catch(() => bio)
+      return
+    }
+    bioAsking = true
+  }
+
+  async function bioTurnOn(e: SubmitEvent) {
+    e.preventDefault()
+    if (!bioPw || bioBusy) return
+    bioBusy = true
+    bioErr = null
+    const pw = bioPw
+    try {
+      // The right password? (Opens locked notes too, like typing it on a locked note.)
+      store.lockStatus = await api.unlockSession(pw)
+      await api.biometricEnable(pw)
+      bioAsking = false
+      bioPw = ''
+    } catch (err) {
+      bioErr = String(err instanceof Error ? err.message : err)
+    } finally {
+      bioBusy = false
+      bio = await api.biometricStatus().catch(() => bio)
+    }
+  }
 
   const st = $derived(store.lockStatus)
   const isMac = $derived(store.info?.platform === 'macos')
@@ -47,6 +85,24 @@
       {#if st.unlocked}<button class="secondary small" onclick={() => store.lockNow()}>Lock Now</button>{/if}
       <button class="secondary small" onclick={() => store.changeLockPassword()}>Change Password…</button>
     </div>
+    {#if bio?.available || bio?.enabled}
+      <label class="toggle">
+        <input type="checkbox" checked={bio.enabled || bioAsking} onchange={(e) => bioToggle(e.currentTarget.checked)} />
+        <span>Unlock with fingerprint</span>
+      </label>
+      {#if bioAsking && !bio.enabled}
+        <form class="bio-form" onsubmit={bioTurnOn}>
+          <input type="password" bind:value={bioPw} placeholder="Password for locked notes" aria-label="Password for locked notes" autocomplete="current-password" />
+          <button type="submit" class="primary small" disabled={!bioPw || bioBusy}>{bioBusy ? 'Checking…' : 'Turn On'}</button>
+          <button type="button" class="link-btn" onclick={() => ((bioAsking = false), (bioPw = ''), (bioErr = null))}>Cancel</button>
+        </form>
+      {/if}
+      {#if bioErr}<p class="bio-err" role="alert">{bioErr}</p>{/if}
+      <p class="muted">
+        Locked notes open with your fingerprint instead of the password. The password stays on this phone, encrypted so that
+        only a fingerprint check can read it; adding a new fingerprint turns this off.
+      </p>
+    {/if}
   {/if}
 
   <p class="warn">
@@ -105,6 +161,29 @@
     border: 1px solid var(--border);
     font-size: 0.85rem;
     line-height: 1.5;
+  }
+
+  .bio-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0 8px;
+  }
+  .bio-form input {
+    flex: 1;
+    min-width: 160px;
+  }
+  .bio-err {
+    margin: 0 0 8px;
+    color: var(--danger, #d6453d);
+    font-size: 0.85rem;
+  }
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0 6px;
   }
 
   .warn {

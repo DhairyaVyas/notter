@@ -9,6 +9,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.widget.RemoteViews
@@ -28,10 +30,17 @@ import java.util.Locale
  *   folder's, chosen when the widget is added (WidgetConfigActivity) and
  *   changed by tapping its name. Tapping a note opens it; + makes a new note.
  * - Quick buttons (QuickWidget): New note, Today's note, Last note, Search.
+ * - Countdown (CountdownWidget): the time left until the next countdown in
+ *   the notes, or one chosen (CountdownConfigActivity); days, then in the
+ *   last day a ticking clock.
+ * - Today (TodayWidget): the date, the next reminders, Today's note and New.
  *
  * The app hands over what the lists show whenever the notes change
  * (src/lib/widgets.svelte.ts -> updateWidgets); it's kept in SharedPreferences,
- * so the widgets work while Notter is closed. A tap opens Notter with an
+ * so the widgets work while Notter is closed. The countdown and Today widgets
+ * get the reminders and countdowns coming up from the app (reminders.rs
+ * agenda_json, with the reminder alarms and after a background sync). A tap
+ * opens Notter with an
  * action and TapToken (MainActivity -> offer), which the app takes with
  * takeWidgetAction.
  */
@@ -80,14 +89,15 @@ object NotterWidgets {
         p
     }
 
-    /** Opens Notter to do `what` (new, today, last, search, open). */
-    fun intentFor(context: Context, what: String, code: Int, folder: String? = null): PendingIntent {
+    /** Opens Notter to do `what` (new, today, last, search, open with `note`). */
+    fun intentFor(context: Context, what: String, code: Int, folder: String? = null, note: String? = null): PendingIntent {
         val i = Intent(context, MainActivity::class.java)
             .setAction(ACTION_DO)
             .putExtra(EXTRA_DO, what)
             .putExtra(TapToken.EXTRA, TapToken.get(context))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (folder != null) i.putExtra(EXTRA_FOLDER, folder)
+        if (note != null) i.putExtra(EXTRA_NOTE, note)
         // Different data keeps each button's PendingIntent apart.
         i.data = Uri.parse("notter-widget://$what/$code")
         return PendingIntent.getActivity(context, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -140,6 +150,67 @@ object NotterWidgets {
         val quick = manager.getAppWidgetIds(ComponentName(context, QuickWidget::class.java))
         if (quick.isNotEmpty()) QuickWidget.update(context, manager, quick)
         refreshLists(context)
+        refreshAgenda(context)
+    }
+
+    // ---- countdowns and reminders (countdown and Today widgets) ---------------------
+
+    class Entry(val note: String, val title: String, val text: String, val at: Long, val timed: Boolean) {
+        /** What it's called on a widget: its line, else its note's title. */
+        fun label(context: Context): String = text.ifBlank { title.ifBlank { context.getString(R.string.widget_new_note) } }
+
+        /** Tells a countdown apart when the widget shows a chosen one. */
+        val key: String get() = "$note\u0000$text"
+    }
+
+    /** From the app: `{ countdowns: [entry], reminders: [entry] }` (reminders.rs agenda_json). */
+    fun saveAgenda(context: Context, json: String) {
+        prefs(context).edit().putString("agenda", json).apply()
+        refreshAgenda(context)
+    }
+
+    fun agenda(context: Context, key: String): List<Entry> {
+        val a = prefs(context).getString("agenda", null)?.let { runCatching { JSONObject(it) }.getOrNull() }?.optJSONArray(key)
+            ?: return emptyList()
+        return (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            Entry(o.optString("note"), o.optString("title"), o.optString("text"), o.optLong("at"), o.optBoolean("timed"))
+        }
+    }
+
+    fun countdownChoice(context: Context, id: Int): String = prefs(context).getString("countdown_$id", "") ?: ""
+
+    fun setCountdownChoice(context: Context, id: Int, key: String) {
+        prefs(context).edit().putString("countdown_$id", key).apply()
+    }
+
+    fun forgetCountdowns(context: Context, ids: IntArray) {
+        val e = prefs(context).edit()
+        for (id in ids) e.remove("countdown_$id")
+        e.apply()
+    }
+
+    /** Draws the countdown and Today widgets again (new data, a countdown ended, the day changed). */
+    fun refreshAgenda(context: Context) {
+        val manager = AppWidgetManager.getInstance(context)
+        val countdowns = manager.getAppWidgetIds(ComponentName(context, CountdownWidget::class.java))
+        if (countdowns.isNotEmpty()) CountdownWidget.update(context, manager, countdowns)
+        val today = manager.getAppWidgetIds(ComponentName(context, TodayWidget::class.java))
+        if (today.isNotEmpty()) TodayWidget.update(context, manager, today)
+    }
+
+    fun startOfToday(): Long = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    /** "Fri 25 Dec, 18:00" (without the time when none was written). */
+    fun dayAndTime(context: Context, e: Entry): String {
+        var flags = DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_ALL
+        if (e.timed) flags = flags or DateUtils.FORMAT_SHOW_TIME
+        return DateUtils.formatDateTime(context, e.at, flags)
     }
 
     fun refreshLists(context: Context) {
@@ -370,5 +441,163 @@ class WidgetConfigActivity : AppCompatActivity() {
             }
             .setOnDismissListener { finish() }
             .show()
+    }
+}
+
+/** The countdown widget. */
+class CountdownWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        update(context, manager, ids)
+    }
+
+    override fun onDeleted(context: Context, ids: IntArray) {
+        NotterWidgets.forgetCountdowns(context, ids)
+    }
+
+    companion object {
+        private const val DAY = 24L * 60 * 60 * 1000
+
+        fun update(context: Context, manager: AppWidgetManager, ids: IntArray) {
+            for (id in ids) manager.updateAppWidget(id, views(context, id))
+        }
+
+        /** The countdown a widget shows: the one chosen if it's still there, else the next one. */
+        fun pick(context: Context, id: Int): NotterWidgets.Entry? {
+            val now = System.currentTimeMillis()
+            val today = NotterWidgets.startOfToday()
+            val list = NotterWidgets.agenda(context, "countdowns").filter { it.at >= today }
+            val chosen = NotterWidgets.countdownChoice(context, id)
+            return list.firstOrNull { chosen.isNotEmpty() && it.key == chosen }
+                ?: list.firstOrNull { it.at > now || (!it.timed && it.at >= today) }
+        }
+
+        private fun views(context: Context, id: Int): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_countdown)
+            val e = pick(context, id)
+            views.setViewVisibility(R.id.widget_cd_clock, View.GONE)
+            views.setViewVisibility(R.id.widget_cd_big, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_cd_when, View.VISIBLE)
+            if (e == null) {
+                views.setTextViewText(R.id.widget_cd_title, context.getString(R.string.widget_countdown_none))
+                views.setViewVisibility(R.id.widget_cd_big, View.GONE)
+                views.setViewVisibility(R.id.widget_cd_when, View.GONE)
+                views.setOnClickPendingIntent(R.id.widget_cd_root, NotterWidgets.intentFor(context, "last", 500000 + id))
+                return views
+            }
+            views.setTextViewText(R.id.widget_cd_title, e.label(context))
+            views.setTextViewText(R.id.widget_cd_when, NotterWidgets.dayAndTime(context, e))
+            val now = System.currentTimeMillis()
+            val left = e.at - now
+            val days = ((startOfDay(e.at) - NotterWidgets.startOfToday()) / DAY).toInt()
+            when {
+                left <= 0 || (!e.timed && days == 0) -> views.setTextViewText(
+                    R.id.widget_cd_big,
+                    context.getString(if (days == 0 && !e.timed) R.string.widget_countdown_today else R.string.widget_countdown_now),
+                )
+                left < DAY -> {
+                    // The last day: a clock that ticks by itself (also while Notter is closed).
+                    views.setViewVisibility(R.id.widget_cd_big, View.GONE)
+                    views.setViewVisibility(R.id.widget_cd_clock, View.VISIBLE)
+                    views.setChronometer(R.id.widget_cd_clock, SystemClock.elapsedRealtime() + left, null, true)
+                    views.setChronometerCountDown(R.id.widget_cd_clock, true)
+                }
+                else -> views.setTextViewText(R.id.widget_cd_big, context.resources.getQuantityString(R.plurals.widget_days, days, days))
+            }
+            views.setOnClickPendingIntent(R.id.widget_cd_root, NotterWidgets.intentFor(context, "open", 500000 + id, note = e.note))
+            return views
+        }
+
+        private fun startOfDay(ms: Long): Long = Calendar.getInstance().apply {
+            timeInMillis = ms
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+}
+
+/** Chooses what a countdown widget counts down to: the next countdown, or one of them. */
+class CountdownConfigActivity : AppCompatActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val id = try {
+            intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        } catch (e: Exception) {
+            null
+        } ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        setResult(RESULT_CANCELED, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            finish()
+            return
+        }
+        val today = NotterWidgets.startOfToday()
+        val list = NotterWidgets.agenda(this, "countdowns").filter { it.at >= today }
+        val keys = listOf("") + list.map { it.key }
+        val labels = (listOf(getString(R.string.widget_countdown_next)) +
+            list.map { "⏳  ${it.label(this)} · ${NotterWidgets.dayAndTime(this, it)}" }).toTypedArray()
+        val current = keys.indexOf(NotterWidgets.countdownChoice(this, id)).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.widget_countdown_choose)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                NotterWidgets.setCountdownChoice(this, id, keys[which])
+                CountdownWidget.update(this, AppWidgetManager.getInstance(this), intArrayOf(id))
+                setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
+                dialog.dismiss()
+            }
+            .setOnDismissListener { finish() }
+            .show()
+    }
+}
+
+/** The Today widget. */
+class TodayWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        update(context, manager, ids)
+    }
+
+    companion object {
+        private val ROWS = intArrayOf(R.id.widget_today_row1, R.id.widget_today_row2, R.id.widget_today_row3, R.id.widget_today_row4)
+
+        fun update(context: Context, manager: AppWidgetManager, ids: IntArray) {
+            for (id in ids) manager.updateAppWidget(id, views(context, id))
+        }
+
+        private fun views(context: Context, id: Int): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_today)
+            val now = System.currentTimeMillis()
+            views.setTextViewText(
+                R.id.widget_today_date,
+                DateUtils.formatDateTime(context, now, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_NO_YEAR),
+            )
+            val coming = NotterWidgets.agenda(context, "reminders").filter { it.at > now }.take(ROWS.size)
+            ROWS.forEachIndexed { i, row ->
+                val e = coming.getOrNull(i)
+                if (e == null) {
+                    views.setViewVisibility(row, View.GONE)
+                } else {
+                    views.setViewVisibility(row, View.VISIBLE)
+                    views.setTextViewText(row, "${whenLabel(context, e)}   ${e.label(context)}")
+                    views.setOnClickPendingIntent(row, NotterWidgets.intentFor(context, "open", 400000 + id * 8 + i, note = e.note))
+                }
+            }
+            views.setViewVisibility(R.id.widget_today_empty, if (coming.isEmpty()) View.VISIBLE else View.GONE)
+            views.setOnClickPendingIntent(R.id.widget_today_note, NotterWidgets.intentFor(context, "today", 300000 + id))
+            views.setOnClickPendingIntent(R.id.widget_today_new, NotterWidgets.intentFor(context, "new", 310000 + id))
+            return views
+        }
+
+        /** "9:00", "Tomorrow 17:30", "Fri 9:00", "25 Dec 9:00". */
+        private fun whenLabel(context: Context, e: NotterWidgets.Entry): String {
+            val time = DateFormat.getTimeFormat(context).format(Date(e.at))
+            val days = ((e.at - NotterWidgets.startOfToday()) / DateUtils.DAY_IN_MILLIS).toInt()
+            val locale = Locale.getDefault()
+            return when {
+                days == 0 -> time
+                days == 1 -> "${context.getString(R.string.widget_tomorrow)} $time"
+                days < 7 -> "${android.text.format.DateFormat.format("EEE", e.at)} $time"
+                else -> "${android.text.format.DateFormat.format(DateFormat.getBestDateTimePattern(locale, "dMMM"), e.at)} $time"
+            }
+        }
     }
 }

@@ -341,6 +341,13 @@ export interface Todo {
   repeat: string
 }
 
+/** Android: unlocking locked notes with a fingerprint. */
+export interface BiometricStatus {
+  /** A fingerprint (or other strong biometric) is set up on this phone. */
+  available: boolean
+  enabled: boolean
+}
+
 /** Whether reminders can pop up on this device. */
 export interface NotificationPermission {
   /** Always true on desktop (the system settings can still turn them off). */
@@ -622,6 +629,13 @@ export const api = {
   listReminders: () => call<Reminder[]>('list_reminders'),
   /** The Calendar: reminders and countdowns from `from` to `to` ("2026-12-01 00:00"), each time of a repeating one. */
   calendarReminders: (from: string, to: string) => call<Reminder[]>('calendar_reminders', { from, to }),
+  /** Android: fingerprint unlock for locked notes. */
+  biometricStatus: () => call<BiometricStatus>('biometric_status'),
+  /** Turns it on for `password` (check it with unlockSession first), after a fingerprint check. */
+  biometricEnable: (password: string) => call<void>('biometric_enable', { password }),
+  /** The password after a fingerprint check; null when the person chose to type it. */
+  biometricUnlock: () => call<{ password?: string | null }>('biometric_unlock').then((r) => r.password ?? null),
+  biometricDisable: () => call<void>('biometric_disable'),
   /** The To-dos list: every note's open to-dos. */
   listTodos: () => call<Todo[]>('list_todos'),
   /** Ticks a to-do from the list ([x], or a repeating reminder's next time); null when that line changed meanwhile. */

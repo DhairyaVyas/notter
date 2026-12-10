@@ -58,6 +58,11 @@ class ScheduleRemindersArgs {
 }
 
 @InvokeArg
+class BiometricEnableArgs {
+    var password: String = ""
+}
+
+@InvokeArg
 class UpdateWidgetsArgs {
     var data: String = ""
 }
@@ -246,6 +251,14 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve()
     }
 
+    /** The countdown and Today widgets: what's coming up (reminders.rs agenda_json). */
+    @Command
+    fun updateAgenda(invoke: Invoke) {
+        val args = invoke.parseArgs(UpdateWidgetsArgs::class.java)
+        NotterWidgets.saveAgenda(activity.applicationContext, args.data)
+        invoke.resolve()
+    }
+
     /** `{ lists, folders }`: a notes list widget is on the home screen, and the folders they show. */
     @Command
     fun widgetSources(invoke: Invoke) {
@@ -323,6 +336,46 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (e: Exception) {
             invoke.reject(e.message ?: "Couldn't schedule the background sync")
         }
+    }
+
+    /** Fingerprint unlock (Biometric.kt): `{ available, enabled }`. */
+    @Command
+    fun biometricStatus(invoke: Invoke) {
+        val ret = JSObject()
+        ret.put("available", BiometricUnlock.available(activity))
+        ret.put("enabled", BiometricUnlock.enabled(activity))
+        invoke.resolve(ret)
+    }
+
+    /** Turns fingerprint unlock on for `password` (already checked by the app), after a fingerprint check. */
+    @Command
+    fun biometricEnable(invoke: Invoke) {
+        val args = invoke.parseArgs(BiometricEnableArgs::class.java)
+        activity.runOnUiThread {
+            BiometricUnlock.enable(activity, args.password) { error ->
+                if (error == null) invoke.resolve() else invoke.reject(error)
+            }
+        }
+    }
+
+    /** `{ password }` after a fingerprint check; `{}` when the person chose to type it; rejects with what went wrong. */
+    @Command
+    fun biometricUnlock(invoke: Invoke) {
+        activity.runOnUiThread {
+            BiometricUnlock.unlock(activity) { password, error ->
+                when {
+                    password != null -> invoke.resolve(JSObject().apply { put("password", password) })
+                    error != null -> invoke.reject(error)
+                    else -> invoke.resolve(JSObject())
+                }
+            }
+        }
+    }
+
+    @Command
+    fun biometricDisable(invoke: Invoke) {
+        BiometricUnlock.disable(activity)
+        invoke.resolve()
     }
 
     /** `{ scheduled, lastRun, ran, message, unrestricted }` (see BackgroundSync.status). */

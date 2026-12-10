@@ -324,6 +324,52 @@ fn plan_alarms(
         .collect()
 }
 
+/// Android's countdown and Today widgets (Widgets.kt): the reminders and
+/// countdowns coming up, as JSON text `{ countdowns: [...], reminders:
+/// [...] }`, each `{ note, title, text, at, timed }` (`at`: milliseconds since
+/// 1970; a countdown's end, which for one without a time is the start of its
+/// day). Countdowns ending today are kept (the widget says "Today").
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn agenda_json(lib: &notter_core::Library) -> String {
+    agenda_at(lib, now_local()).to_string()
+}
+
+fn agenda_at(lib: &notter_core::Library, now: NaiveDateTime) -> serde_json::Value {
+    const MAX_COUNTDOWNS: usize = 30;
+    const MAX_REMINDERS: usize = 12;
+    let today = now.date().and_hms_opt(0, 0, 0).unwrap_or(now);
+    let due = lib
+        .reminders_due(today, now + chrono::Duration::days(400), true)
+        .unwrap_or_default();
+    let mut countdowns = Vec::new();
+    let mut reminders = Vec::new();
+    for r in due {
+        let Some(at) = r.due_at() else { continue };
+        let entry = |when: NaiveDateTime| {
+            serde_json::json!({
+                "note": r.id,
+                "title": r.title,
+                "text": r.text,
+                "at": epoch_ms(when),
+                "timed": r.timed,
+            })
+        };
+        if r.countdown {
+            let end = if r.timed {
+                at
+            } else {
+                at.date().and_hms_opt(0, 0, 0).unwrap_or(at)
+            };
+            if countdowns.len() < MAX_COUNTDOWNS && end >= today {
+                countdowns.push(entry(end));
+            }
+        } else if at >= now && reminders.len() < MAX_REMINDERS {
+            reminders.push(entry(at));
+        }
+    }
+    serde_json::json!({ "countdowns": countdowns, "reminders": reminders })
+}
+
 // ---- desktop: show them while Notter runs ---------------------------------------
 
 #[cfg(desktop)]
@@ -550,6 +596,7 @@ mod android {
         let mut last: Option<Vec<Alarm>> = None;
         loop {
             let next = alarms(&app);
+            send_agenda(&app).await;
             if last.as_ref() != Some(&next) {
                 let args = serde_json::json!({ "alarms": next });
                 match handle(&app)
@@ -562,6 +609,23 @@ mod android {
             }
             mgr.wake.notified().await;
             settle(&mgr).await;
+        }
+    }
+
+    /// The countdown and Today widgets get what's coming up.
+    async fn send_agenda(app: &AppHandle) {
+        let agenda = {
+            let state = app.state::<AppState>();
+            let Ok(lib) = state.library() else { return };
+            let Ok(l) = lib.lock() else { return };
+            agenda_json(&l)
+        };
+        let args = serde_json::json!({ "data": agenda });
+        if let Err(e) = handle(app)
+            .run_mobile_plugin_async::<serde_json::Value>("updateAgenda", args)
+            .await
+        {
+            log::warn!("couldn't update the widgets' reminders: {e}");
         }
     }
 
@@ -868,6 +932,36 @@ mod tests {
         };
         let alarms = plan_alarms(some, &lib, &mut planner, now);
         assert!(alarms.iter().all(|a| !a.body.starts_with('⏳')));
+        drop(lib);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_widgets_get_whats_coming_up() {
+        let (dir, lib) = library(
+            "agenda",
+            &[(
+                "a",
+                "2026-11-01 10:00:00",
+                "# Plans\nLaunch ⏳ 2026-12-02 18:00\nNew year ⏳ 2027-01-01\nToday's party ⏳ 2026-12-01\nOld ⏳ 2026-11-01\nCall ⏰ 2026-12-01 15:00\nEarlier ⏰ 2026-12-01 09:00",
+            )],
+        );
+        let a = agenda_at(&lib, at("2026-12-01 12:00"));
+        let texts = |key: &str| -> Vec<String> {
+            a[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["text"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(texts("countdowns"), ["Today's party", "Launch", "New year"]);
+        assert_eq!(texts("reminders"), ["Call"]);
+        // A countdown without a time ends at the start of its day.
+        assert_eq!(
+            a["countdowns"][2]["at"].as_i64(),
+            epoch_ms(at("2027-01-01 00:00"))
+        );
         drop(lib);
         let _ = std::fs::remove_dir_all(dir);
     }

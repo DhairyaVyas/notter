@@ -88,6 +88,12 @@ object ReminderAlarms {
             save(context, rest, key)
             for (a in due) show(context, a)
         }
+        // A countdown may have ended, a reminder gone: the widgets show what's next.
+        try {
+            NotterWidgets.refreshAgenda(context)
+        } catch (e: Exception) {
+            // No widgets service on this device.
+        }
     }
 
     /** After a restart: arms the alarms again and shows the ones missed meanwhile. */

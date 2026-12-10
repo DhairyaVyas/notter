@@ -1,6 +1,7 @@
 mod addons;
 mod background;
 mod background_sync;
+mod biometric;
 mod capture;
 mod commands;
 mod history;
@@ -254,6 +255,10 @@ pub fn run() {
             reminders::list_reminders,
             reminders::calendar_reminders,
             commands::list_todos,
+            biometric::biometric_status,
+            biometric::biometric_enable,
+            biometric::biometric_unlock,
+            biometric::biometric_disable,
             commands::tick_todo,
             reminders::reminder_permission,
             background_sync::background_sync_status,
