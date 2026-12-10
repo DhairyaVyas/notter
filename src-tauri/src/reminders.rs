@@ -637,6 +637,27 @@ pub async fn list_reminders(state: tauri::State<'_, AppState>) -> Result<Vec<Rem
     l.reminders(now_local()).map_err(|e| e.to_string())
 }
 
+/// The Calendar: reminders and countdowns not ticked off from `from` to `to`
+/// (local times, "2026-12-01 00:00", at most about a year apart), a
+/// repeating one at each of its times, soonest first.
+#[tauri::command]
+pub async fn calendar_reminders(
+    state: tauri::State<'_, AppState>,
+    from: String,
+    to: String,
+) -> Result<Vec<Reminder>, String> {
+    let parse = |s: &str| {
+        notter_core::reminders::parse_due(s).ok_or_else(|| format!("Not a date and time: {s}"))
+    };
+    let (from, to) = (parse(&from)?, parse(&to)?);
+    if to < from || to - from > chrono::Duration::days(400) {
+        return Err("The calendar shows at most a year at a time.".into());
+    }
+    let lib = state.library()?;
+    let l = lib.lock().map_err(|e| e.to_string())?;
+    l.reminders_due(from, to, true).map_err(|e| e.to_string())
+}
+
 /// Whether reminders can pop up on this device.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

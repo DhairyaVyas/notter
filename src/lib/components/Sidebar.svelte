@@ -220,6 +220,22 @@
           {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
         </div>
       </li>
+      <li role="treeitem" aria-selected={isActive({ kind: 'calendar' })}>
+        <div
+          class="item"
+          class:active={isActive({ kind: 'calendar' })}
+          onclick={() => store.selectView({ kind: 'calendar' })}
+          onkeydown={(e) => e.key === 'Enter' && store.selectView({ kind: 'calendar' })}
+          role="button"
+          tabindex="0"
+          title="Reminders, countdowns and daily notes by day"
+        >
+          <span class="disclosure-space"></span>
+          <span class="icon"><Icon name="calendar" /></span>
+          <span class="label">Calendar</span>
+          {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
+        </div>
+      </li>
     </ul>
 
     {#if favorites.length}

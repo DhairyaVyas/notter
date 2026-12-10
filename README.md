@@ -108,6 +108,8 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Snooze a reminder from its notification (10 min, 1 hour, tomorrow) | 0.7 | ✅ while the notification is on screen | ✅ under Options | ✅ (if the desktop shows buttons) | ✅ |
 | Countdowns notify when they reach zero (can be turned off) | 0.7 | ✅ | ✅ | ✅ | ✅ |
 | "Days since" counters (`/since`, `⏱ 2026-01-01` shows "since 1 Jan · 342 days") | 0.7 | ✅ | ✅ | ✅ | ✅ |
+| Smart dates: dates you write ("25 Dec 5pm", "next Friday", "25/12/2026") get a dotted underline; click one to make it a reminder, countdown or "days since" | 0.7.1 | ✅ | ✅ | ✅ | ✅ |
+| Calendar: a month with the reminders, countdowns and daily notes of each day | 0.7.1 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -356,6 +358,16 @@ Download the file for your system from the **Releases** page of this repository.
   plain text after it.
 - **Days since:** type `/since` and pick a day: `⏱ 2026-01-01` shows as **⏱ since 1 Jan · 342 days** (e.g.
   `No sugar ⏱ 2026-11-01`). It updates at midnight and never notifies.
+- **Smart dates:** dates you write yourself get a faint dotted underline: "25 Dec", "Fri 25 Dec 5pm", "December
+  25, 2026", "25/12/2026", "2026-12-25", "tomorrow at 9:30", "next Friday", "in 3 days" (English month and day
+  names). Click (or tap) one for **Remind Me…**, **Count Down…** or **Days Since…**: the picker opens at that date,
+  and **Set** turns the words into the pill. Whether 03/04 is 3 April or March 4 follows your date format in
+  Settings → Editor. A date without a year is this year's (next year's if this year's was over a week ago). Not in
+  code, links or the note's title. Turn it off in Settings → Editor → **Smart dates**.
+- **Calendar:** **Calendar** in the sidebar shows a month. A dot under a day means reminders (orange), a countdown
+  ending (purple) or a daily note (circle); repeating reminders show on every day they go off. Click a day for its
+  list, and an entry to open its note. **Today** goes back to this month; on today, **Today's Note** opens or makes
+  it.
 
 ### Version history
 Every note keeps earlier versions: ••• → **Version History…** shows them with a preview; **Restore** puts one back

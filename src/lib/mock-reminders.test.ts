@@ -30,4 +30,22 @@ describe('mock backend: reminders', () => {
     expect(await call('take_reminder_tap')).toBeNull()
     expect(await call('reminder_permission', { request: true })).toEqual({ granted: true, canOpenSettings: false })
   })
+
+  it('gives the Calendar each day\'s reminders and countdowns', async () => {
+    const n = await create(
+      '',
+      '# Zeta habits\n\nStretch ⏰ 2031-03-01 08:00 🔁 every day\n- [ ] Rent ⏰ 2031-03-02 10:00 🔁 every month\n- [x] Paid ⏰ 2031-03-02 11:00\nLaunch ⏳ 2031-03-03\nSober ⏱ 2031-01-01\n',
+    )
+    const got = (await call<Reminder[]>('calendar_reminders', { from: '2031-03-01 00:00', to: '2031-03-03 23:59' }))
+      .filter((r) => r.id === n.id)
+      .map((r) => [r.due, r.text, r.countdown, r.repeat])
+    expect(got).toEqual([
+      ['2031-03-01 08:00', 'Stretch', false, 'every day'],
+      ['2031-03-02 08:00', 'Stretch', false, 'every day'],
+      ['2031-03-02 10:00', 'Rent', false, 'every month'],
+      ['2031-03-03 08:00', 'Stretch', false, 'every day'],
+      // Without a time: at 9:00 that day.
+      ['2031-03-03 09:00', 'Launch', true, ''],
+    ])
+  })
 })

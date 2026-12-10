@@ -98,6 +98,7 @@ pub const COMMANDS: &[&str] = &[
     "close_main_window",
     "open_note_window",
     "list_reminders",
+    "calendar_reminders",
     "reminder_permission",
     "background_sync_status",
     "allow_background_sync",

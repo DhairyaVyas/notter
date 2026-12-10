@@ -23,7 +23,7 @@ import type {
 import type { Backlink, BackgroundSyncStatus, NotificationPermission, OutgoingLink, Reminder, TagCount } from './api'
 import { BREAK, isLinkableTitle, scanText, tagKey, titleKey as noteLinkKey, type TextLink } from './editor/linkscan'
 import { formatDate } from './editor/dateformat'
-import { nextTime, repeatText, scanWhen } from './editor/whenscan'
+import { DEFAULT_HOUR, nextTime, nextTimeAfter, parseDue, repeatText, scanWhen, type WhenMark } from './editor/whenscan'
 import { fileNameOf } from './csv'
 import { MIN_PASSWORD } from './locked'
 import { withoutImageSize } from './editor/markdown/imagesize'
@@ -870,29 +870,59 @@ function captureStatus(): CaptureStatus {
 const TICKED = /^\s*(?:>\s*)*(?:[-*+]|\d{1,9}[.)])\s+\[[xX]\]/
 const CHECKBOX = /^\s*(?:>\s*)*(?:[-*+]|\d{1,9}[.)])\s+\[[ xX]\]/
 
-/** The reminders in a body (code and Markdown links don't count). */
-function bodyReminders(body: string): Omit<Reminder, 'id' | 'title' | 'folder'>[] {
-  if (!body.includes('\u23F0')) return []
-  const out: Omit<Reminder, 'id' | 'title' | 'folder'>[] = []
+type BodyReminder = Omit<Reminder, 'id' | 'title' | 'folder'> & { mark: WhenMark }
+
+/** The reminders and countdowns in a body (code and Markdown links don't count), at the time written. */
+function bodyMarks(body: string): BodyReminder[] {
+  if (!body.includes('\u23F0') && !body.includes('\u23F3')) return []
+  const out: BodyReminder[] = []
   const blanked = linkText(body).split('\n')
   body.split('\n').forEach((line, i) => {
     const marks = scanWhen(blanked[i] ?? '')
-    if (!marks.some((m) => m.kind === 'reminder')) return
+    if (!marks.some((m) => m.kind !== 'since')) return
     let rest = line
     for (const m of [...marks].reverse()) rest = rest.slice(0, m.from) + rest.slice(m.to)
     const text = strip(showLinks(rest)).replace(/\s+/g, ' ').trim()
     const todo = CHECKBOX.test(line)
-    const now = new Date()
-    now.setSeconds(0, 0)
     for (const m of marks) {
-      if (m.kind !== 'reminder') continue
-      // A repeating one (not a to-do): its next time.
-      const at = m.repeat && !todo ? nextTime(m.repeat, m.date, now) : m.date
+      if (m.kind === 'since') continue
+      // A countdown without a time notifies at 9:00.
+      const at = m.kind === 'countdown' && !m.timed ? new Date(m.date.getFullYear(), m.date.getMonth(), m.date.getDate(), DEFAULT_HOUR) : m.date
       const repeat = m.repeat ? repeatText(m.repeat) : ''
-      out.push({ due: formatDate(at, 'YYYY-MM-DD HH:mm'), timed: m.timed, text, done: TICKED.test(line), countdown: false, repeat, todo })
+      const due = formatDate(at, 'YYYY-MM-DD HH:mm')
+      out.push({ due, timed: m.timed, text, done: TICKED.test(line), countdown: m.kind === 'countdown', repeat, todo, mark: m })
     }
   })
   return out
+}
+
+/** The reminders in a body; a repeating one (not a to-do) at its next time. */
+function bodyReminders(body: string): Omit<Reminder, 'id' | 'title' | 'folder'>[] {
+  const now = new Date()
+  now.setSeconds(0, 0)
+  return bodyMarks(body)
+    .filter((r) => !r.countdown)
+    .map(({ mark, ...r }) => (mark.repeat && !r.todo ? { ...r, due: formatDate(nextTime(mark.repeat, mark.date, now), 'YYYY-MM-DD HH:mm') } : r))
+}
+
+/** Like the Rust index's reminders_due: from `from` to `to`, each time of a repeating one (at most 100). */
+function remindersBetween(from: Date, to: Date): Reminder[] {
+  const out: Reminder[] = []
+  for (const m of notes.values()) {
+    if (m.deleted != null || m.locked) continue
+    for (const { mark, ...r } of bodyMarks(bodies.get(m.id) ?? '')) {
+      if (r.done) continue
+      const at = (t: Date) => out.push({ ...r, id: m.id, title: m.title, folder: m.folder, due: formatDate(t, 'YYYY-MM-DD HH:mm') })
+      if (mark.repeat && !r.todo) {
+        let t = nextTime(mark.repeat, mark.date, from)
+        for (let n = 0; n < 100 && t <= to; n++, t = nextTimeAfter(mark.repeat, mark.date, t)) at(t)
+      } else {
+        const due = parseDue(r.due)
+        if (due && due >= from && due <= to) at(due)
+      }
+    }
+  }
+  return out.sort((x, y) => (x.due < y.due ? -1 : x.due > y.due ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
 }
 
 const reminderHandlers: Record<string, (a: Args) => unknown> = {
@@ -902,6 +932,11 @@ const reminderHandlers: Record<string, (a: Args) => unknown> = {
       .flatMap((m) => bodyReminders(bodies.get(m.id) ?? '').map((r) => ({ id: m.id, title: m.title, folder: m.folder, ...r })))
       .filter((r) => !r.done)
       .sort((x, y) => (x.due < y.due ? -1 : x.due > y.due ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0)),
+  calendar_reminders: ({ from, to }): Reminder[] => {
+    const start = parseDue(String(from))
+    const end = parseDue(String(to))
+    return start && end ? remindersBetween(start, end) : []
+  },
   reminder_permission: (): NotificationPermission => ({ granted: true, canOpenSettings: false }),
   open_notification_settings: () => undefined,
   background_sync_status: (): BackgroundSyncStatus => ({

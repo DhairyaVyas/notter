@@ -601,6 +601,8 @@ export const api = {
   // Reminders.
   /** Reminders not ticked off yet, soonest first (notes in Recently Deleted and locked notes have none). */
   listReminders: () => call<Reminder[]>('list_reminders'),
+  /** The Calendar: reminders and countdowns from `from` to `to` ("2026-12-01 00:00"), each time of a repeating one. */
+  calendarReminders: (from: string, to: string) => call<Reminder[]>('calendar_reminders', { from, to }),
   /** Android: `request` asks for the notification permission (Android 13+) if it isn't granted. */
   reminderPermission: (request = false) => call<NotificationPermission>('reminder_permission', { request }),
   /** Android: opens the system's notification settings for Notter. */

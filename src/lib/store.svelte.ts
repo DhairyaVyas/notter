@@ -31,6 +31,8 @@ export type View =
   | { kind: 'trash' }
   | { kind: 'tag'; tag: string }
   | { kind: 'reminders' }
+  /** A month with the reminders, countdowns and daily notes of each day (CalendarView). */
+  | { kind: 'calendar' }
 
 export type ListItem =
   | { kind: 'header'; key: string; label: string }
@@ -139,7 +141,8 @@ function inView(m: NoteMeta, view: View, tagged?: Set<string>, reminded?: Set<st
   if (m.deleted != null) return false
   if (view.kind === 'tag') return tagged?.has(m.id) ?? false
   if (view.kind === 'reminders') return reminded?.has(m.id) ?? false
-  if (view.kind === 'all') return !hidden?.size || !hiddenBy(hidden, m.folder)
+  // The Calendar searches like All Notes.
+  if (view.kind === 'all' || view.kind === 'calendar') return !hidden?.size || !hiddenBy(hidden, m.folder)
   return m.folder === view.path
 }
 
@@ -152,6 +155,7 @@ export function viewTitle(view: View): string {
   if (view.kind === 'trash') return 'Recently Deleted'
   if (view.kind === 'tag') return `#${view.tag}`
   if (view.kind === 'reminders') return 'Reminders'
+  if (view.kind === 'calendar') return 'Calendar'
   return folderName(view.path)
 }
 
@@ -329,6 +333,8 @@ class Store {
       return out
     }
     if (view.kind === 'reminders') return this.reminderItems()
+    // CalendarView shows the month instead (search results above work as usual).
+    if (view.kind === 'calendar') return out
     const list = [...this.notes.values()].filter((m) => inView(m, view, this.tagIds, undefined, this.hiddenFolders))
     const sortBy = this.settings?.sortBy ?? 'updated'
     const sign = this.settings?.sortReverse ? -1 : 1
@@ -731,7 +737,7 @@ class Store {
     const meta = await this.guard(api.createNote(folder, `# ${title}\n\n`))
     if (!meta) return
     this.upsert(meta)
-    if (this.view.kind === 'trash' || this.view.kind === 'tag' || this.view.kind === 'reminders') this.view = { kind: 'all' }
+    if (this.view.kind === 'trash' || this.view.kind === 'tag' || this.view.kind === 'reminders' || this.view.kind === 'calendar') this.view = { kind: 'all' }
     await this.selectNote(meta.id)
   }
 
@@ -1060,7 +1066,7 @@ class Store {
     const template = folderTemplate(this.notes, this.settings, folder)
     if (template) return this.newNoteFromTemplate(template.id, folder)
     await this.leaveCurrentNote()
-    if (this.view.kind === 'trash' || this.view.kind === 'tag' || this.view.kind === 'reminders') this.view = { kind: 'all' }
+    if (this.view.kind === 'trash' || this.view.kind === 'tag' || this.view.kind === 'reminders' || this.view.kind === 'calendar') this.view = { kind: 'all' }
     if (this.query) this.setQuery('')
     const meta = await this.guard(api.createNote(folder, ''))
     if (!meta) return

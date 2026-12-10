@@ -6,6 +6,7 @@
   import { templateMenu } from '../templateMenus'
   import { openNoteWindow } from '../windows'
   import { searchTerms } from '../text'
+  import CalendarView from './CalendarView.svelte'
   import Icon from './Icon.svelte'
   import NoteRow from './NoteRow.svelte'
   import VirtualList from './VirtualList.svelte'
@@ -261,13 +262,13 @@
     {#if !(store.narrow && store.selecting)}
     <div class="heading">
       <h2>{viewTitle(store.view)}</h2>
-      <span class="count">
+      <span class="count" class:invisible={store.view.kind === 'calendar' && !store.query}>
         {noteCount} {noteCount === 1 ? 'note' : 'notes'}
         {#if hiddenCount}<span class="hidden-count" title="{hiddenCount} more {hiddenCount === 1 ? 'note is' : 'notes are'} in folders hidden from All Notes" aria-label="{hiddenCount} hidden"><Icon name="eye-off" size={12} />{hiddenCount}</span>{/if}
       </span>
     </div>
     {/if}
-    {#if store.view.kind !== 'trash' && store.view.kind !== 'reminders' && !(store.narrow && store.selecting)}
+    {#if store.view.kind !== 'trash' && store.view.kind !== 'reminders' && store.view.kind !== 'calendar' && !(store.narrow && store.selecting)}
       <button class="icon-btn" onclick={sortMenu} aria-label="Sort notes" title="Sort: {sortLabels[store.settings?.sortBy ?? 'updated']}">
         <Icon name="sort" />
       </button>
@@ -385,6 +386,9 @@
     </div>
   {/if}
 
+  {#if store.view.kind === 'calendar' && !store.query}
+    <CalendarView />
+  {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="list" onkeydown={keydown}>
     {#if store.items.length === 0}
@@ -436,6 +440,7 @@
       </VirtualList>
     {/if}
   </div>
+  {/if}
 
   {#if store.narrow && store.selecting}
     <div class="select-bar" role="toolbar" aria-label="Selected notes">
@@ -465,6 +470,9 @@
 </section>
 
 <style>
+  .count.invisible {
+    visibility: hidden;
+  }
   .notes {
     position: relative;
     display: flex;
