@@ -12,6 +12,8 @@
   import { imageType, isLockedFileHref, lockedFileHrefs } from '../locked'
   import { store, type MenuItem } from '../store.svelte'
   import BoardView from './BoardView.svelte'
+  import IconPicker from './IconPicker.svelte'
+  import { leadingEmoji, withIcon } from '../noteIcon'
   import Icon from './Icon.svelte'
   import Outline from './Outline.svelte'
   import Toolbar from './Toolbar.svelte'
@@ -218,6 +220,14 @@
     editor = null
     active = null
     if (host) host.innerHTML = ''
+  }
+
+  // ••• → Icon…: an emoji at the start of the title (noteIcon.ts).
+  let iconFor = $state<string | null>(null)
+  function setIcon(icon: string | null) {
+    iconFor = null
+    if (!editor) return
+    editor.replaceMarkdown(withIcon(editor.getMarkdown(), icon))
   }
 
   // ••• → Show as Board (remembered per note on this device): the board
@@ -798,6 +808,7 @@
           store.isArchived(meta)
             ? { label: 'Move Out of Archive', icon: 'restore', action: () => void store.unarchiveNote(id) }
             : { label: 'Archive', icon: 'download', action: () => void store.archiveNote(id) },
+          { label: leadingEmoji(meta.title) ? 'Change Icon…' : 'Icon…', icon: 'star', disabled: !editor || readOnly, action: () => (iconFor = id) },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
           { label: 'Focus Mode', icon: 'eye', action: () => (store.focus = true) },
           { label: 'Word Count', icon: 'text', disabled: !editor, action: () => store.showWordCount() },
@@ -1066,6 +1077,10 @@
     {/if}
   </div>
   </div>
+
+  {#if iconFor && meta && iconFor === meta.id}
+    <IconPicker current={leadingEmoji(meta.title)} onpick={setIcon} onclose={() => (iconFor = null)} />
+  {/if}
 
   {#if sketch && SketchEditor}
     <SketchEditor

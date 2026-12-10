@@ -112,6 +112,11 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Calendar: a month with the reminders, countdowns and daily notes of each day | 0.7.1 | ✅ | ✅ | ✅ | ✅ |
 | To-dos: every note's unticked checklist items in one list (Overdue, Today, Upcoming, No Date); tick them there | 0.7.2 | ✅ | ✅ | ✅ | ✅ |
 | Board view: a note's `## headings` as columns and its list items as cards; drag cards (phones: tap → Move to) | 0.7.2 | ✅ | ✅ | ✅ | ✅ |
+| Focus mode: only the note's text (F11 or ••• → Focus Mode) | 0.7.3 | ✅ F11 | ✅ F11 | ✅ F11 | ✅ ••• menu |
+| Quick switcher: Ctrl+K (⌘K) and type part of a title to open a note | 0.7.3 | ✅ | ✅ | ✅ | ✅ ••• → All Commands → Go to Note |
+| Saved searches in the sidebar (the ☆ in the search box) | 0.7.3 | ✅ | ✅ | ✅ | ✅ |
+| Archive: ••• → Archive moves a note to an Archive folder kept out of All Notes | 0.7.3 | ✅ | ✅ | ✅ | ✅ |
+| Note icons: ••• → Icon… puts an emoji at the start of the title | 0.7.3 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -375,6 +380,18 @@ Download the file for your system from the **Releases** page of this repository.
   phone, tap it for **Move to…**. Tick cards, **+ Add** a card, **+ Column** for a new heading. A note without
   headings gets **Make a Board**: To do, Doing and Done, with its checklist sorted into them. Each change is one
   undo step. Which notes show as boards is remembered on each device.
+- **Focus mode:** **F11** (or ••• → **Focus Mode**) hides everything but the note's text: the folders, the note list,
+  the bars and the outline. **Leave Focus** (top right, shows when you point at it) or F11 brings them back.
+- **Quick switcher:** **Ctrl+K** (Mac: ⌘K) lists your recently edited notes; type part of a title and press Enter
+  to open it. (Ctrl+P prints.)
+- **Saved searches:** type a search (e.g. `#work has:todo`) and click the ☆ in the search box: it's kept under
+  **Saved Searches** in the sidebar. Click it to search again; click the filled ☆, or right-click it in the sidebar,
+  to remove it. Saved on this device.
+- **Archive:** ••• → **Archive** moves the note to an **Archive** folder (made the first time) that's hidden from All
+  Notes and the To-dos; open the folder to see archived notes. **Move Out of Archive** takes one back.
+- **Note icons:** ••• → **Icon…** and pick an emoji (type to search): it goes at the start of the note's title, so it
+  shows in the note list, syncs, and other apps see it too. **Remove Icon** in the same window. Links to the note
+  follow, like for any new title.
 - **Calendar:** **Calendar** in the sidebar shows a month. A dot under a day means reminders (orange), a countdown
   ending (purple) or a daily note (circle); repeating reminders show on every day they go off. Click a day for its
   list, and an entry to open its note. **Today** goes back to this month; on today, **Today's Note** opens or makes
