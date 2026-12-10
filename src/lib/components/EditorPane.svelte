@@ -174,7 +174,6 @@
   // Android: fingerprint unlock (Settings → Locked notes) asks for the
   // fingerprint as soon as a locked note shows its lock screen.
   let fingerprint = $state(false)
-  if (store.info?.platform === 'android') void api.biometricStatus().then((b) => (fingerprint = b.enabled)).catch(() => {})
 
   async function unlockWithFingerprint(id: string) {
     if (unlockBusy || lockedId !== id) return
@@ -205,8 +204,18 @@
     unlockPw = ''
     unlockErr = error
     showHint = false
-    if (fingerprint && !error) void unlockWithFingerprint(id)
-    else void tick().then(() => unlockInput?.focus())
+    if (store.info?.platform !== 'android') return void tick().then(() => unlockInput?.focus())
+    // Looked at each time: it may have been turned on (or off) meanwhile.
+    void api
+      .biometricStatus()
+      .then((b) => b.enabled)
+      .catch(() => false)
+      .then((on) => {
+        fingerprint = on
+        if (lockedId !== id) return
+        if (on && !error) void unlockWithFingerprint(id)
+        else void tick().then(() => unlockInput?.focus())
+      })
   }
 
   async function unlock(e: SubmitEvent) {
