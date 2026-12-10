@@ -275,7 +275,11 @@ pub async fn update_settings(
     if (before.keep_running, before.open_at_login) != (next.keep_running, next.open_at_login) {
         crate::background::apply(&app, before.open_at_login != next.open_at_login);
     }
-    if before.reminder_notifications != next.reminder_notifications {
+    if (
+        before.reminder_notifications,
+        before.countdown_notifications,
+    ) != (next.reminder_notifications, next.countdown_notifications)
+    {
         state.reminders.kick();
     }
     let _ = app;

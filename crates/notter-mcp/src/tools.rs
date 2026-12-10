@@ -189,7 +189,8 @@ pub fn definitions(allow_edits: bool) -> Vec<Value> {
                         "line": { "type": "string", "description": "Instead of `text`: part of an existing line to put the reminder on, copied exactly from read_note (it must occur once in the note; not the title)." },
                         "remove": { "type": "string", "description": "With `line`: text on that line the reminder replaces, typically a date written in words (\"by Wed Dec 9, 12:00 pm\"), copied exactly." },
                         "position": { "type": "string", "enum": ["top", "end"], "default": "end", "description": "With `text`: right below the title, or at the end of the note (default)." },
-                        "checklist": { "type": "boolean", "default": true, "description": "With `text`: a \"- [ ] \" checklist item (default) or a plain line." }
+                        "checklist": { "type": "boolean", "description": "With `text`: a \"- [ ] \" checklist item or a plain line. Default: a checklist item, but a plain line with `repeat` (a repeating checklist item is a to-do: it goes off once, and ticking it moves it to the next time)." },
+                        "repeat": { "type": "string", "description": "Makes it repeat: \"every day\", \"every weekday\" (Monday to Friday), \"every week\", \"every 2 weeks\", \"every month\" or \"every year\", starting at `when`." }
                     },
                     "required": ["note", "when"],
                     "additionalProperties": false
@@ -199,7 +200,7 @@ pub fn definitions(allow_edits: bool) -> Vec<Value> {
             json!({
                 "name": "add_countdown",
                 "title": "Add countdown",
-                "description": format!("Add a countdown to a day (and optionally a time), the way Notter's /countdown does: a pill with the date that counts down live (\"16d 4h 23m 10s\"); no notification (use set_reminder for that). Either a new line (`text`) or on an existing line (`line`). Today is {today}."),
+                "description": format!("Add a countdown to a day (and optionally a time), the way Notter's /countdown does: a pill with the date that counts down live (\"16d 4h 23m 10s\"), and a notification when it reaches zero (at 09:00 that day without a time). Either a new line (`text`) or on an existing line (`line`). Today is {today}."),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -757,13 +758,13 @@ fn edit_note(lib: &mut Library, args: &Map<String, Value>) -> Result<String, Str
 
 fn list_reminders(lib: &Library, args: &Map<String, Value>) -> Result<String, String> {
     let limit = opt_limit(args, "limit", 50, 500)?;
+    let now = Local::now().naive_local();
     let all = lib
-        .reminders()
+        .reminders(now)
         .map_err(|e| format!("Couldn't read the reminders: {e}"))?;
     if all.is_empty() {
         return Ok("No reminders. Add one with set_reminder.".into());
     }
-    let now = Local::now().naive_local();
     let mut out = format!("Reminders not ticked off ({}), soonest first:\n", all.len());
     for r in all.iter().take(limit) {
         let when = r
@@ -773,6 +774,16 @@ fn list_reminders(lib: &Library, args: &Map<String, Value>) -> Result<String, St
                 format!("{}{past}", d.format("%a %-d %b %Y, %H:%M"))
             })
             .unwrap_or_else(|| r.due.clone());
+        let when = if r.repeat.is_empty() {
+            when
+        } else if r.todo {
+            format!(
+                "{when} (to-do, repeats {}: ticking it moves it to the next time)",
+                r.repeat
+            )
+        } else {
+            format!("{when} (next time; repeats {})", r.repeat)
+        };
         let title = if r.title.is_empty() {
             "(untitled)"
         } else {
@@ -803,6 +814,23 @@ fn set_marker(
     let m = resolve_for_edit(lib, req_str(args, "note")?)?;
     let mut when = parse_when(req_str(args, if countdown { "date" } else { "when" })?)?;
     when.countdown = countdown;
+    if !countdown && let Some(rule) = opt_str(args, "repeat")? {
+        let rule = rule.trim();
+        let full = if rule.to_ascii_lowercase().starts_with("every") {
+            rule.to_string()
+        } else {
+            format!("every {rule}")
+        };
+        match notter_core::reminders::Repeat::parse(&full) {
+            Some((r, len)) if len == full.len() => when.repeat = Some(r),
+            _ => {
+                return Err(format!(
+                    "`repeat` must be like \"every day\", \"every weekday\", \"every week\", \"every 2 weeks\", \"every month\" or \"every year\", not {}.",
+                    quoted(rule)
+                ));
+            }
+        }
+    }
     let now = Local::now().naive_local();
     if !countdown && when.due() < now - chrono::Duration::minutes(1) {
         return Err(format!(
@@ -836,7 +864,9 @@ fn set_marker(
                     ));
                 }
             },
-            checklist: !countdown && opt_bool_or(args, "checklist", true)?,
+            // A repeating reminder on a checklist line goes off only until
+            // ticked, so a plain line by default.
+            checklist: !countdown && opt_bool_or(args, "checklist", when.repeat.is_none())?,
         },
         (None, Some(find)) => Place::Line {
             find,
@@ -867,13 +897,15 @@ fn set_marker(
         saved.id,
         describe(when, now)
     );
-    if !countdown {
-        out.push_str(if prefs.reminder_notifications {
-            " Notter will show a notification then."
-        } else {
+    out.push_str(match (countdown, prefs.reminder_notifications, prefs.countdown_notifications) {
+        (false, true, _) if when.repeat.is_some() => " Notter will show a notification each time.",
+        (false, true, _) => " Notter will show a notification then.",
+        (false, false, _) => {
             " Reminder notifications are turned off in Notter's settings, so it only shows in the note and in Reminders."
-        });
-    }
+        }
+        (true, true, true) => " Notter will show a notification when it reaches zero.",
+        (true, _, _) => " Countdown notifications are turned off in Notter's settings.",
+    });
     Ok(out)
 }
 

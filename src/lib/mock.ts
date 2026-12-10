@@ -84,6 +84,7 @@ const settings: Settings = {
   templatesFolder: 'Templates',
   folderTemplates: {},
   reminderNotifications: true,
+  countdownNotifications: true,
 }
 
 /** Like the Rust side: nested objects merge, null removes a key. */

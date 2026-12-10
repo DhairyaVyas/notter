@@ -22,7 +22,7 @@ fn at(s: &str) -> NaiveDateTime {
 
 /// (note title, due, text) of the reminders not ticked off.
 fn listed(l: &Library) -> Vec<(String, String, String)> {
-    l.reminders()
+    l.reminders(at("2026-01-01 00:00"))
         .unwrap()
         .into_iter()
         .map(|r| (r.title, r.due, r.text))
@@ -77,7 +77,7 @@ fn reminders_follow_saves_ticks_and_trash() {
     // Typing elsewhere in the note doesn't touch them (no hook call).
     l.save_body(
         &a.id,
-        "# Errands\n\n- [ ] Call the dentist ⏰ 2026-12-01 09:00\n- [ ] Bins ⏰ 2026-11-30\n\nMore text\n",
+        "# Errands\n\n- [ ] Call the dentist ⏰ 2026-12-01 09:00\n- [ ] Bins ⏰ 2026-11-30\n\nMore text\n\n⏳ 2026-12-25\n",
     )
     .unwrap();
     assert_eq!(hook.load(Ordering::SeqCst), 2);
@@ -125,7 +125,7 @@ fn queries_for_the_scheduler() {
     .unwrap();
     l.create("", "# B\n\nthree ⏰ 2026-12-02\n").unwrap();
     let due = |from: &str, to: &str| -> Vec<String> {
-        l.reminders_due(at(from), at(to))
+        l.reminders_due(at(from), at(to), false)
             .unwrap()
             .into_iter()
             .map(|r| r.text)
@@ -134,12 +134,82 @@ fn queries_for_the_scheduler() {
     assert_eq!(due("2026-12-01 09:00", "2026-12-01 09:30"), ["one", "two"]);
     assert_eq!(due("2026-12-01 09:01", "2026-12-01 23:59"), ["two"]);
     assert!(due("2026-12-03 00:00", "2026-12-04 00:00").is_empty());
-    let next = |after: &str| l.next_reminder_after(at(after)).unwrap();
+    let next = |after: &str| l.next_reminder_after(at(after), false).unwrap();
     assert_eq!(next("2026-12-01 08:00"), Some(at("2026-12-01 09:00")));
     // The minute of `after` itself is over (the done one at 09:15 doesn't count).
     assert_eq!(next("2026-12-01 09:00"), Some(at("2026-12-01 09:30")));
     assert_eq!(next("2026-12-01 09:30"), Some(at("2026-12-02 09:00")));
     assert_eq!(next("2026-12-02 09:00"), None);
+}
+
+#[test]
+fn repeating_reminders_and_countdowns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut l = lib(tmp.path());
+    l.create(
+        "",
+        "# Habits\n\nStretch ⏰ 2026-12-01 08:00 🔁 every day\n- [ ] Pay rent ⏰ 2026-12-01 10:00 🔁 every month\nLaunch ⏳ 2026-12-02 18:00\nNew year ⏳ 2027-01-01\nSober ⏱ 2026-01-01\n",
+    )
+    .unwrap();
+    let due = |from: &str, to: &str, countdowns: bool| -> Vec<(String, String)> {
+        l.reminders_due(at(from), at(to), countdowns)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.due, r.text))
+            .collect()
+    };
+    let pairs = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+        v.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    };
+    // Every day from the first time; the to-do only at the time written;
+    // countdowns only when asked for.
+    assert_eq!(
+        due("2026-12-01 00:00", "2026-12-03 23:59", false),
+        pairs(&[
+            ("2026-12-01 08:00", "Stretch"),
+            ("2026-12-01 10:00", "Pay rent"),
+            ("2026-12-02 08:00", "Stretch"),
+            ("2026-12-03 08:00", "Stretch"),
+        ])
+    );
+    assert_eq!(
+        due("2026-12-02 12:00", "2026-12-02 23:59", true),
+        pairs(&[("2026-12-02 18:00", "Launch")])
+    );
+    assert!(due("2026-11-01 00:00", "2026-11-30 23:59", true).is_empty());
+    // A countdown without a time notifies at 09:00.
+    assert_eq!(
+        due("2027-01-01 00:00", "2027-01-01 23:59", true),
+        pairs(&[
+            ("2027-01-01 08:00", "Stretch"),
+            ("2027-01-01 09:00", "New year")
+        ])
+    );
+    let next =
+        |after: &str, countdowns: bool| l.next_reminder_after(at(after), countdowns).unwrap();
+    assert_eq!(
+        next("2026-12-02 08:00", false),
+        Some(at("2026-12-03 08:00"))
+    );
+    assert_eq!(next("2026-12-02 12:00", true), Some(at("2026-12-02 18:00")));
+    // The list: repeating ones at their next time, no countdowns.
+    let list: Vec<(String, String)> = l
+        .reminders(at("2026-12-05 09:00"))
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.due, r.text))
+        .collect();
+    assert_eq!(
+        list,
+        pairs(&[
+            ("2026-12-01 10:00", "Pay rent"),
+            ("2026-12-06 08:00", "Stretch")
+        ])
+    );
+    // has:reminder isn't for countdowns.
+    assert_eq!(flags("Launch ⏳ 2026-12-02 18:00"), 0);
 }
 
 #[test]

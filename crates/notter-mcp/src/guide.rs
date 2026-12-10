@@ -133,8 +133,14 @@ removing those three kinds of lines (/removecolumns).\n\
 off at 09:00), which Notter shows as a date pill, keeps up to date (\"Tomorrow, 14:30\") and notifies at that \
 time. On a checklist line, ticking the box marks it done. Never write a reminder's date in words: it would be \
 plain text, with no pill and no notification.\n\
+- Repeating reminders: set_reminder with `repeat` (\"every day\", \"every weekday\", \"every week\", \"every 2 \
+weeks\", \"every month\", \"every year\") writes `⏰ 2026-12-09 08:00 🔁 every day`. On a plain line it goes off \
+every time; on a checklist line it's a to-do: it goes off once, and ticking it moves it to the next time.\n\
 - /countdown: use the add_countdown tool. It writes `⏳ 2026-12-25 18:00` (or `⏳ 2026-12-25`: to the start \
-of the day), shown as a pill with the date that counts down live (\"16d 4h 23m 10s\"). It never notifies.\n\
+of the day), shown as a pill with the date that counts down live (\"16d 4h 23m 10s\"). It notifies when it \
+reaches zero (one without a time at 09:00 that day).\n\
+- /since (days since): write `⏱ 2026-01-01` (a date only) on the line, e.g. `No sugar ⏱ 2026-11-01`; Notter \
+shows it as a pill \"since 1 Nov · 38 days\".\n\
 - To see reminders already set: list_reminders.\n\n\
 ## Math, formulas and diagrams\n\
 - Math notes: a line ending in `=` shows its answer: `rent = 1450`, `food = 600`, then `rent + food =`. Units \
@@ -209,6 +215,7 @@ mod tests {
             date_format: "D MMM YYYY".into(),
             time_format: "HH:mm".into(),
             reminder_notifications: true,
+            countdown_notifications: true,
             snippets: vec![("meeting".into(), "## Meeting – {date}\n\n- {cursor}".into())],
         };
         let g = guide(&prefs, at(2026, 12, 8, 14, 42));
@@ -262,6 +269,7 @@ mod tests {
             "/datetime",
             "/remind",
             "/countdown",
+            "/since",
             "/formula",
             "/diagram",
             "/highlight",

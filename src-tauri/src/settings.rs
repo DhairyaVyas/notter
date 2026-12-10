@@ -97,6 +97,9 @@ pub struct Settings {
     pub folder_templates: std::collections::BTreeMap<String, String>,
     /// Reminders (`⏰ 2026-12-01 09:00` in a note) pop up as system notifications.
     pub reminder_notifications: bool,
+    /// Countdowns (`⏳ 2026-12-25 18:00`) pop up when they reach zero (with
+    /// reminder notifications on).
+    pub countdown_notifications: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -176,6 +179,7 @@ impl Default for Settings {
             templates_folder: "Templates".into(),
             folder_templates: Default::default(),
             reminder_notifications: true,
+            countdown_notifications: true,
         }
     }
 }
@@ -316,6 +320,7 @@ mod tests {
             .merged(serde_json::json!({ "reminderNotifications": false }))
             .unwrap();
         assert!(!off.reminder_notifications);
+        assert!(s.countdown_notifications);
     }
 
     #[test]

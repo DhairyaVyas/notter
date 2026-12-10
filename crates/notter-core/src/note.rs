@@ -976,7 +976,9 @@ pub fn flags(body: &str) -> u8 {
         }
     }
     if body.contains(crate::reminders::REMINDER)
-        && crate::reminders::extract(body).iter().any(|r| !r.done)
+        && crate::reminders::extract(body)
+            .iter()
+            .any(|r| !r.done && !r.countdown)
     {
         f |= HAS_REMINDER;
     }

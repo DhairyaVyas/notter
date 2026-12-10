@@ -79,6 +79,8 @@ export interface Settings {
   folderTemplates: Record<string, string>
   /** Reminders (⏰ in a note) pop up as system notifications. */
   reminderNotifications: boolean
+  /** Countdowns (⏳) pop up when they reach zero (with reminder notifications on). */
+  countdownNotifications: boolean
 }
 
 /** A finished zip file (backup or folder export). */

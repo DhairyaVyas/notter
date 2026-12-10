@@ -4,7 +4,7 @@
 //! and checks that Notter sees it before saving.
 
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime};
-use notter_core::reminders::{self, COUNTDOWN, DUE_FORMAT, Kind, REMINDER};
+use notter_core::reminders::{self, COUNTDOWN, DUE_FORMAT, Kind, REMINDER, REPEAT, Repeat};
 
 /// Longest reminder text taken (characters); the index keeps 200.
 const MAX_TEXT: usize = 200;
@@ -19,6 +19,8 @@ pub struct When {
     pub time: Option<NaiveTime>,
     /// A countdown (`⏳`, a live "16d 4h 23m 10s") instead of a reminder.
     pub countdown: bool,
+    /// A reminder's repeat rule (`🔁 every week`).
+    pub repeat: Option<Repeat>,
 }
 
 impl When {
@@ -33,13 +35,17 @@ impl When {
     }
 
     /// The marker as Notter writes it: `⏰ 2026-12-09 12:00`, `⏰ 2026-12-09`,
-    /// `⏳ 2026-12-25 18:00` or `⏳ 2026-12-25`.
+    /// `⏰ 2026-12-09 12:00 🔁 every week`, `⏳ 2026-12-25 18:00` or `⏳ 2026-12-25`.
     pub fn marker(self) -> String {
         let symbol = if self.countdown { COUNTDOWN } else { REMINDER };
-        match self.time {
+        let mut out = match self.time {
             Some(_) => format!("{symbol} {}", self.due().format(DUE_FORMAT)),
             None => format!("{symbol} {}", self.date.format("%Y-%m-%d")),
+        };
+        if let (false, Some(rule)) = (self.countdown, self.repeat) {
+            out.push_str(&format!(" {REPEAT} {}", rule.text()));
         }
+        out
     }
 
     fn kind(self) -> Kind {
@@ -54,7 +60,7 @@ impl When {
     fn count_in(self, md: &str) -> usize {
         reminders::scan(md)
             .iter()
-            .filter(|m| m.kind == self.kind() && m.due() == self.due())
+            .filter(|m| m.kind == self.kind() && m.due() == self.due() && m.repeat == self.repeat)
             .count()
     }
 }
@@ -72,6 +78,7 @@ pub fn parse_when(s: &str) -> Result<When, String> {
             date: local.date(),
             time: Some(local.time().with_nanosecond_zero()),
             countdown: false,
+            repeat: None,
         });
     }
     let (date, time) = match s.find([' ', 'T']) {
@@ -99,6 +106,7 @@ pub fn parse_when(s: &str) -> Result<When, String> {
         date,
         time,
         countdown: false,
+        repeat: None,
     })
 }
 
@@ -341,7 +349,10 @@ pub fn describe(when: When, now: NaiveDateTime) -> String {
     } else {
         format!("in {} days", (mins + 12 * 60) / (24 * 60))
     };
-    format!("{out} ({rel})")
+    match when.repeat {
+        Some(rule) => format!("{out} ({rel}), then {}", rule.text()),
+        None => format!("{out} ({rel})"),
+    }
 }
 
 #[cfg(test)]
@@ -358,6 +369,7 @@ mod tests {
             date: NaiveDate::from_ymd_opt(2026, 12, 9).unwrap(),
             time: NaiveTime::from_hms_opt(12, 0, 0),
             countdown: false,
+            repeat: None,
         };
         for s in [
             "2026-12-09 12:00",
@@ -523,9 +535,10 @@ mod tests {
         };
         let (body, _) = with_reminder("# Plans\n", day, &place).unwrap();
         assert_eq!(body, "# Plans\n\nChristmas ⏳ 2026-12-25\n");
+        let found = reminders::extract(&body);
         assert!(
-            reminders::extract(&body).is_empty(),
-            "a countdown never notifies"
+            found.len() == 1 && found[0].countdown,
+            "a countdown notifies when it reaches zero"
         );
         let now = NaiveDate::from_ymd_opt(2026, 12, 8)
             .unwrap()

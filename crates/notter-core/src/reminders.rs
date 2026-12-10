@@ -1,14 +1,22 @@
-//! Reminders (`⏰ 2026-12-01 09:00`) and countdowns (`⏳ 2026-12-25 18:00`).
+//! Reminders (`⏰ 2026-12-01 09:00`), countdowns (`⏳ 2026-12-25 18:00`) and
+//! "days since" counters (`⏱ 2026-01-01`).
 //!
-//! Both are plain text in the note, so they sync like any other text and stay
+//! All are plain text in the note, so they sync like any other text and stay
 //! readable in other apps:
 //!
 //! * `⏰ 2026-12-01 09:00` anywhere on a line: a reminder at that local date
 //!   and time (24-hour clock, `9:00` works too). Without a time
 //!   (`⏰ 2026-12-01`) it goes off at 09:00 ([`DEFAULT_HOUR`]).
+//! * `⏰ 2026-12-01 09:00 🔁 every week`: a repeating reminder ([`Repeat`]:
+//!   every day, weekday, week, month or year, or every 2 weeks …), first at
+//!   the date written. On a plain line it goes off every time. On a checklist
+//!   line it's a to-do: it goes off at the date written, and ticking the box
+//!   (in the editor) writes the next time and unticks it.
 //! * `⏳ 2026-12-25 18:00`: a countdown to that moment, the time read like a
-//!   reminder's; without one (`⏳ 2026-12-25`) to the start of the day. Only
-//!   the editor shows it (a live "16d 4h 23m 10s"); it never notifies.
+//!   reminder's; without one (`⏳ 2026-12-25`) to the start of the day. The
+//!   editor shows it ticking ("16d 4h 23m 10s"); it notifies when it reaches
+//!   zero (one without a time at 09:00 that day), if the app lets it.
+//! * `⏱ 2026-01-01`: counts the days since then ("342 days"); a date only.
 //!
 //! Spaces between the symbol and the date are optional, and the emoji
 //! variation selector some keyboards add after the symbol (U+FE0F) is
@@ -38,6 +46,10 @@ use crate::note::{self, FrontMatter};
 pub const REMINDER: char = '\u{23F0}';
 /// Starts a countdown.
 pub const COUNTDOWN: char = '\u{23F3}';
+/// Starts a "days since" counter.
+pub const SINCE: char = '\u{23F1}';
+/// Starts a reminder's repeat rule (`🔁 every week`).
+pub const REPEAT: char = '\u{1F501}';
 /// The hour a reminder without a time goes off.
 pub const DEFAULT_HOUR: u32 = 9;
 /// How a due time is written in notes and in the index ("2026-12-01 09:00").
@@ -57,6 +69,8 @@ const MAX_TEXT: usize = 200;
 const MAX_REMINDERS: usize = 1000;
 /// The emoji variation selector, which may follow the symbol.
 const VS16: char = '\u{FE0F}';
+/// Most times of one repeating reminder worked out at a time.
+pub const MAX_TIMES: usize = 100;
 
 // ---------------------------------------------------------------------------
 // Scanning
@@ -66,35 +80,253 @@ const VS16: char = '\u{FE0F}';
 pub enum Kind {
     Reminder,
     Countdown,
+    /// "Days since" (`⏱`).
+    Since,
 }
 
-/// A reminder or countdown found in Markdown.
+/// A reminder, countdown or "days since" found in Markdown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marker {
     pub kind: Kind,
-    /// Byte range from the symbol to the end of the date (or time).
+    /// Byte range from the symbol to the end of the date, time or repeat rule.
     pub range: Range<usize>,
     pub date: NaiveDate,
-    /// The time written after the date.
+    /// The time written after the date (not for `⏱`).
     pub time: Option<NaiveTime>,
+    /// A reminder's repeat rule.
+    pub repeat: Option<Repeat>,
 }
 
 impl Marker {
-    /// When a reminder goes off (or the start of a countdown's day).
+    /// When a reminder goes off (the first time), or the start of a
+    /// countdown's or counter's day.
     pub fn due(&self) -> NaiveDateTime {
         let default = match self.kind {
             Kind::Reminder => NaiveTime::from_hms_opt(DEFAULT_HOUR, 0, 0),
-            Kind::Countdown => NaiveTime::from_hms_opt(0, 0, 0),
+            Kind::Countdown | Kind::Since => NaiveTime::from_hms_opt(0, 0, 0),
         };
         self.date
             .and_time(self.time.or(default).unwrap_or(NaiveTime::MIN))
     }
+
+    /// When it notifies: a reminder's (first) time, a countdown's end (or
+    /// 09:00 on its day without a time). Counters never do.
+    pub fn alert_at(&self) -> Option<NaiveDateTime> {
+        match (self.kind, self.time) {
+            (Kind::Reminder, _) | (Kind::Countdown, Some(_)) => Some(self.due()),
+            (Kind::Countdown, None) => self.date.and_hms_opt(DEFAULT_HOUR, 0, 0),
+            (Kind::Since, _) => None,
+        }
+    }
 }
 
-/// Every reminder and countdown in a Markdown body, in order.
+// ---------------------------------------------------------------------------
+// Repeating
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+/// How a reminder repeats, as written after `🔁`: "every day", "every
+/// weekday" (Monday to Friday), "every week", "every month" (on the same day;
+/// the last one in shorter months), "every year", or every few of them
+/// ("every 2 weeks", 1 to 999).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    Every(u32, Unit),
+    Weekdays,
+}
+
+impl Repeat {
+    /// Reads a rule at the start of `s` ("every week …"); returns it and its
+    /// length in bytes. Letters may be upper or lower case; a letter or digit
+    /// right after spoils it.
+    pub fn parse(s: &str) -> Option<(Repeat, usize)> {
+        let word = |at: usize| -> (usize, &str) {
+            let rest = &s[at..];
+            let len = rest
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(rest.len());
+            (len, &rest[..len])
+        };
+        let spaces = |at: usize| s[at..].len() - s[at..].trim_start_matches([' ', '\t']).len();
+        let (len, every) = word(0);
+        if !every.eq_ignore_ascii_case("every") {
+            return None;
+        }
+        let mut at = len;
+        let gap = spaces(at);
+        if gap == 0 {
+            return None;
+        }
+        at += gap;
+        let (len, first) = word(at);
+        let lower = first.to_ascii_lowercase();
+        if lower == "weekday" || lower == "weekdays" {
+            return Some((Repeat::Weekdays, at + len));
+        }
+        let mut n = 1;
+        let (mut len, mut unit) = (len, lower);
+        if unit.bytes().all(|b| b.is_ascii_digit()) {
+            n = unit.parse().ok().filter(|n| (1..1000).contains(n))?;
+            at += len;
+            let gap = spaces(at);
+            if gap == 0 {
+                return None;
+            }
+            at += gap;
+            let w = word(at);
+            len = w.0;
+            unit = w.1.to_ascii_lowercase();
+        }
+        let unit = match unit.trim_end_matches('s') {
+            "day" => Unit::Day,
+            "week" => Unit::Week,
+            "month" => Unit::Month,
+            "year" => Unit::Year,
+            _ => return None,
+        };
+        // "every days" is fine; "every dayss" isn't.
+        let plural = len - unit_name(unit).len();
+        if plural > 1 {
+            return None;
+        }
+        Some((Repeat::Every(n, unit), at + len))
+    }
+
+    /// As written in notes: "every week", "every 2 weeks", "every weekday".
+    pub fn text(self) -> String {
+        match self {
+            Repeat::Weekdays => "every weekday".into(),
+            Repeat::Every(1, unit) => format!("every {}", unit_name(unit)),
+            Repeat::Every(n, unit) => format!("every {n} {}s", unit_name(unit)),
+        }
+    }
+
+    /// The `k`th time (0: `first` itself), for [`Repeat::Every`].
+    fn nth(self, first: NaiveDateTime, k: u32) -> Option<NaiveDateTime> {
+        let Repeat::Every(n, unit) = self else {
+            return None;
+        };
+        let steps = n.checked_mul(k)?;
+        let date = match unit {
+            Unit::Day => first
+                .date()
+                .checked_add_days(chrono::Days::new(steps.into()))?,
+            Unit::Week => first
+                .date()
+                .checked_add_days(chrono::Days::new(u64::from(steps) * 7))?,
+            Unit::Month => first
+                .date()
+                .checked_add_months(chrono::Months::new(steps))?,
+            Unit::Year => first
+                .date()
+                .checked_add_months(chrono::Months::new(steps.checked_mul(12)?))?,
+        };
+        Some(date.and_time(first.time()))
+    }
+
+    /// Its times from `first` on that fall within `from..=to`, at most `cap`.
+    pub fn times(
+        self,
+        first: NaiveDateTime,
+        from: NaiveDateTime,
+        to: NaiveDateTime,
+        cap: usize,
+    ) -> Vec<NaiveDateTime> {
+        let mut out = Vec::new();
+        if to < first || to < from || cap == 0 {
+            return out;
+        }
+        match self {
+            Repeat::Weekdays => {
+                use chrono::Datelike;
+                let mut day = first.date().max(from.date());
+                while out.len() < cap && day <= to.date() {
+                    let t = day.and_time(first.time());
+                    let weekday = day.weekday().number_from_monday() <= 5;
+                    if weekday && t >= first && t >= from && t <= to {
+                        out.push(t);
+                    }
+                    match day.succ_opt() {
+                        Some(next) => day = next,
+                        None => break,
+                    }
+                }
+            }
+            Repeat::Every(n, unit) => {
+                // Start near `from` rather than counting up from `first`.
+                let mut k: u32 = if from <= first {
+                    0
+                } else {
+                    use chrono::Datelike;
+                    let n = i64::from(n);
+                    let guess = match unit {
+                        Unit::Day => (from - first).num_days() / n,
+                        Unit::Week => (from - first).num_days() / (7 * n),
+                        Unit::Month | Unit::Year => {
+                            let months = (i64::from(from.year()) - i64::from(first.year())) * 12
+                                + i64::from(from.month())
+                                - i64::from(first.month());
+                            let per = if unit == Unit::Year { 12 * n } else { n };
+                            months / per
+                        }
+                    };
+                    u32::try_from((guess - 1).max(0)).unwrap_or(u32::MAX)
+                };
+                while out.len() < cap {
+                    let Some(t) = self.nth(first, k) else { break };
+                    if t > to {
+                        break;
+                    }
+                    if t >= from {
+                        out.push(t);
+                    }
+                    k = match k.checked_add(1) {
+                        Some(k) => k,
+                        None => break,
+                    };
+                }
+            }
+        }
+        out
+    }
+
+    /// Its first time after the minute of `after`.
+    pub fn next_after(self, first: NaiveDateTime, after: NaiveDateTime) -> Option<NaiveDateTime> {
+        let from = minute_of(after) + Duration::minutes(1);
+        self.times(first, from, NaiveDateTime::MAX, 1)
+            .into_iter()
+            .next()
+    }
+}
+
+fn unit_name(unit: Unit) -> &'static str {
+    match unit {
+        Unit::Day => "day",
+        Unit::Week => "week",
+        Unit::Month => "month",
+        Unit::Year => "year",
+    }
+}
+
+/// `t` without its seconds.
+fn minute_of(t: NaiveDateTime) -> NaiveDateTime {
+    use chrono::Timelike;
+    t.with_second(0)
+        .and_then(|t| t.with_nanosecond(0))
+        .unwrap_or(t)
+}
+
+/// Every reminder, countdown and counter in a Markdown body, in order.
 pub fn scan(md: &str) -> Vec<Marker> {
     let mut out = Vec::new();
-    if !md.contains([REMINDER, COUNTDOWN]) {
+    if !md.contains([REMINDER, COUNTDOWN, SINCE]) {
         return out;
     }
     links::text_chunks(md, |r| scan_inline(md, r, &mut out));
@@ -125,8 +357,8 @@ fn scan_inline(md: &str, range: Range<usize>, out: &mut Vec<Marker>) {
             b'[' if b.get(i + 1) != Some(&b'[') => {
                 i = skips.markdown_link_end(i).unwrap_or(i + 1);
             }
-            // The first byte of ⏰ and ⏳ (a char boundary: other bytes of
-            // multi-byte characters are never 0xE2).
+            // The first byte of ⏰, ⏳ and ⏱ (a char boundary: other bytes
+            // of multi-byte characters are never 0xE2).
             0xE2 => match parse_marker(md, i, end) {
                 Some(m) => {
                     i = m.range.end;
@@ -156,13 +388,15 @@ fn ends_word(md: &str, at: usize, end: usize) -> bool {
         .is_none_or(|c| !c.is_alphanumeric())
 }
 
-/// Parses a reminder or countdown starting at byte `i`.
+/// Parses a reminder, countdown or counter starting at byte `i`.
 fn parse_marker(md: &str, i: usize, end: usize) -> Option<Marker> {
     let rest = &md[i..end];
     let kind = if rest.starts_with(REMINDER) {
         Kind::Reminder
     } else if rest.starts_with(COUNTDOWN) {
         Kind::Countdown
+    } else if rest.starts_with(SINCE) {
+        Kind::Since
     } else {
         return None;
     };
@@ -187,7 +421,7 @@ fn parse_marker(md: &str, i: usize, end: usize) -> Option<Marker> {
         return None;
     }
     let mut time = None;
-    {
+    if kind != Kind::Since {
         // " 9:00" / " 09:00" (at least one space after the date).
         let mut t = k;
         while t < end && matches!(b[t], b' ' | b'\t') {
@@ -209,11 +443,33 @@ fn parse_marker(md: &str, i: usize, end: usize) -> Option<Marker> {
             }
         }
     }
+    let mut repeat = None;
+    if kind == Kind::Reminder {
+        // " 🔁 every week" (spaces optional before the symbol).
+        let mut t = k;
+        while t < end && matches!(b[t], b' ' | b'\t') {
+            t += 1;
+        }
+        if md[t..end].starts_with(REPEAT) {
+            t += REPEAT.len_utf8();
+            if md[t..end].starts_with(VS16) {
+                t += VS16.len_utf8();
+            }
+            while t < end && matches!(b[t], b' ' | b'\t') {
+                t += 1;
+            }
+            if let Some((rule, len)) = Repeat::parse(&md[t..end]) {
+                repeat = Some(rule);
+                k = t + len;
+            }
+        }
+    }
     Some(Marker {
         kind,
         range: i..k,
         date,
         time,
+        repeat,
     })
 }
 
@@ -221,10 +477,11 @@ fn parse_marker(md: &str, i: usize, end: usize) -> Option<Marker> {
 // Extraction (what the index stores)
 // ---------------------------------------------------------------------------
 
-/// A reminder of a note, as stored in the search index.
+/// A reminder (or countdown) of a note, as stored in the search index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteReminder {
-    /// Local date and time it goes off ([`DUE_FORMAT`]).
+    /// Local date and time it goes off ([`DUE_FORMAT`]; a repeating one: the
+    /// first time; a countdown: when it notifies, see [`Marker::alert_at`]).
     pub due: String,
     /// A time was written (otherwise it goes off at [`DEFAULT_HOUR`]).
     pub timed: bool,
@@ -232,6 +489,13 @@ pub struct NoteReminder {
     pub text: String,
     /// On a checklist line whose box is ticked.
     pub done: bool,
+    /// A countdown reaching zero rather than a reminder.
+    pub countdown: bool,
+    /// Its repeat rule as written ([`Repeat::text`]), or "".
+    pub repeat: String,
+    /// On a checklist line (ticked or not): a repeating one goes off only at
+    /// the time written, which ticking moves on.
+    pub todo: bool,
 }
 
 /// The reminders of a note, in order. Locked notes have none: their body is
@@ -240,18 +504,19 @@ pub fn of_note(fm: &FrontMatter, body: &str) -> Vec<NoteReminder> {
     if fm.locked { Vec::new() } else { extract(body) }
 }
 
-/// The reminders in a Markdown body, in order (countdowns left out).
+/// The reminders and countdowns in a Markdown body, in order (counters left out).
 pub fn extract(md: &str) -> Vec<NoteReminder> {
     let markers = scan(md);
     let mut out = Vec::new();
     // The line of the last reminder: its range, its text and whether it's
     // ticked (worked out once for all the reminders on it).
-    let mut line: Option<(Range<usize>, String, bool)> = None;
+    let mut line: Option<(Range<usize>, String, bool, bool)> = None;
     // The first marker that may be on the line (they come in order).
     let mut first = 0;
-    let reminders = markers.iter().filter(|m| m.kind == Kind::Reminder);
-    for m in reminders.take(MAX_REMINDERS) {
-        let (_, text, done) = match line.take() {
+    let notifying = markers.iter().filter(|m| m.kind != Kind::Since);
+    for m in notifying.take(MAX_REMINDERS) {
+        let Some(due) = m.alert_at() else { continue };
+        let (_, text, done, todo) = match line.take() {
             Some(l) if l.0.contains(&m.range.start) => line.insert(l),
             _ => {
                 let (start, end) = line_bounds(md, m.range.start);
@@ -270,15 +535,18 @@ pub fn extract(md: &str) -> Vec<NoteReminder> {
                     last = other.range.end;
                 }
                 text.push_str(&md[last..end]);
-                let done = is_ticked(&md[start..end]);
-                line.insert((start..end, plain_line(&text), done))
+                let (todo, done) = checkbox(&md[start..end]);
+                line.insert((start..end, plain_line(&text), done, todo))
             }
         };
         out.push(NoteReminder {
-            due: m.due().format(DUE_FORMAT).to_string(),
+            due: due.format(DUE_FORMAT).to_string(),
             timed: m.time.is_some(),
             text: text.clone(),
             done: *done,
+            countdown: m.kind == Kind::Countdown,
+            repeat: m.repeat.map(Repeat::text).unwrap_or_default(),
+            todo: *todo,
         });
     }
     out
@@ -308,18 +576,20 @@ fn plain_line(line: &str) -> String {
     cut
 }
 
-/// A checklist line with its box ticked ("- [x] …", also in quotes and numbered lists).
-fn is_ticked(line: &str) -> bool {
+/// Whether a line is a checklist item ("- [ ] …", also in quotes and
+/// numbered lists), and whether its box is ticked.
+fn checkbox(line: &str) -> (bool, bool) {
     let t = links::strip_quote(line);
     if !links::is_list_item(t) {
-        return false;
+        return (false, false);
     }
     let after_marker = t.trim_start_matches(|c: char| c.is_ascii_digit());
     let rest = after_marker
         .get(1..)
         .unwrap_or("")
         .trim_start_matches([' ', '\t']);
-    rest.starts_with("[x]") || rest.starts_with("[X]")
+    let ticked = rest.starts_with("[x]") || rest.starts_with("[X]");
+    (ticked || rest.starts_with("[ ]"), ticked)
 }
 
 // ---------------------------------------------------------------------------
@@ -340,6 +610,12 @@ pub struct Reminder {
     /// Its line as plain text.
     pub text: String,
     pub done: bool,
+    /// A countdown reaching zero.
+    pub countdown: bool,
+    /// Its repeat rule ("every week"), or "".
+    pub repeat: String,
+    /// On a checklist line.
+    pub todo: bool,
     /// When its note was last changed (local time; `updated` in the note, so
     /// the time on the device that changed it).
     #[serde(skip)]
@@ -350,6 +626,39 @@ impl Reminder {
     pub fn due_at(&self) -> Option<NaiveDateTime> {
         parse_due(&self.due)
     }
+
+    /// The rule it goes off by every time (repeating, not a to-do).
+    fn repeats(&self) -> Option<Repeat> {
+        if self.todo || self.repeat.is_empty() {
+            return None;
+        }
+        Repeat::parse(&self.repeat).map(|(rule, _)| rule)
+    }
+}
+
+/// `rows` (from the index) with each repeating one (not a to-do) turned into
+/// its times within `from..=to` (at most `cap` each), soonest first.
+fn with_times(
+    rows: Vec<Reminder>,
+    from: NaiveDateTime,
+    to: NaiveDateTime,
+    cap: usize,
+) -> Vec<Reminder> {
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let (Some(rule), Some(first)) = (r.repeats(), r.due_at()) else {
+            out.push(r);
+            continue;
+        };
+        for t in rule.times(first, from, to, cap) {
+            out.push(Reminder {
+                due: t.format(DUE_FORMAT).to_string(),
+                ..r.clone()
+            });
+        }
+    }
+    out.sort_by(|a, b| a.due.cmp(&b.due).then_with(|| a.id.cmp(&b.id)));
+    out
 }
 
 /// A note's `updated` (milliseconds since 1970) as local time.
@@ -368,26 +677,51 @@ pub fn parse_due(s: &str) -> Option<NaiveDateTime> {
 /// Answered from the search index, which is kept up to date on every save,
 /// scan and sync. Notes in Recently Deleted and locked notes have none.
 impl Library {
-    /// Reminders not ticked off yet, soonest first.
-    pub fn reminders(&self) -> Result<Vec<Reminder>> {
-        self.index.reminders(None)
+    /// Reminders not ticked off yet (no countdowns), soonest first; a
+    /// repeating one at its next time from the minute of `now`.
+    pub fn reminders(&self, now: NaiveDateTime) -> Result<Vec<Reminder>> {
+        let rows = self.index.reminders(None, false)?;
+        Ok(with_times(rows, minute_of(now), NaiveDateTime::MAX, 1))
     }
 
-    /// Reminders not ticked off that go off from `from` to `to` (both
-    /// included; minutes, the seconds don't count).
-    pub fn reminders_due(&self, from: NaiveDateTime, to: NaiveDateTime) -> Result<Vec<Reminder>> {
-        self.index.reminders(Some((
-            from.format(DUE_FORMAT).to_string(),
-            to.format(DUE_FORMAT).to_string(),
-        )))
+    /// Reminders (and with `countdowns`, countdowns reaching zero) not ticked
+    /// off that go off from `from` to `to` (both included; minutes, the
+    /// seconds don't count), soonest first. A repeating one comes once for
+    /// each of its times (at most [`MAX_TIMES`]).
+    pub fn reminders_due(
+        &self,
+        from: NaiveDateTime,
+        to: NaiveDateTime,
+        countdowns: bool,
+    ) -> Result<Vec<Reminder>> {
+        let rows = self.index.reminders(
+            Some((
+                from.format(DUE_FORMAT).to_string(),
+                to.format(DUE_FORMAT).to_string(),
+            )),
+            countdowns,
+        )?;
+        Ok(with_times(rows, minute_of(from), to, MAX_TIMES))
     }
 
-    /// When the next reminder not ticked off goes off, after the minute of `after`.
-    pub fn next_reminder_after(&self, after: NaiveDateTime) -> Result<Option<NaiveDateTime>> {
-        Ok(self
+    /// When the next reminder (or countdown) not ticked off goes off, after
+    /// the minute of `after`.
+    pub fn next_reminder_after(
+        &self,
+        after: NaiveDateTime,
+        countdowns: bool,
+    ) -> Result<Option<NaiveDateTime>> {
+        let next = self
             .index
-            .next_reminder_after(&after.format(DUE_FORMAT).to_string())?
-            .and_then(|s| parse_due(&s)))
+            .next_reminder_after(&after.format(DUE_FORMAT).to_string(), countdowns)?
+            .and_then(|s| parse_due(&s));
+        let repeating = self
+            .index
+            .repeating_reminders()?
+            .iter()
+            .filter_map(|r| r.repeats()?.next_after(r.due_at()?, after))
+            .min();
+        Ok(next.into_iter().chain(repeating).min())
     }
 }
 
@@ -409,6 +743,38 @@ pub struct NotifyLog {
     /// Notifications shown, and on a phone also the alarms handed to it (the
     /// phone shows those itself): "note id|due" -> local time.
     pub shown: BTreeMap<String, String>,
+    /// Notifications snoozed on this computer (a phone keeps its own).
+    pub snoozed: Vec<Snoozed>,
+}
+
+/// A notification snoozed with one of its buttons: shown again at `at`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Snoozed {
+    pub note: String,
+    pub title: String,
+    pub body: String,
+    /// Local time ([`DUE_FORMAT`]).
+    pub at: String,
+}
+
+/// The notification buttons: (id, label).
+pub const SNOOZE_CHOICES: [(&str, &str); 3] = [
+    ("snooze-10", "10 min"),
+    ("snooze-60", "1 hour"),
+    ("snooze-tomorrow", "Tomorrow"),
+];
+
+/// When a notification snoozed `now` with button `choice` comes back: in 10
+/// minutes, in an hour, or tomorrow at 09:00.
+pub fn snooze_until(choice: &str, now: NaiveDateTime) -> Option<NaiveDateTime> {
+    let now = minute_of(now);
+    match choice {
+        "snooze-10" => Some(now + Duration::minutes(10)),
+        "snooze-60" => Some(now + Duration::hours(1)),
+        "snooze-tomorrow" => now.date().succ_opt()?.and_hms_opt(DEFAULT_HOUR, 0, 0),
+        _ => None,
+    }
 }
 
 const CHECKED_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
@@ -453,14 +819,25 @@ fn alerts_of(
         if r.done || !keep(r, at) {
             continue;
         }
+        // A countdown says so (it may share a notification with reminders).
+        let text = if r.countdown {
+            let what = r.text.trim();
+            if what.is_empty() {
+                format!("{COUNTDOWN} Countdown finished")
+            } else {
+                format!("{COUNTDOWN} {what}: countdown finished")
+            }
+        } else {
+            r.text.clone()
+        };
         match at_index.entry((r.id.as_str(), at)) {
-            Entry::Occupied(e) => alerts[*e.get()].texts.push(r.text.clone()),
+            Entry::Occupied(e) => alerts[*e.get()].texts.push(text),
             Entry::Vacant(e) => {
                 e.insert(alerts.len());
                 alerts.push(Alert {
                     note: r.id.clone(),
                     title: r.title.clone(),
-                    texts: vec![r.text.clone()],
+                    texts: vec![text],
                     due: at,
                     missed: now - at > Duration::minutes(LATE_MINUTES),
                 });
@@ -535,6 +912,36 @@ impl Planner {
         for a in alerts {
             self.log.shown.insert(a.key(), at.clone());
         }
+    }
+
+    /// Keeps a snoozed notification until its time.
+    pub fn snooze(&mut self, s: Snoozed) {
+        self.log
+            .snoozed
+            .retain(|o| !(o.note == s.note && o.body == s.body));
+        self.log.snoozed.push(s);
+    }
+
+    /// The snoozed notifications due by `now` (taken out). Ones more than
+    /// [`MISSED_HOURS`] late are dropped.
+    pub fn take_snoozed(&mut self, now: NaiveDateTime) -> Vec<Snoozed> {
+        let oldest = now - Duration::hours(MISSED_HOURS);
+        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.log.snoozed)
+            .into_iter()
+            .partition(|s| parse_due(&s.at).is_none_or(|t| t <= now));
+        self.log.snoozed = later;
+        due.into_iter()
+            .filter(|s| parse_due(&s.at).is_some_and(|t| t >= oldest))
+            .collect()
+    }
+
+    /// When the next snoozed notification comes back.
+    pub fn next_snoozed(&self) -> Option<NaiveDateTime> {
+        self.log
+            .snoozed
+            .iter()
+            .filter_map(|s| parse_due(&s.at))
+            .min()
     }
 
     /// Moves on to `now` without showing anything (notifications are off):
@@ -695,6 +1102,8 @@ mod tests {
             [
                 ("2026-12-01 09:00", "Call the dentist", false),
                 ("2026-12-02 10:00", "Pay the rent", true),
+                // The countdown on that line (it notifies at 09:00).
+                ("2026-12-24 09:00", "Pay the rent", true),
                 ("2026-12-03 09:00", "Upper", true),
                 ("2026-12-04 09:00", "Numbered", true),
                 ("2026-12-05 09:00", "Quoted", true),
@@ -729,6 +1138,9 @@ mod tests {
             timed: true,
             text: text.into(),
             done: false,
+            countdown: false,
+            repeat: String::new(),
+            todo: false,
             // Written well before.
             edited: Some(at("2026-11-01 00:00:00")),
         }
@@ -915,5 +1327,256 @@ mod tests {
             wait_until_next(Some(at("2026-12-01 08:00:00")), now, cap),
             Some(std::time::Duration::ZERO)
         );
+    }
+
+    #[test]
+    fn reads_repeat_rules() {
+        fn rule(s: &str) -> Option<(String, &str)> {
+            Repeat::parse(s).map(|(r, len)| (r.text(), &s[..len]))
+        }
+        assert_eq!(
+            rule("every week"),
+            Some(("every week".into(), "every week"))
+        );
+        assert_eq!(
+            rule("Every Day, then"),
+            Some(("every day".into(), "Every Day"))
+        );
+        assert_eq!(
+            rule("every weekday"),
+            Some(("every weekday".into(), "every weekday"))
+        );
+        assert_eq!(
+            rule("every weekdays"),
+            Some(("every weekday".into(), "every weekdays"))
+        );
+        assert_eq!(
+            rule("every 2 weeks"),
+            Some(("every 2 weeks".into(), "every 2 weeks"))
+        );
+        assert_eq!(
+            rule("every  3\tmonths."),
+            Some(("every 3 months".into(), "every  3\tmonths"))
+        );
+        assert_eq!(
+            rule("every 1 year"),
+            Some(("every year".into(), "every 1 year"))
+        );
+        for bad in [
+            "every",
+            "everyday",
+            "every fortnight",
+            "every 0 days",
+            "every 1000 days",
+            "every 2",
+            "every weeks2",
+            "every dayss",
+            "each week",
+        ] {
+            assert_eq!(rule(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn finds_repeating_reminders_and_counters() {
+        let m = &scan("Stretch ⏰ 2026-12-01 08:00 🔁 every day, ok")[0];
+        assert_eq!(m.repeat, Some(Repeat::Every(1, Unit::Day)));
+        assert_eq!(
+            &"Stretch ⏰ 2026-12-01 08:00 🔁 every day, ok"[m.range.clone()],
+            "⏰ 2026-12-01 08:00 🔁 every day"
+        );
+        // Without a time, the emoji selector, no space before the symbol.
+        let m = &scan("⏰ 2026-12-01🔁\u{FE0F} every 2 weeks")[0];
+        assert_eq!(
+            (m.repeat, m.time),
+            (Some(Repeat::Every(2, Unit::Week)), None)
+        );
+        // Not a rule: the reminder alone.
+        let m = &scan("⏰ 2026-12-01 09:00 🔁 sometimes")[0];
+        assert_eq!(
+            (m.repeat, m.range.len()),
+            (None, "⏰ 2026-12-01 09:00".len())
+        );
+        // Only reminders repeat.
+        assert_eq!(scan("⏳ 2026-12-25 🔁 every year")[0].repeat, None);
+        // Days since: a date only.
+        assert_eq!(
+            found("Sober ⏱ 2026-01-01 08:00"),
+            [(Kind::Since, "2026-01-01 00:00".into(), "⏱ 2026-01-01")]
+        );
+        assert_eq!(scan("⏱\u{FE0F}2026-01-01")[0].kind, Kind::Since);
+        // Counters don't notify, and leave the line's text.
+        let r = extract(
+            "- [ ] Pay ⏰ 2026-12-01 10:00 🔁 every month ⏱ 2026-01-01\nStretch ⏰ 2026-12-01 08:00 🔁 every weekday",
+        );
+        let got: Vec<(&str, &str, &str, bool)> = r
+            .iter()
+            .map(|x| (x.due.as_str(), x.text.as_str(), x.repeat.as_str(), x.todo))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("2026-12-01 10:00", "Pay", "every month", true),
+                ("2026-12-01 08:00", "Stretch", "every weekday", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn works_out_the_times() {
+        let first = at("2026-01-31 09:00:00");
+        let times = |rule: Repeat, from: &str, to: &str| -> Vec<String> {
+            rule.times(first, at(from), at(to), 10)
+                .iter()
+                .map(|t| t.format("%a %Y-%m-%d %H:%M").to_string())
+                .collect()
+        };
+        // Months: the last day when there's no 31st, always from the first time.
+        assert_eq!(
+            times(
+                Repeat::Every(1, Unit::Month),
+                "2026-01-01 00:00:00",
+                "2026-05-01 00:00:00"
+            ),
+            [
+                "Sat 2026-01-31 09:00",
+                "Sat 2026-02-28 09:00",
+                "Tue 2026-03-31 09:00",
+                "Thu 2026-04-30 09:00"
+            ]
+        );
+        // From the middle, `from` and `to` included.
+        assert_eq!(
+            times(
+                Repeat::Every(2, Unit::Week),
+                "2026-02-28 09:00:00",
+                "2026-03-28 09:00:00"
+            ),
+            [
+                "Sat 2026-02-28 09:00",
+                "Sat 2026-03-14 09:00",
+                "Sat 2026-03-28 09:00"
+            ]
+        );
+        // Weekdays (31 Jan 2026 is a Saturday).
+        assert_eq!(
+            times(
+                Repeat::Weekdays,
+                "2026-01-01 00:00:00",
+                "2026-02-04 00:00:00"
+            ),
+            ["Mon 2026-02-02 09:00", "Tue 2026-02-03 09:00"]
+        );
+        assert_eq!(
+            times(
+                Repeat::Every(1, Unit::Year),
+                "2027-12-01 00:00:00",
+                "2032-12-01 00:00:00"
+            ),
+            [
+                "Mon 2028-01-31 09:00",
+                "Wed 2029-01-31 09:00",
+                "Thu 2030-01-31 09:00",
+                "Fri 2031-01-31 09:00",
+                "Sat 2032-01-31 09:00"
+            ]
+        );
+        // Far away: found without counting up from the start; at most `cap`.
+        assert_eq!(
+            times(
+                Repeat::Every(1, Unit::Day),
+                "2126-01-01 09:00:00",
+                "2126-01-02 09:00:00"
+            ),
+            ["Tue 2126-01-01 09:00", "Wed 2126-01-02 09:00"]
+        );
+        assert_eq!(
+            Repeat::Every(1, Unit::Day)
+                .times(first, first, NaiveDateTime::MAX, 3)
+                .len(),
+            3
+        );
+        assert!(
+            times(
+                Repeat::Every(1, Unit::Day),
+                "2025-01-01 00:00:00",
+                "2026-01-31 08:59:00"
+            )
+            .is_empty()
+        );
+        // Next: after the minute of `after`.
+        let daily = Repeat::Every(1, Unit::Day);
+        assert_eq!(
+            daily.next_after(first, at("2026-01-01 00:00:00")),
+            Some(first)
+        );
+        assert_eq!(
+            daily.next_after(first, at("2026-02-03 09:00:40")),
+            Some(at("2026-02-04 09:00:00"))
+        );
+    }
+
+    #[test]
+    fn countdowns_notify_at_zero_or_at_nine() {
+        let r = extract("Launch ⏳ 2026-12-02 18:00\nNew year ⏳ 2027-01-01\nSober ⏱ 2026-01-01");
+        let got: Vec<(&str, bool, bool)> = r
+            .iter()
+            .map(|x| (x.due.as_str(), x.countdown, x.timed))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("2026-12-02 18:00", true, true),
+                ("2027-01-01 09:00", true, false)
+            ]
+        );
+        let mut cd = reminder("a", "2026-12-02 18:00", "Launch");
+        cd.countdown = true;
+        let mut empty = reminder("b", "2026-12-02 18:00", "");
+        empty.countdown = true;
+        let alerts = upcoming(&[cd, empty], at("2026-12-02 17:00:00"));
+        assert_eq!(alerts[0].texts, ["⏳ Launch: countdown finished"]);
+        assert_eq!(alerts[1].texts, ["⏳ Countdown finished"]);
+    }
+
+    #[test]
+    fn snoozed_notifications_come_back_once() {
+        let now = at("2026-12-01 09:00:30");
+        assert_eq!(
+            snooze_until("snooze-10", now),
+            Some(at("2026-12-01 09:10:00"))
+        );
+        assert_eq!(
+            snooze_until("snooze-60", now),
+            Some(at("2026-12-01 10:00:00"))
+        );
+        assert_eq!(
+            snooze_until("snooze-tomorrow", now),
+            Some(at("2026-12-02 09:00:00"))
+        );
+        assert_eq!(snooze_until("tap", now), None);
+        let mut p = Planner::new(NotifyLog::default(), now);
+        let s = |body: &str, at: &str| Snoozed {
+            note: "a".into(),
+            title: "Errands".into(),
+            body: body.into(),
+            at: at.into(),
+        };
+        p.snooze(s("Call", "2026-12-01 09:10"));
+        p.snooze(s("Bins", "2026-12-01 10:00"));
+        // Snoozed again: the later time replaces the first.
+        p.snooze(s("Call", "2026-12-01 09:20"));
+        assert_eq!(p.next_snoozed(), Some(at("2026-12-01 09:20:00")));
+        assert!(p.take_snoozed(at("2026-12-01 09:15:00")).is_empty());
+        assert_eq!(
+            p.take_snoozed(at("2026-12-01 09:20:00")),
+            [s("Call", "2026-12-01 09:20")]
+        );
+        assert!(p.take_snoozed(at("2026-12-01 09:21:00")).is_empty());
+        // Kept in the log; more than a day late: dropped.
+        let mut again = Planner::new(p.log().clone(), now);
+        assert_eq!(again.next_snoozed(), Some(at("2026-12-01 10:00:00")));
+        assert!(again.take_snoozed(at("2026-12-03 10:00:00")).is_empty());
+        assert_eq!(again.next_snoozed(), None);
     }
 }

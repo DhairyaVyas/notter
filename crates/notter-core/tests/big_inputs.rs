@@ -116,10 +116,12 @@ fn many_reminders_on_one_line() {
     // A reminder per line works as before.
     let body = "- [x] Bins ⏰ 2026-12-01 07:00 ⏳ 2026-12-25\n- [ ] Call ⏰ 2026-12-02\n";
     let found = reminders::extract(body);
-    assert_eq!(found.len(), 2);
+    // The countdown counts too (it notifies at zero).
+    assert_eq!(found.len(), 3);
     assert_eq!((found[0].text.as_str(), found[0].done), ("Bins", true));
+    assert!(found[1].countdown && found[1].done);
     assert_eq!(
-        (found[1].text.as_str(), found[1].due.as_str()),
+        (found[2].text.as_str(), found[2].due.as_str()),
         ("Call", "2026-12-02 09:00")
     );
 }

@@ -107,6 +107,8 @@ pub struct Prefs {
     pub time_format: String,
     /// Settings → Reminders: notifications on.
     pub reminder_notifications: bool,
+    /// Settings → Reminders: countdowns notify when they reach zero.
+    pub countdown_notifications: bool,
     /// The user's own slash commands: (trigger, text).
     pub snippets: Vec<(String, String)>,
 }
@@ -117,6 +119,7 @@ impl Default for Prefs {
             date_format: "D MMM YYYY".into(),
             time_format: "HH:mm".into(),
             reminder_notifications: true,
+            countdown_notifications: true,
             snippets: Vec::new(),
         }
     }
@@ -158,6 +161,10 @@ fn parse_prefs(v: &Value) -> Prefs {
         time_format: format("timeFormat", d.time_format),
         reminder_notifications: v
             .get("reminderNotifications")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        countdown_notifications: v
+            .get("countdownNotifications")
             .and_then(Value::as_bool)
             .unwrap_or(true),
         snippets,

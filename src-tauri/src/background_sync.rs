@@ -306,7 +306,7 @@ fn finish(
         message: Some(message),
         widgets: Some(widgets.to_string()),
         alarms: Some(crate::reminders::alarms_in(
-            settings.reminder_notifications,
+            crate::reminders::Wanted::of(settings),
             lib,
             data_dir,
         )),
