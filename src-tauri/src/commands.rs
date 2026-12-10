@@ -137,7 +137,7 @@ pub async fn frontend_ready(app: AppHandle, window: tauri::WebviewWindow) -> Cmd
 
 /// Desktop: the system's folder picker, attached to `window`. `None` if cancelled.
 #[cfg(desktop)]
-async fn ask_folder(
+pub(crate) async fn ask_folder(
     window: &tauri::WebviewWindow,
     title: &str,
     start: Option<PathBuf>,

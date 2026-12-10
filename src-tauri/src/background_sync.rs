@@ -478,7 +478,7 @@ mod tests {
         let v = serde_json::to_value(not_run("Sync is off.")).unwrap();
         assert_eq!(
             v,
-            serde_json::json!({ "ran": false, "message": "Sync is off.", "widgets": null, "alarms": null })
+            serde_json::json!({ "ran": false, "message": "Sync is off.", "widgets": null, "alarms": null, "agenda": null })
         );
     }
 }

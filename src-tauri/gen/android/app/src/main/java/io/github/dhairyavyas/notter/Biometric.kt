@@ -2,9 +2,9 @@ package io.github.dhairyavyas.notter
 
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
-import android.hardware.fingerprint.FingerprintManager
 import android.os.Build
 import android.os.CancellationSignal
 import android.security.keystore.KeyGenParameterSpec
@@ -46,10 +46,8 @@ object BiometricUnlock {
                 @Suppress("DEPRECATION")
                 bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
             } else {
-                @Suppress("DEPRECATION")
-                val fm = context.getSystemService(FingerprintManager::class.java) ?: return false
-                @Suppress("DEPRECATION")
-                fm.isHardwareDetected && fm.hasEnrolledFingerprints()
+                // Android 9: a fingerprint reader (setting it up fails, and says so, without a fingerprint).
+                context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
             }
         } catch (e: Exception) {
             false

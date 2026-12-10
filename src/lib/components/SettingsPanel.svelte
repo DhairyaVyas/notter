@@ -14,6 +14,7 @@
   import LockSettings from './LockSettings.svelte'
   import TemplateSettings from './TemplateSettings.svelte'
   import { backUpAllNotes } from '../backup'
+  import AutoBackupSettings from './AutoBackupSettings.svelte'
   import { checkForUpdates } from '../updates.svelte'
   import ReminderSettings from './ReminderSettings.svelte'
 
@@ -222,6 +223,7 @@
           <div class="row">
             <button class="secondary small" onclick={() => backUpAllNotes()}><Icon name="download" size={15} /> Back Up All Notes…</button>
           </div>
+          <AutoBackupSettings />
         </section>
         <ReminderSettings />
 

@@ -58,6 +58,13 @@ class ScheduleRemindersArgs {
 }
 
 @InvokeArg
+class SaveBackupArgs {
+    var path: String = ""
+    var name: String = ""
+    var keep: Int = 10
+}
+
+@InvokeArg
 class BiometricEnableArgs {
     var password: String = ""
 }
@@ -466,6 +473,41 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (e: Exception) {
             invoke.reject(e.message ?: "Couldn't open the settings")
         }
+    }
+
+    /** Settings → Backup: Android's folder picker. `{ name }`, or `{}` if cancelled. */
+    @Command
+    fun chooseBackupFolder(invoke: Invoke) {
+        startActivityForResult(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "chooseBackupFolderResult")
+    }
+
+    @ActivityCallback
+    fun chooseBackupFolderResult(invoke: Invoke, result: ActivityResult) {
+        val tree = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || tree == null) {
+            invoke.resolve(JSObject())
+            return
+        }
+        try {
+            AutoBackup.setTree(activity, tree)
+            invoke.resolve(JSObject().apply { put("name", AutoBackup.name(activity, tree)) })
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: "That folder can't be used.")
+        }
+    }
+
+    /** Copies today's backup zip into the folder picked (AutoBackup.save). */
+    @Command
+    fun saveBackup(invoke: Invoke) {
+        val args = invoke.parseArgs(SaveBackupArgs::class.java)
+        Thread {
+            try {
+                AutoBackup.save(activity.applicationContext, args.path, args.name, args.keep)
+                invoke.resolve()
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "The backup couldn't be saved.")
+            }
+        }.start()
     }
 
     @Command

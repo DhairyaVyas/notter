@@ -1,4 +1,5 @@
 mod addons;
+mod autobackup;
 mod background;
 mod background_sync;
 mod biometric;
@@ -142,6 +143,7 @@ pub fn run() {
             smart::start(app.handle().clone());
             lock::start(app.handle().clone());
             reminders::start(app.handle().clone());
+            autobackup::start(app.handle().clone());
 
             // The window starts hidden and is shown once the UI has drawn
             // (unless Notter started at sign-in: then it waits in the tray).
@@ -255,6 +257,9 @@ pub fn run() {
             reminders::list_reminders,
             reminders::calendar_reminders,
             commands::list_todos,
+            autobackup::backup_status,
+            autobackup::backup_choose_folder,
+            autobackup::backup_now,
             biometric::biometric_status,
             biometric::biometric_enable,
             biometric::biometric_unlock,

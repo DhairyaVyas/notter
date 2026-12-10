@@ -55,6 +55,8 @@ export interface Settings {
   snippets: Snippet[]
   /** Searches kept in the sidebar (the ☆ in the search box). */
   savedSearches: string[]
+  /** A zip of every note once a day in a chosen folder. */
+  autoBackup: boolean
   aiAllowEdits: boolean
   showNotePath: boolean
   listFolderLabels: 'auto' | 'always' | 'never'
@@ -339,6 +341,19 @@ export interface Todo {
   timed: boolean
   /** Its reminder's repeat rule ("every week"), or "". */
   repeat: string
+}
+
+/** Settings → Backup: the daily automatic backups. */
+export interface BackupStatus {
+  /** They work on this device. */
+  supported: boolean
+  enabled: boolean
+  /** Where they go ("" not chosen yet). */
+  folder: string
+  /** The last one that worked: when (ms, 0 none) and its file name. */
+  last: number
+  file: string
+  error: string | null
 }
 
 /** Android: unlocking locked notes with a fingerprint. */
@@ -629,6 +644,11 @@ export const api = {
   listReminders: () => call<Reminder[]>('list_reminders'),
   /** The Calendar: reminders and countdowns from `from` to `to` ("2026-12-01 00:00"), each time of a repeating one. */
   calendarReminders: (from: string, to: string) => call<Reminder[]>('calendar_reminders', { from, to }),
+  /** Settings → Backup: the daily backups. */
+  backupStatus: () => call<BackupStatus>('backup_status'),
+  /** The system's folder picker for them; the status afterwards. */
+  backupChooseFolder: () => call<BackupStatus>('backup_choose_folder'),
+  backupNow: () => call<BackupStatus>('backup_now'),
   /** Android: fingerprint unlock for locked notes. */
   biometricStatus: () => call<BiometricStatus>('biometric_status'),
   /** Turns it on for `password` (check it with unlockSession first), after a fingerprint check. */

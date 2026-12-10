@@ -60,6 +60,7 @@ const settings: Settings = {
   linkTitles: true,
   smartDates: true,
   savedSearches: [],
+  autoBackup: false,
   outlineVisible: false,
   toolbar: 'simple',
   outlineSide: 'right',
@@ -1000,6 +1001,12 @@ const reminderHandlers: Record<string, (a: Args) => unknown> = {
     return start && end ? remindersBetween(start, end) : []
   },
   reminder_permission: (): NotificationPermission => ({ granted: true, canOpenSettings: false }),
+  // Daily backups: not in the browser.
+  backup_status: () => ({ supported: false, enabled: false, folder: '', last: 0, file: '', error: null }),
+  backup_choose_folder: () => ({ supported: false, enabled: false, folder: '', last: 0, file: '', error: null }),
+  backup_now: () => {
+    throw new Error('Not in the browser.')
+  },
   // Fingerprint unlock: Android only.
   biometric_status: () => ({ available: false, enabled: false }),
   biometric_enable: () => {

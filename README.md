@@ -117,6 +117,10 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Saved searches in the sidebar (the ☆ in the search box) | 0.7.3 | ✅ | ✅ | ✅ | ✅ |
 | Archive: ••• → Archive moves a note to an Archive folder kept out of All Notes | 0.7.3 | ✅ | ✅ | ✅ | ✅ |
 | Note icons: ••• → Icon… puts an emoji at the start of the title | 0.7.3 | ✅ | ✅ | ✅ | ✅ |
+| Countdown widget (the next countdown, or one you choose; a ticking clock in the last day) | 0.7.4 | — | — | — | ✅ |
+| Today widget: the date, your next reminders, Today's note and + | 0.7.4 | — | — | — | ✅ |
+| Unlock locked notes with your fingerprint (Android 9 and newer) | 0.7.4 | — | — | — | ✅ |
+| Automatic daily backup: a .zip of every note in a folder you choose, the newest 10 kept | 0.7.5 | ✅ while Notter runs | ✅ while Notter runs | ✅ while Notter runs | ✅ when you open Notter |
 
 ---
 
@@ -319,6 +323,11 @@ Download the file for your system from the **Releases** page of this repository.
 - **Back up:** **Settings → General → Back Up All Notes…** (or Ctrl+/) saves one .zip with every note, folder and
   attachment, named like `Notter backup 2026-11-29.zip` (on Android it opens the share sheet). For one folder,
   right-click it → **Export Folder as Zip…** (it takes along the pictures and files its notes use).
+- **Back up every day:** **Settings → General → Backup → Back up every day**, then **Choose Folder…** (pick one
+  outside the notes folder, e.g. one your cloud drive copies). Once a day Notter saves `Notter backup YYYY-MM-DD.zip`
+  there and deletes the oldest beyond 10 (only its own backups; other files in the folder are left alone). On a
+  computer it happens while Notter runs (also in the tray); on a phone when you open Notter. **Back Up Now** makes
+  one right away; Settings shows when the last one was made, or what went wrong.
 - **Print a folder:** right-click a folder → **Print Folder or Save as PDF…**: every note in it (and its subfolders)
   on its own page.
 - **Word count:** ••• → **Word Count** shows words, characters, paragraphs and reading time for the note, and for the
@@ -438,6 +447,10 @@ the tray. (On Linux the tray needs `libayatana-appindicator3`, which most deskto
     bigger or smaller. Locked notes show only their title.
   - **Quick buttons:** **New note**, **Today** (today's note), **Last note** (the one you edited last) and
     **Search**.
+  - **Countdown:** the time left until the next countdown in your notes (`⏳`), or one you pick when you add it (touch
+    and hold it → reconfigure to change). Days, then in the last day a clock that ticks by itself; "Today" or "Now"
+    when it's reached. Tap it to open the note.
+  - **Today:** the date, your next four reminders (tap one to open its note), **Today's note** and **+**.
 
   The widgets update a moment after you change a note, and keep working while Notter is closed.
 - **A note in its own window:** double-click a note in the list, or right-click it (or its ••• menu) → **Open in
@@ -471,6 +484,11 @@ Locked notes are encrypted in the file, in sync and in exports; the list, search
 a short title (at most 40 characters, or just "Locked note" for a note of one line). One password opens all locked
 notes; they lock again after 15 minutes or when you close the window (or with the open-padlock button).
 **A forgotten password can't be recovered.**
+
+- **Fingerprint (Android 9 and newer):** **Settings → Locked notes → Unlock with fingerprint**, type the password once.
+  Then a locked note asks for your fingerprint (**Use Fingerprint** tries again; **Use password** to type it). The
+  password stays on the phone, encrypted with a key that only a fingerprint check can use; adding a new fingerprint
+  turns this off (turn it on again with the password).
 
 - **Pictures and files** in a locked note are encrypted too (since 0.6): in the `_attachments` folder they show up as
   `….locked` files that no other program can open. Notter shows them only in memory; a PDF or other file you open

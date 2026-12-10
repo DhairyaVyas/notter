@@ -36,6 +36,55 @@ pub fn export_zip(root: &Path, dest: &Path) -> Result<usize> {
     Ok(write_zip(root, None, dest, |_, _| {})?.notes)
 }
 
+/// Automatic backups (Settings → Backup): one zip a day, the newest
+/// [`KEEP_BACKUPS`] kept, named so they sort by date.
+pub const BACKUP_PREFIX: &str = "Notter backup ";
+pub const KEEP_BACKUPS: usize = 10;
+
+/// "Notter backup 2026-12-09.zip".
+pub fn backup_file_name(day: chrono::NaiveDate) -> String {
+    format!("{BACKUP_PREFIX}{}.zip", day.format("%Y-%m-%d"))
+}
+
+/// Whether `name` is one of the automatic backups (others in the folder are never touched).
+pub fn is_backup_file(name: &str) -> bool {
+    name.strip_prefix(BACKUP_PREFIX)
+        .and_then(|rest| rest.strip_suffix(".zip"))
+        .is_some_and(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok())
+}
+
+/// The automatic backups among `names` to delete so that the newest `keep` stay.
+pub fn backups_to_delete(names: &[String], keep: usize) -> Vec<String> {
+    let mut backups: Vec<&String> = names.iter().filter(|n| is_backup_file(n)).collect();
+    backups.sort_by(|a, b| b.cmp(a));
+    backups.into_iter().skip(keep).cloned().collect()
+}
+
+/// Today's automatic backup: a zip of every note in `dir` (made again if
+/// there's one from today already), then the oldest beyond [`KEEP_BACKUPS`]
+/// deleted. Returns the zip's path and what's in it.
+pub fn daily_backup(
+    root: &Path,
+    dir: &Path,
+    day: chrono::NaiveDate,
+) -> Result<(PathBuf, ZipSummary)> {
+    if !dir.is_dir() {
+        return Err(Error::Invalid(format!(
+            "The backup folder isn't there: {}",
+            dir.display()
+        )));
+    }
+    let dest = dir.join(backup_file_name(day));
+    let summary = write_zip(root, None, &dest, |_, _| {})?;
+    let names: Vec<String> = fs::read_dir(dir)?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect();
+    for old in backups_to_delete(&names, KEEP_BACKUPS) {
+        let _ = fs::remove_file(dir.join(old));
+    }
+    Ok((dest, summary))
+}
+
 /// Names that never go into a zip: hidden files and folders (Recently Deleted,
 /// the app's temp files, `.git`, `.DS_Store`, …) and other programs' temp and
 /// lock files (`~$Report.docx`, `notes.md~`, `x.tmp`, `Thumbs.db`, …).
@@ -675,5 +724,36 @@ mod tests {
         let missing_dir = tmp.path().join("no such dir/x.zip");
         assert!(write_zip(&root, None, &missing_dir, |_, _| {}).is_err());
         assert!(!dest.exists());
+    }
+
+    #[test]
+    fn daily_backups_keep_the_newest_ten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("notes");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("A.md"), "# A\n").unwrap();
+        let dir = tmp.path().join("Backups");
+        fs::create_dir_all(&dir).unwrap();
+        // Twelve older backups and a file of the user's own.
+        for d in 1..=12 {
+            fs::write(dir.join(format!("Notter backup 2026-11-{d:02}.zip")), "old").unwrap();
+        }
+        fs::write(dir.join("Notter backup notes.zip"), "mine").unwrap();
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        let (path, summary) = daily_backup(&root, &dir, day).unwrap();
+        assert_eq!(path.file_name().unwrap(), "Notter backup 2026-12-09.zip");
+        assert_eq!(summary.notes, 1);
+        let mut names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 11);
+        assert_eq!(names[0], "Notter backup 2026-11-04.zip");
+        assert!(names.contains(&"Notter backup notes.zip".to_string()));
+        // Again the same day: replaced, nothing else deleted.
+        daily_backup(&root, &dir, day).unwrap();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 11);
+        assert!(daily_backup(&root, &tmp.path().join("gone"), day).is_err());
     }
 }
