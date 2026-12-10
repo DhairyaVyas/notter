@@ -1430,6 +1430,39 @@ class Store {
     }
   }
 
+  /** Notes in the Archive folder (or a folder inside it). */
+  isArchived(m: NoteMeta): boolean {
+    return m.folder.toLowerCase() === 'archive' || m.folder.toLowerCase().startsWith('archive/')
+  }
+
+  /**
+   * ••• → Archive: moves the note to the Archive folder (made the first
+   * time), which is kept out of All Notes (Hide from All Notes, synced).
+   */
+  async archiveNote(id: string): Promise<void> {
+    await this.flushEditor?.()
+    let folder = this.folders.find((f) => f.toLowerCase() === 'archive')
+    if (!folder) {
+      const snap = await this.guard(api.createFolder('', 'Archive'))
+      if (!snap) return
+      this.applyLocal(snap)
+      folder = snap.folders.find((f) => f.toLowerCase() === 'archive') ?? 'Archive'
+    }
+    if (!hiddenBy(this.hiddenFolders, folder)) {
+      const snap = await this.guard(api.setFolderHidden(folder, true))
+      if (snap) this.applyLocal(snap)
+    }
+    const meta = await this.guard(api.moveNote(id, folder))
+    if (!meta) return
+    this.upsert(meta)
+    this.notify('Archived: it’s in the Archive folder, out of All Notes and the To-dos.')
+  }
+
+  /** ••• → Move Out of Archive: back to Notes (the top level). */
+  async unarchiveNote(id: string): Promise<void> {
+    await this.moveNote(id, '')
+  }
+
   async setNoteMath(id: string, math: boolean | null): Promise<void> {
     const meta = await this.guard(api.setNoteMath(id, math))
     if (meta) this.upsert(meta)

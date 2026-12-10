@@ -92,6 +92,9 @@ export function buildCommands(): Command[] {
               ]
             : []),
           { id: 'move', group: 'Notes', label: 'Move Note to…', keywords: 'folder', run: onNote((id) => (store.moveTarget = id)) },
+          store.isArchived(note)
+            ? { id: 'archive', group: 'Notes', label: 'Move Note Out of Archive', keywords: 'unarchive restore', run: onNote((id) => void store.unarchiveNote(id)) }
+            : { id: 'archive', group: 'Notes', label: 'Archive Note', keywords: 'hide store away', run: onNote((id) => void store.archiveNote(id)) },
           { id: 'copy-text', group: 'Notes', label: 'Copy Note as Text', keywords: 'share clipboard', run: onNote((id) => void copyNote(id, 'text')) },
           { id: 'copy-md', group: 'Notes', label: 'Copy Note as Markdown', keywords: 'share clipboard raw source', run: onNote((id) => void copyNote(id, 'markdown')) },
           { id: 'copy-selection-md', group: 'Notes', label: 'Copy Selection as Markdown (or the whole note)', keys: 'Mod+Shift+C', keywords: 'share clipboard raw source selected text', run: onNote((id) => void copyAsMarkdown(id)) },

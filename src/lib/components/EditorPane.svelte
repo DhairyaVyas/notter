@@ -795,6 +795,9 @@
           meta.locked
             ? { label: 'Remove Lock', icon: 'unlock', action: () => void store.removeLock(id) }
             : { label: 'Lock Note', icon: 'lock', action: () => void store.lockNote(id) },
+          store.isArchived(meta)
+            ? { label: 'Move Out of Archive', icon: 'restore', action: () => void store.unarchiveNote(id) }
+            : { label: 'Archive', icon: 'download', action: () => void store.archiveNote(id) },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
           { label: 'Focus Mode', icon: 'eye', action: () => (store.focus = true) },
           { label: 'Word Count', icon: 'text', disabled: !editor, action: () => store.showWordCount() },
