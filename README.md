@@ -110,6 +110,8 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | "Days since" counters (`/since`, `⏱ 2026-01-01` shows "since 1 Jan · 342 days") | 0.7 | ✅ | ✅ | ✅ | ✅ |
 | Smart dates: dates you write ("25 Dec 5pm", "next Friday", "25/12/2026") get a dotted underline; click one to make it a reminder, countdown or "days since" | 0.7.1 | ✅ | ✅ | ✅ | ✅ |
 | Calendar: a month with the reminders, countdowns and daily notes of each day | 0.7.1 | ✅ | ✅ | ✅ | ✅ |
+| To-dos: every note's unticked checklist items in one list (Overdue, Today, Upcoming, No Date); tick them there | 0.7.2 | ✅ | ✅ | ✅ | ✅ |
+| Board view: a note's `## headings` as columns and its list items as cards; drag cards (phones: tap → Move to) | 0.7.2 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -364,6 +366,15 @@ Download the file for your system from the **Releases** page of this repository.
   and **Set** turns the words into the pill. Whether 03/04 is 3 April or March 4 follows your date format in
   Settings → Editor. A date without a year is this year's (next year's if this year's was over a week ago). Not in
   code, links or the note's title. Turn it off in Settings → Editor → **Smart dates**.
+- **To-dos:** **To-dos** in the sidebar lists the checklist items you haven't ticked, from every note (not
+  templates or folders hidden from All Notes): **Overdue**, **Today** and **Upcoming** by the reminder on the line,
+  then **No Date**. The number next to it counts the ones due today or overdue. Tick one there and it's ticked in its
+  note (a repeating one moves to its next time); click its text to open the note.
+- **Board view:** ••• → **Show as Board** shows the note's `## headings` as columns and the list items under them as
+  cards (it stays an ordinary note: **Show as Note** goes back). Drag a card to another column with the mouse; on a
+  phone, tap it for **Move to…**. Tick cards, **+ Add** a card, **+ Column** for a new heading. A note without
+  headings gets **Make a Board**: To do, Doing and Done, with its checklist sorted into them. Each change is one
+  undo step. Which notes show as boards is remembered on each device.
 - **Calendar:** **Calendar** in the sidebar shows a month. A dot under a day means reminders (orange), a countdown
   ending (purple) or a daily note (circle); repeating reminders show on every day they go off. Click a day for its
   list, and an entry to open its note. **Today** goes back to this month; on today, **Today's Note** opens or makes

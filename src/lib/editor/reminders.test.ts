@@ -488,3 +488,17 @@ describe('/remind and /countdown', () => {
     expect(editor.getMarkdown()).toBe('Pay ⏰ 2026-11-28 15:00 rent\n')
   })
 })
+
+describe('replaceMarkdown (the board view)', () => {
+  it('changes only what differs, as one undo step, and a ticked repeating to-do moves on', () => {
+    fixDate()
+    const { editor, onChange, tiptap } = mount('# Plan\n\n## To do\n\n- [ ] Rent ⏰ 2026-11-05 10:00 🔁 every month\n\n## Done\n')
+    editor.replaceMarkdown('# Plan\n\n## To do\n- [x] Rent ⏰ 2026-11-05 10:00 🔁 every month\n\n## Done\n')
+    expect(editor.getMarkdown()).toBe('# Plan\n\n## To do\n\n- [ ] Rent ⏰ 2026-12-05 10:00 🔁 every month\n\n## Done\n')
+    expect(onChange).toHaveBeenCalled()
+    editor.replaceMarkdown('# Plan\n\n## To do\n\n## Done\n- [ ] Rent ⏰ 2026-12-05 10:00 🔁 every month\n')
+    expect(editor.getMarkdown()).toBe('# Plan\n\n## To do\n\n## Done\n\n- [ ] Rent ⏰ 2026-12-05 10:00 🔁 every month\n')
+    tiptap.commands.undo()
+    expect(editor.getMarkdown()).toBe('# Plan\n\n## To do\n\n- [ ] Rent ⏰ 2026-11-05 10:00 🔁 every month\n\n## Done\n')
+  })
+})

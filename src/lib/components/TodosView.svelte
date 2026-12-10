@@ -133,7 +133,8 @@
   .todo.done .text {
     text-decoration: line-through;
   }
-  button {
+  .box,
+  .body {
     margin: 0;
     border: 0;
     background: none;

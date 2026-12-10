@@ -5,11 +5,13 @@
   import { MAX_BYTES, SYNC_BYTES, decode, detectDelimiter, isCsvName, looksBinary, tableForNote, tooBigMessage } from '../csv'
   import { createEditor, noteLinkKey, type ActiveState, type NotterEditor, type SlashOptions } from '../editor'
   import { loadFolds, saveFolds } from '../folds'
+  import { isBoard, setBoard } from '../boards'
   import { copyAsMarkdown, selectedMarkdown, shareMenu } from '../share'
   import { fold } from '../text'
   import { imageUrl, rootPartsOf } from '../safehtml'
   import { imageType, isLockedFileHref, lockedFileHrefs } from '../locked'
   import { store, type MenuItem } from '../store.svelte'
+  import BoardView from './BoardView.svelte'
   import Icon from './Icon.svelte'
   import Outline from './Outline.svelte'
   import Toolbar from './Toolbar.svelte'
@@ -218,8 +220,31 @@
     if (host) host.innerHTML = ''
   }
 
+  // ••• → Show as Board (remembered per note on this device): the board
+  // shows the editor's text and changes it with replaceMarkdown.
+  let boardOn = $state(false)
+  let boardMd = $state('')
+  function refreshBoard() {
+    if (boardOn && editor) boardMd = editor.getMarkdown()
+  }
+  function toggleBoard(id: string) {
+    boardOn = !boardOn
+    setBoard(id, boardOn)
+    refreshBoard()
+    if (!boardOn) editor?.focus()
+  }
+  $effect(() => {
+    const id = doc?.id
+    const ed = editor
+    untrack(() => {
+      boardOn = !!id && !!ed && isBoard(id)
+      refreshBoard()
+    })
+  })
+
   function onChange() {
     dirty = true
+    refreshBoard()
     active = editor?.active() ?? null
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void flush(), 600)
@@ -304,6 +329,7 @@
         if (d.body !== lastSaved) {
           editor.setMarkdown(d.body)
           lastSaved = d.body
+          refreshBoard()
         }
         doc = d
       })
@@ -771,6 +797,9 @@
             : { label: 'Lock Note', icon: 'lock', action: () => void store.lockNote(id) },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
           { label: 'Word Count', icon: 'text', disabled: !editor, action: () => store.showWordCount() },
+          ...(meta.deleted == null && !readOnly
+            ? [{ label: boardOn ? 'Show as Note' : 'Show as Board', icon: boardOn ? 'list' : 'table', disabled: !editor, action: () => toggleBoard(id) }]
+            : []),
           // Only with the caret in a checklist (also how phones get them).
           ...(editor ? checklistMenuItems(editor) : []),
           { label: 'Version History…', icon: 'history', action: () => { store.history = { kind: 'note', id } } },
@@ -1008,9 +1037,12 @@
     {#if meta && doc?.warning && doc.id === meta.id && lockedId !== meta.id}
       <p class="lock-warning" role="note"><Icon name="lock" size={14} /> {doc.warning}</p>
     {/if}
+    {#if boardOn && editor && meta && lockedId !== meta.id && !readOnly}
+      <BoardView markdown={boardMd} onchange={(md) => editor?.replaceMarkdown(md)} onexit={() => toggleBoard(meta.id)} />
+    {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="host" class:hidden={!meta || lockedId === meta.id} bind:this={host} oncontextmenu={editorMenu}></div>
-    {#if meta && backlinks.length && lockedId !== meta.id}
+    <div class="host" class:hidden={!meta || lockedId === meta.id || (boardOn && !readOnly)} bind:this={host} oncontextmenu={editorMenu}></div>
+    {#if meta && backlinks.length && lockedId !== meta.id && !(boardOn && !readOnly)}
       <section class="backlinks" aria-label="Linked from">
         <h3><Icon name="link" size={14} /> Linked from {backlinks.length} note{backlinks.length === 1 ? '' : 's'}</h3>
         {#each backlinks as b (b.id)}
@@ -1036,7 +1068,7 @@
     />
   {/if}
 
-  {#if meta && !readOnly && store.narrow && lockedId !== meta.id}
+  {#if meta && !readOnly && store.narrow && lockedId !== meta.id && !boardOn}
     <!-- On phones the formatting bar sits at the bottom, just above the keyboard. -->
     <div class="bottom-bar">
       <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} onfile={() => void pickFile()} onsketch={() => void openSketch(null)} compact={true} />

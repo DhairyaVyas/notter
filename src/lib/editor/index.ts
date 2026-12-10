@@ -161,6 +161,11 @@ export interface NotterEditor {
   selectionMarkdown(): string | null
   /** Replaces the content without an undo step and without calling onChange (history is reset). */
   setMarkdown(md: string): void
+  /**
+   * Changes the content to `md` as an edit (one undo step, onChange is
+   * called): only the part that differs is replaced (e.g. the board view).
+   */
+  replaceMarkdown(md: string): void
   focus(atStart?: boolean): void
   setBlock(t: BlockType): void
   toggleMark(m: 'bold' | 'italic' | 'underline' | 'strike'): void
@@ -488,6 +493,20 @@ export function createEditor(opts: EditorOptions): NotterEditor {
     getMarkdown: () => serializeMarkdown(editor.state.doc),
     selectionMarkdown: () => selectionMarkdown(editor.state),
     setMarkdown: loadMarkdown,
+    replaceMarkdown: (md) => {
+      let next = parseMarkdown(md, editor.schema)
+      if (next.lastChild?.type.name !== 'paragraph') next = next.copy(next.content.addToEnd(editor.schema.nodes.paragraph.create()))
+      const doc = editor.state.doc
+      const start = doc.content.findDiffStart(next.content)
+      if (start == null) return
+      let { a: endA, b: endB } = doc.content.findDiffEnd(next.content)!
+      const overlap = start - Math.min(endA, endB)
+      if (overlap > 0) {
+        endA += overlap
+        endB += overlap
+      }
+      editor.view.dispatch(editor.state.tr.replace(start, endA, next.slice(start, endB)))
+    },
     focus: (atStart) => {
       editor.commands.focus(atStart ? 'start' : undefined)
     },
