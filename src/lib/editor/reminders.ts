@@ -1,14 +1,19 @@
-// Reminders (⏰ 2026-12-01 09:00) and countdowns (⏳ 2026-12-25 18:00) in the editor.
+// Reminders (⏰ 2026-12-01 09:00, also repeating: 🔁 every week), countdowns
+// (⏳ 2026-12-25 18:00) and "days since" counters (⏱ 2026-01-01) in the editor.
 // The syntax (the same as the Rust core's) is in whenscan.ts; nothing counts
 // in code or in the text of Markdown links, and a reminder on a checklist
 // item is done once the box is ticked.
 //
 // Shown with decorations only, so the note keeps exactly the text above.
 // Away from the caret the text is hidden and a chip shows it readably
-// ("⏰ Tue 1 Dec, 9:00", "⏳ Fri 25 Dec, 18:00 · 16d 4h 23m 10s"); with the
-// caret next to it the text shows, to edit by hand. Clicking (or tapping) a
-// chip opens the date and time picker to change it. /remind and /countdown
-// (slash.ts) open the picker to insert one at the caret. A countdown's time
+// ("⏰ Tue 1 Dec, 9:00", "⏰ Wed 2 Dec, 8:00 🔁 daily", "⏳ Fri 25 Dec, 18:00 ·
+// 16d 4h 23m 10s", "⏱ since 1 Jan · 342 days"); with the caret next to it the
+// text shows, to edit by hand. Clicking (or tapping) a chip opens the date
+// (and time, and repeat) picker to change it. /remind, /countdown and /since
+// (slash.ts) open the picker to insert one at the caret. A repeating reminder
+// on a plain line shows its next time; on a checklist line it's a to-do, and
+// ticking the box writes its next time and unticks it (one undo step). A
+// countdown's time
 // left ticks every second (only that text changes); chips are redrawn when a
 // reminder becomes overdue, a countdown gets under a day or reaches zero, and
 // after midnight.
@@ -25,13 +30,21 @@ import {
   COUNTDOWN,
   DEFAULT_HOUR,
   REMINDER,
+  REPEAT,
+  SINCE,
   countdownDay,
   countdownLeft,
   countdownText,
+  nextTime,
+  nextTimeAfter,
   reminderLabel,
   reminderText,
+  repeatShort,
+  repeatText,
   scanWhen,
   shortTimeFormat,
+  sinceLabel,
+  sinceText,
   type WhenKind,
 } from './whenscan'
 
@@ -53,11 +66,11 @@ interface WhenState {
 
 export const remindersKey = new PluginKey<WhenState>('notterReminders')
 
-/** Is the textblock at `pos` the line of a ticked checklist item? */
-function inTickedItem(doc: PMNode, pos: number): boolean {
+/** Is the textblock at `pos` the line of a checklist item (ticked, with `ticked`)? */
+function inTaskItem(doc: PMNode, pos: number, ticked = false): boolean {
   const $pos = doc.resolve(pos)
   const parent = $pos.parent
-  return parent.type.name === 'taskItem' && $pos.index() === 0 && parent.attrs.checked === true
+  return parent.type.name === 'taskItem' && $pos.index() === 0 && (!ticked || parent.attrs.checked === true)
 }
 
 const nextMidnight = (now: Date) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime()
@@ -74,7 +87,8 @@ function blockDecorations(
   const marks = scanWhen(text)
   if (!marks.length) return []
   const start = pos + 1
-  const done = inTickedItem(doc, pos)
+  const done = inTaskItem(doc, pos, true)
+  const todo = inTaskItem(doc, pos)
   const timeFormat = host.options().timeFormat
   const out: Decoration[] = []
   for (const m of marks) {
@@ -83,18 +97,25 @@ function blockDecorations(
     let title: string
     let at: number | undefined
     if (m.kind === 'reminder') {
-      label = `${REMINDER} ${reminderLabel(m.date, now, timeFormat)}`
-      const when = formatDate(m.date, `dddd D MMMM YYYY [at] ${shortTimeFormat(timeFormat)}`)
+      // A repeating one on a plain line: its next time.
+      const shown = m.repeat && !todo ? nextTime(m.repeat, m.date, now) : m.date
+      const rule = m.repeat ? ` ${REPEAT} ${repeatShort(m.repeat)}` : ''
+      label = `${REMINDER} ${reminderLabel(shown, now, timeFormat)}${rule}`
+      const when = formatDate(shown, `dddd D MMMM YYYY [at] ${shortTimeFormat(timeFormat)}`)
       if (done) {
         state = 'is-done'
         title = `Done (was ${when})`
-      } else if (m.date.getTime() <= now.getTime()) {
+      } else if (shown.getTime() <= now.getTime()) {
         state = 'is-overdue'
         title = `Overdue: ${when}`
       } else {
-        title = `Reminder: ${when}`
-        next.at = Math.min(next.at, m.date.getTime())
+        title = `${m.repeat && !todo ? 'Next reminder' : 'Reminder'}: ${when}`
+        next.at = Math.min(next.at, shown.getTime())
       }
+      if (m.repeat) title += ` · repeats ${repeatText(m.repeat)}${todo ? ' (ticking it moves it to the next time)' : ''}`
+    } else if (m.kind === 'since') {
+      label = `${SINCE} ${sinceLabel(m.date, now)}`
+      title = `Days since ${formatDate(m.date, 'dddd D MMMM YYYY')}`
     } else {
       at = m.date.getTime()
       label = `${COUNTDOWN} ${countdownDay(m.date, m.timed, now, timeFormat)}`
@@ -292,6 +313,8 @@ function decorationsPlugin(host: ReminderHost, picker: WhenPicker): Plugin<WhenS
 /** Where the picker writes: a marker to change, or the caret to insert at. */
 interface Target {
   kind: WhenKind
+  /** A reminder's repeat rule as written ("" none). */
+  repeat: string
   /** The marker's text (changing one), or null (inserting at the caret). */
   range: { from: number; to: number } | null
   doc: PMNode
@@ -313,7 +336,7 @@ class WhenPicker {
     this.view = view
   }
 
-  /** /remind, /countdown: a new one at the caret. */
+  /** /remind, /countdown, /since: a new one at the caret. */
   openNew(kind: WhenKind) {
     const view = this.view
     if (!view || view.isDestroyed || !view.editable) return
@@ -324,7 +347,7 @@ class WhenPicker {
       initial = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
       hour = DEFAULT_HOUR
     }
-    this.open({ kind, range: null, doc: view.state.doc, selection: view.state.selection, chip: null }, initial, hour, 0, false)
+    this.open({ kind, repeat: '', range: null, doc: view.state.doc, selection: view.state.selection, chip: null }, initial, hour, 0, false)
   }
 
   /** A click on a chip: change the marker whose widget is at `pos`. */
@@ -341,6 +364,7 @@ class WhenPicker {
     this.open(
       {
         kind: mark.kind,
+        repeat: mark.repeat ? repeatText(mark.repeat) : '',
         range: { from: start + mark.from, to: start + mark.to },
         doc: view.state.doc,
         selection: view.state.selection,
@@ -361,9 +385,11 @@ class WhenPicker {
     this.picker = new DatePicker({
       weekStartsOn,
       initial,
-      label: target.kind === 'reminder' ? 'Remind me on' : 'Count down to',
-      time: { hour, minute, format: shortTimeFormat(timeFormat) },
-      onPick: (date) => this.write(date),
+      label: { reminder: 'Remind me on', countdown: 'Count down to', since: 'Count the days since' }[target.kind],
+      // Counters are by the day: one click picks.
+      time: target.kind === 'since' ? undefined : { hour, minute, format: shortTimeFormat(timeFormat) },
+      repeat: target.kind === 'reminder' ? { value: target.repeat } : undefined,
+      onPick: (date, repeat) => this.write(date, repeat),
       onRemove: existing ? () => this.remove() : undefined,
       onCancel: () => this.close(),
     })
@@ -424,11 +450,11 @@ class WhenPicker {
     }
   }
 
-  private write(date: Date) {
+  private write(date: Date, repeat: string) {
     const view = this.view
     const t = this.target
     if (!view || !t || view.isDestroyed) return this.close()
-    const text = t.kind === 'reminder' ? reminderText(date) : countdownText(date)
+    const text = t.kind === 'reminder' ? reminderText(date, repeat) : t.kind === 'countdown' ? countdownText(date) : sinceText(date)
     this.close()
     const { state } = view
     let tr = state.tr
@@ -447,7 +473,7 @@ class WhenPicker {
     }
     view.dispatch(tr)
     if (!t.chip) view.focus()
-    if (t.kind === 'reminder') this.host.onReminderSet?.()
+    if (t.kind !== 'since') this.host.onReminderSet?.()
   }
 
   /** "Remove": deletes the marker (and a space before it). */
@@ -491,11 +517,51 @@ class WhenPicker {
   }
 }
 
+// ------------------------------------------------------- repeating to-dos
+
+/**
+ * Ticking a checklist item with a repeating reminder: writes its next time
+ * (after now, or after the one written if that's still to come) and unticks
+ * it, in the same undo step. Only boxes ticked by this change count.
+ */
+function repeatingTodos(): Plugin {
+  return new Plugin({
+    key: new PluginKey('notterRepeatingTodos'),
+    appendTransaction(transactions, oldState, newState) {
+      if (!transactions.some((tr) => tr.docChanged)) return null
+      const now = new Date()
+      let tr: Transaction | null = null
+      newState.doc.descendants((node, pos) => {
+        if (node.type.name !== 'taskItem') return true
+        const line = node.firstChild
+        if (node.attrs.checked !== true || !line?.isTextblock) return true
+        // Unticked before this change?
+        let oldPos = pos
+        for (let i = transactions.length - 1; i >= 0; i--) oldPos = transactions[i].mapping.invert().map(oldPos)
+        const before = oldState.doc.nodeAt(oldPos)
+        if (before?.type.name !== 'taskItem' || before.attrs.checked !== false) return true
+        const marks = scanWhen(blockText(line).text).filter((m) => m.kind === 'reminder' && m.repeat)
+        if (!marks.length) return true
+        tr ??= newState.tr
+        const start = pos + 2
+        for (const m of marks.reverse()) {
+          const after = m.date.getTime() > now.getTime() ? m.date : now
+          const next = nextTimeAfter(m.repeat!, m.date, after)
+          tr.insertText(reminderText(next, repeatText(m.repeat!), m.timed), tr.mapping.map(start + m.from), tr.mapping.map(start + m.to))
+        }
+        tr.setNodeMarkup(tr.mapping.map(pos), undefined, { ...node.attrs, checked: false })
+        return false
+      })
+      return tr
+    },
+  })
+}
+
 // ---------------------------------------------------------------- extension
 
 export interface Reminders {
   extension: Extension
-  /** Opens the picker to insert a reminder or countdown at the caret (/remind, /countdown). */
+  /** Opens the picker to insert a reminder, countdown or counter at the caret (/remind, /countdown, /since). */
   open(kind: WhenKind): void
   /** Redraws the chips (e.g. after the time format changed). */
   refresh(): void
@@ -513,7 +579,7 @@ export function createReminders(host: ReminderHost): Reminders {
     priority: 1060,
     addProseMirrorPlugins() {
       editor = this.editor
-      return [decorationsPlugin(host, picker)]
+      return [decorationsPlugin(host, picker), repeatingTodos()]
     },
   })
   return {

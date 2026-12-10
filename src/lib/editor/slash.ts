@@ -87,8 +87,8 @@ export interface SlashHost {
   onImageRequest?: () => void
   onCsvRequest?: () => void
   onSketchRequest?: () => void
-  /** /remind and /countdown: the picker that inserts one at the caret (reminders.ts). */
-  openWhen?: (kind: 'reminder' | 'countdown') => void
+  /** /remind, /countdown and /since: the picker that inserts one at the caret (reminders.ts). */
+  openWhen?: (kind: 'reminder' | 'countdown' | 'since') => void
   /** /emoji: the emoji list opens at the ":" about to be put at `at` (emoji.ts). */
   openEmoji?: (at: number) => void
 }
@@ -614,6 +614,18 @@ const BUILT_INS: SlashCommand[] = [
     run: ({ editor, host }, range) => {
       removeQuery(editor, range, false).run()
       host.openWhen?.('countdown')
+    },
+  }),
+  cmd({
+    name: 'since',
+    label: 'Days Since…',
+    group: 'Date & time',
+    icon: 'stopwatch',
+    aliases: ['dayssince', 'streak'],
+    inline: true,
+    run: ({ editor, host }, range) => {
+      removeQuery(editor, range, false).run()
+      host.openWhen?.('since')
     },
   }),
 ]

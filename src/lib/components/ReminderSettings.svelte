@@ -37,12 +37,23 @@
   <h3>Reminders</h3>
   <p class="muted">
     Type <b>/remind</b> in a note (or write <b>⏰ 2026-12-01 09:00</b>) to be reminded then. On a checklist item, ticking
-    the box turns the reminder off. <b>/countdown</b> (<b>⏳ 2026-12-25 18:00</b>) shows the time left, ticking every second. Notes with
+    the box turns the reminder off (a repeating one moves to its next time). In the picker, <b>Repeat</b> makes it come back every day, weekday, week, month or year. <b>/countdown</b>
+    (<b>⏳ 2026-12-25 18:00</b>) shows the time left, ticking every second; <b>/since</b> (<b>⏱ 2026-01-01</b>)
+    counts the days since a date. A notification's <b>10 min</b>, <b>1 hour</b> and <b>Tomorrow</b> buttons snooze it. Notes with
     reminders are listed under Reminders in the sidebar.
   </p>
   <label class="toggle">
     <input type="checkbox" checked={s.reminderNotifications} onchange={(e) => toggle(e.currentTarget.checked)} />
     <span>Reminder notifications</span>
+  </label>
+  <label class="toggle">
+    <input
+      type="checkbox"
+      checked={s.countdownNotifications}
+      disabled={!s.reminderNotifications}
+      onchange={(e) => store.updateSettings({ countdownNotifications: e.currentTarget.checked })}
+    />
+    <span>Notify when a countdown reaches zero</span>
   </label>
   {#if android}
     <p class="muted hint">

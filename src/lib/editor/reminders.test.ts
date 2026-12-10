@@ -7,7 +7,22 @@ import type { EditorView } from '@tiptap/pm/view'
 import { formatDate } from './dateformat'
 import { markdownRoundTrip as rt, type EditorOptions } from './index'
 import { BREAK } from './linkscan'
-import { countdownDay, countdownLabel, countdownLeft, countdownText, reminderLabel, reminderText, scanWhen, shortTimeFormat } from './reminders'
+import {
+  countdownDay,
+  countdownLabel,
+  countdownLeft,
+  countdownText,
+  nextTime,
+  nextTimeAfter,
+  parseRepeat,
+  reminderLabel,
+  reminderText,
+  repeatShort,
+  repeatText,
+  scanWhen,
+  shortTimeFormat,
+  sinceLabel,
+} from './reminders'
 import { typedTime } from './slash-ui'
 import { flush, key, mount, select, stubLayout, typeText, unmountAll } from './test-utils'
 
@@ -50,6 +65,47 @@ describe('scanning text', () => {
       'reminder 2026-12-01 09:00 "⏰ 2026-12-01 09:00"',
       'countdown 2027-01-01 00:00 (no time) "⏳ 2027-01-01"',
     ])
+  })
+
+  it('reads repeat rules and counters like the core does', () => {
+    expect(found('Stretch ⏰ 2026-12-01 08:00 🔁 every day, ok')).toEqual(['reminder 2026-12-01 08:00 "⏰ 2026-12-01 08:00 🔁 every day"'])
+    expect(scanWhen('⏰ 2026-12-01🔁\uFE0F every 2 weeks')[0].repeat).toEqual({ n: 2, unit: 'week' })
+    expect(found('⏰ 2026-12-01 09:00 🔁 sometimes')).toEqual(['reminder 2026-12-01 09:00 "⏰ 2026-12-01 09:00"'])
+    expect(scanWhen('⏳ 2026-12-25 🔁 every year')[0].repeat).toBeUndefined()
+    expect(found('Sober ⏱ 2026-01-01 08:00')).toEqual(['since 2026-01-01 00:00 (no time) "⏱ 2026-01-01"'])
+    const rule = (s: string) => {
+      const r = parseRepeat(s)
+      return r && `${repeatText(r.rule)} (${repeatShort(r.rule)}) "${s.slice(0, r.len)}"`
+    }
+    expect(rule('every week')).toBe('every week (weekly) "every week"')
+    expect(rule('Every Day, then')).toBe('every day (daily) "Every Day"')
+    expect(rule('every weekdays')).toBe('every weekday (weekdays) "every weekdays"')
+    expect(rule('every  3\tmonths.')).toBe('every 3 months (every 3 months) "every  3\tmonths"')
+    expect(rule('every 1 year')).toBe('every year (yearly) "every 1 year"')
+    for (const bad of ['every', 'everyday', 'every fortnight', 'every 0 days', 'every 1000 days', 'every 2', 'every weeks2', 'every dayss', 'each week'])
+      expect(rule(bad)).toBeNull()
+  })
+
+  it('works out the next time like the core does', () => {
+    const first = new Date(2026, 0, 31, 9, 0)
+    const fmt = (d: Date) => formatDate(d, 'ddd YYYY-MM-DD HH:mm')
+    const monthly = { n: 1, unit: 'month' as const }
+    expect(fmt(nextTime(monthly, first, new Date(2026, 1, 1)))).toBe('Sat 2026-02-28 09:00')
+    expect(fmt(nextTime(monthly, first, new Date(2026, 2, 29)))).toBe('Tue 2026-03-31 09:00')
+    expect(fmt(nextTime({ n: 2, unit: 'week' }, first, new Date(2026, 2, 1)))).toBe('Sat 2026-03-14 09:00')
+    expect(fmt(nextTime('weekdays', first, new Date(2026, 0, 1)))).toBe('Mon 2026-02-02 09:00')
+    expect(fmt(nextTime({ n: 1, unit: 'year' }, first, new Date(2027, 11, 1)))).toBe('Mon 2028-01-31 09:00')
+    expect(fmt(nextTime({ n: 1, unit: 'day' }, first, new Date(2126, 0, 1, 9, 0)))).toBe('Tue 2126-01-01 09:00')
+    expect(fmt(nextTime({ n: 1, unit: 'day' }, first, new Date(2025, 0, 1)))).toBe('Sat 2026-01-31 09:00')
+    expect(fmt(nextTimeAfter({ n: 1, unit: 'day' }, first, new Date(2026, 1, 3, 9, 0, 40)))).toBe('Wed 2026-02-04 09:00')
+    // Days since.
+    expect(sinceLabel(new Date(2026, 0, 1), NOW)).toBe('since 1 Jan · 331 days')
+    expect(sinceLabel(new Date(2026, 10, 27), NOW)).toBe('since 27 Nov · 1 day')
+    expect(sinceLabel(new Date(2026, 10, 28), NOW)).toBe('since 28 Nov · today')
+    expect(sinceLabel(new Date(2026, 11, 25), NOW)).toBe('from 25 Dec · in 27 days')
+    expect(sinceLabel(new Date(2025, 10, 28), NOW)).toBe('since 28 Nov 2025 · 365 days')
+    expect(reminderText(new Date(2026, 11, 1, 8, 0), 'every day')).toBe('⏰ 2026-12-01 08:00 🔁 every day')
+    expect(reminderText(new Date(2026, 11, 1), 'every week', false)).toBe('⏰ 2026-12-01 🔁 every week')
   })
 
   it('knows what is not one', () => {
@@ -274,6 +330,61 @@ describe('chips', () => {
     expect(editor.getMarkdown()).toBe('xDentist ⏰ 2026-12-01 09:00\n')
   })
 
+  it('show repeating reminders at their next time, and counters', () => {
+    fixDate()
+    const { editor } = mount('Stretch ⏰ 2026-11-01 08:00 🔁 every day\n\n- [ ] Rent ⏰ 2026-11-05 10:00 🔁 every month\n\nSober ⏱ 2026-01-01\n')
+    expect(chipTexts()).toEqual(['⏰ Sun 29 Nov, 8:00 🔁 daily', '⏰ Thu 5 Nov, 10:00 🔁 monthly', '⏱ since 1 Jan · 331 days'])
+    // The to-do is overdue until ticked; the plain one never is.
+    expect(chips().map((c) => c.className.includes('is-overdue'))).toEqual([false, true, false])
+    expect(chips()[0].title).toBe('Next reminder: Sunday 29 November 2026 at 8:00 · repeats every day · click to change')
+    expect(editor.getMarkdown()).toBe('Stretch ⏰ 2026-11-01 08:00 🔁 every day\n\n- [ ] Rent ⏰ 2026-11-05 10:00 🔁 every month\n\nSober ⏱ 2026-01-01\n')
+  })
+
+  it('tick a repeating to-do over to its next time (one undo step)', () => {
+    fixDate()
+    const { editor, tiptap, view } = mount('- [ ] Rent ⏰ 2026-11-05 10:00 🔁 every month\n- [ ] Bins ⏰ 2026-12-01 🔁 every week\n- [ ] Once ⏰ 2026-11-20 09:00\n')
+    const tick = (index: number) =>
+      tiptap.chain().command(({ tr }) => {
+        let i = 0
+        tr.doc.descendants((node, pos) => {
+          if (node.type.name === 'taskItem' && i++ === index) tr.setNodeMarkup(pos, undefined, { ...node.attrs, checked: true })
+        })
+        return true
+      }).run()
+    // Overdue: to the first time after now (28 Nov, 14:05).
+    const start = editor.getMarkdown()
+    tick(0)
+    expect(editor.getMarkdown()).toBe('- [ ] Rent ⏰ 2026-12-05 10:00 🔁 every month\n- [ ] Bins ⏰ 2026-12-01 🔁 every week\n- [ ] Once ⏰ 2026-11-20 09:00\n')
+    // One undo brings back the date and the box as they were.
+    tiptap.commands.undo()
+    expect(editor.getMarkdown()).toBe(start)
+    tick(0)
+    // Still to come (ticked early): the time after it; no time written stays so.
+    tick(1)
+    expect(editor.getMarkdown()).toBe('- [ ] Rent ⏰ 2026-12-05 10:00 🔁 every month\n- [ ] Bins ⏰ 2026-12-08 🔁 every week\n- [ ] Once ⏰ 2026-11-20 09:00\n')
+    // Not repeating: ticked as usual.
+    tick(2)
+    expect(editor.getMarkdown()).toBe('- [ ] Rent ⏰ 2026-12-05 10:00 🔁 every month\n- [ ] Bins ⏰ 2026-12-08 🔁 every week\n- [x] Once ⏰ 2026-11-20 09:00\n')
+    expect(view.state.doc.textContent).toContain('2026-12-08')
+  })
+
+  it('pick a repeat rule in the picker', () => {
+    fixDate()
+    const { editor } = mount('Stretch ⏰ 2026-12-01 08:00 🔁 every 2 weeks\n')
+    click(chips()[0])
+    const active = () => [...picker()!.querySelectorAll('[data-repeat].is-active')].map((b) => b.textContent)
+    // A rule written by hand is a choice of its own.
+    expect(active()).toEqual(['Every 2 weeks'])
+    click(picker()!.querySelector('[data-repeat="every weekday"]'))
+    expect(active()).toEqual(['Weekdays'])
+    click(picker()!.querySelector('.notter-date-set'))
+    expect(editor.getMarkdown()).toBe('Stretch ⏰ 2026-12-01 08:00 🔁 every weekday\n')
+    click(chips()[0])
+    click(picker()!.querySelector('[data-repeat=""]'))
+    click(picker()!.querySelector('.notter-date-set'))
+    expect(editor.getMarkdown()).toBe('Stretch ⏰ 2026-12-01 08:00\n')
+  })
+
   it("don't open the picker in a read-only note", () => {
     fixDate()
     const { editor } = mount('Dentist ⏰ 2026-12-01 09:00\n')
@@ -349,7 +460,21 @@ describe('/remind and /countdown', () => {
     click(picker()!.querySelector('[data-time="18:00"]'))
     click(picker()!.querySelector('.notter-date-set'))
     expect(editor.getMarkdown()).toBe('Title\n\nHoliday ⏳ 2026-12-25 18:00\n')
-    // Countdowns never notify, so no notification permission is asked for.
+    // It notifies at zero, so (on a phone) the notification permission is asked for.
+    expect(onReminderSet).toHaveBeenCalledTimes(1)
+  })
+
+  it('/since picks a day with one click', async () => {
+    fixDate()
+    const onReminderSet = vi.fn()
+    const { view, editor } = onNewLine({ onReminderSet })
+    typeText(view, 'No sugar ')
+    await slash(view, '/since')
+    expect(picker()!.getAttribute('aria-label')).toBe('Count the days since')
+    expect(picker()!.querySelector('.notter-date-time')).toBeNull()
+    expect(picker()!.querySelector('[data-repeat]')).toBeNull()
+    click(picker()!.querySelector('[data-date="2026-11-1"]'))
+    expect(editor.getMarkdown()).toBe('Title\n\nNo sugar ⏱ 2026-11-01\n')
     expect(onReminderSet).not.toHaveBeenCalled()
   })
 

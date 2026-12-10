@@ -85,6 +85,7 @@ const ICONS = {
   next: '<path d="M9.5 6.5 15 12l-5.5 5.5"/>',
   alarm: '<circle cx="12" cy="13" r="7"/><path d="M12 9.5V13l2.5 1.5M4.5 5.5l3-2.5M19.5 5.5l-3-2.5"/>',
   hourglass: '<path d="M7 3.5h10M7 20.5h10M8 3.5v3a4 4 0 0 0 8 0v-3M8 20.5v-3a4 4 0 0 1 8 0v3"/>',
+  stopwatch: '<circle cx="12" cy="13.5" r="7"/><path d="M12 13.5V10M10 3.5h4M12 3.5v3M18 7l1.5-1.5"/>',
   emoji: `<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0"/>${dot(9.3, 10)}${dot(14.7, 10)}`,
 }
 
@@ -288,7 +289,8 @@ function addMonths(d: Date, n: number): Date {
 
 export interface DatePickerOptions {
   weekStartsOn: 0 | 1
-  onPick: (date: Date) => void
+  /** The day (at the time, when picking one), and the repeat rule picked ("" none). */
+  onPick: (date: Date, repeat: string) => void
   onCancel: () => void
   /** For tests. */
   today?: Date
@@ -301,11 +303,26 @@ export interface DatePickerOptions {
    * 9:30, "1745" 17:45), + and - move it by 15 minutes.
    */
   time?: { hour: number; minute: number; format: string }
+  /**
+   * Offer a repeat rule too (reminders), starting at `value` ("every week",
+   * "" for none). One written by hand that isn't offered shows as its own choice.
+   */
+  repeat?: { value: string }
   /** Shows a "Remove" button (changing a reminder or countdown that's there). */
   onRemove?: () => void
   /** Label of the picker (default "Choose a date"). */
   label?: string
 }
+
+/** Repeat rules offered: (rule as written, button). */
+const REPEAT_CHOICES: [string, string][] = [
+  ['', 'Never'],
+  ['every day', 'Daily'],
+  ['every weekday', 'Weekdays'],
+  ['every week', 'Weekly'],
+  ['every month', 'Monthly'],
+  ['every year', 'Yearly'],
+]
 
 /** Times offered as one-click buttons when a time is picked too. */
 const TIME_PRESETS: [number, number][] = [
@@ -345,11 +362,13 @@ export class DatePicker {
   private minutes = 0
   private typed = ''
   private timeValue: HTMLElement | null = null
+  private repeat = ''
 
   constructor(private options: DatePickerOptions) {
     this.today = startOfDay(options.today ?? new Date())
     this.active = options.initial ? startOfDay(options.initial) : this.today
     if (options.time) this.minutes = options.time.hour * 60 + options.time.minute
+    this.repeat = options.repeat?.value ?? ''
     this.el = popup('notter-date-picker')
     this.el.setAttribute('role', 'dialog')
     this.el.setAttribute('aria-label', options.label ?? 'Choose a date')
@@ -368,7 +387,7 @@ export class DatePicker {
     const foot = document.createElement('div')
     foot.className = 'notter-date-foot'
     const todayButton = this.button('notter-date-today', 'Today')
-    todayButton.addEventListener('click', () => (options.time ? this.go(this.today) : this.options.onPick(this.today)))
+    todayButton.addEventListener('click', () => (options.time ? this.go(this.today) : this.options.onPick(this.today, this.repeat)))
     foot.append(todayButton)
 
     this.grid.addEventListener('click', (event) => {
@@ -377,11 +396,12 @@ export class DatePicker {
       const [y, m, d] = cell.dataset.date!.split('-').map(Number)
       // With a time, a click only selects the day ("Set" picks).
       if (options.time) this.go(new Date(y, m - 1, d))
-      else this.options.onPick(new Date(y, m - 1, d))
+      else this.options.onPick(new Date(y, m - 1, d), this.repeat)
     })
 
     this.el.append(head, this.grid)
     if (options.time) this.el.append(this.timeRow(options.time.format))
+    if (options.repeat) this.el.append(this.repeatRow())
     if (options.time || options.onRemove) {
       foot.classList.add('has-actions')
       if (options.onRemove) {
@@ -391,12 +411,13 @@ export class DatePicker {
       }
       if (options.time) {
         const set = this.button('notter-date-set', 'Set')
-        set.addEventListener('click', () => this.options.onPick(this.picked))
+        set.addEventListener('click', () => this.options.onPick(this.picked, this.repeat))
         foot.append(set)
       }
     }
     this.el.append(foot)
     this.render()
+    this.renderRepeat()
   }
 
   get activeDate(): Date {
@@ -439,6 +460,36 @@ export class DatePicker {
     line.append(label, step(-1, '−', '15 minutes earlier'), this.timeValue, step(1, '+', '15 minutes later'))
     row.append(line, presets)
     return row
+  }
+
+  /** "Repeat" and a button per rule. */
+  private repeatRow(): HTMLElement {
+    const row = document.createElement('div')
+    row.className = 'notter-date-repeat'
+    const label = document.createElement('span')
+    label.className = 'notter-date-time-label'
+    label.textContent = 'Repeat'
+    const choices = document.createElement('div')
+    choices.className = 'notter-date-presets notter-date-repeats'
+    const offered = REPEAT_CHOICES.some(([rule]) => rule === this.repeat)
+    const all = offered ? REPEAT_CHOICES : [...REPEAT_CHOICES, [this.repeat, this.repeat.replace(/^every /, 'Every ')] as [string, string]]
+    for (const [rule, text] of all) {
+      const b = this.button('notter-date-preset', text)
+      b.dataset.repeat = rule
+      b.addEventListener('click', () => {
+        this.repeat = rule
+        this.renderRepeat()
+      })
+      choices.append(b)
+    }
+    row.append(label, choices)
+    return row
+  }
+
+  private renderRepeat() {
+    for (const b of this.el.querySelectorAll<HTMLElement>('[data-repeat]')) {
+      b.classList.toggle('is-active', b.dataset.repeat === this.repeat)
+    }
   }
 
   private setTime(minutes: number) {
@@ -508,7 +559,7 @@ export class DatePicker {
       case 'Home':
         return this.go(this.today)
       case 'Enter':
-        this.options.onPick(this.options.time ? this.picked : this.active)
+        this.options.onPick(this.options.time ? this.picked : this.active, this.repeat)
         return true
       case 'Escape':
         event.stopPropagation() // just close the picker, nothing else

@@ -312,6 +312,12 @@ export interface Reminder {
   /** Its line as plain text. */
   text: string
   done: boolean
+  /** A countdown reaching zero (the list has none). */
+  countdown: boolean
+  /** Its repeat rule ("every week"), or "": the list shows a repeating one at its next time. */
+  repeat: string
+  /** On a checklist line. */
+  todo: boolean
 }
 
 /** Whether reminders can pop up on this device. */

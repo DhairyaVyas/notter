@@ -62,8 +62,9 @@
   font-weight: 700;
 }
 
-/* The date picker's time row (reminders and countdowns). */
-.notter-date-time {
+/* The date picker's time row (reminders and countdowns) and repeat row (reminders). */
+.notter-date-time,
+.notter-date-repeat {
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
@@ -100,6 +101,9 @@
   grid-template-columns: repeat(4, 1fr);
   gap: 4px;
   margin-top: 6px;
+}
+.notter-date-repeats {
+  grid-template-columns: repeat(3, 1fr);
 }
 .notter-date-preset {
   padding: 4px 0;

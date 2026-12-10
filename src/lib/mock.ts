@@ -23,7 +23,7 @@ import type {
 import type { Backlink, BackgroundSyncStatus, NotificationPermission, OutgoingLink, Reminder, TagCount } from './api'
 import { BREAK, isLinkableTitle, scanText, tagKey, titleKey as noteLinkKey, type TextLink } from './editor/linkscan'
 import { formatDate } from './editor/dateformat'
-import { scanWhen } from './editor/whenscan'
+import { nextTime, repeatText, scanWhen } from './editor/whenscan'
 import { fileNameOf } from './csv'
 import { MIN_PASSWORD } from './locked'
 import { withoutImageSize } from './editor/markdown/imagesize'
@@ -867,6 +867,7 @@ function captureStatus(): CaptureStatus {
 // Same answers as the Rust index (crates/notter-core/src/reminders.rs).
 
 const TICKED = /^\s*(?:>\s*)*(?:[-*+]|\d{1,9}[.)])\s+\[[xX]\]/
+const CHECKBOX = /^\s*(?:>\s*)*(?:[-*+]|\d{1,9}[.)])\s+\[[ xX]\]/
 
 /** The reminders in a body (code and Markdown links don't count). */
 function bodyReminders(body: string): Omit<Reminder, 'id' | 'title' | 'folder'>[] {
@@ -879,8 +880,15 @@ function bodyReminders(body: string): Omit<Reminder, 'id' | 'title' | 'folder'>[
     let rest = line
     for (const m of [...marks].reverse()) rest = rest.slice(0, m.from) + rest.slice(m.to)
     const text = strip(showLinks(rest)).replace(/\s+/g, ' ').trim()
+    const todo = CHECKBOX.test(line)
+    const now = new Date()
+    now.setSeconds(0, 0)
     for (const m of marks) {
-      if (m.kind === 'reminder') out.push({ due: formatDate(m.date, 'YYYY-MM-DD HH:mm'), timed: m.timed, text, done: TICKED.test(line) })
+      if (m.kind !== 'reminder') continue
+      // A repeating one (not a to-do): its next time.
+      const at = m.repeat && !todo ? nextTime(m.repeat, m.date, now) : m.date
+      const repeat = m.repeat ? repeatText(m.repeat) : ''
+      out.push({ due: formatDate(at, 'YYYY-MM-DD HH:mm'), timed: m.timed, text, done: TICKED.test(line), countdown: false, repeat, todo })
     }
   })
   return out
