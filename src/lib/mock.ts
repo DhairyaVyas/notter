@@ -59,6 +59,7 @@ const settings: Settings = {
   selectAll: 'progressive',
   linkTitles: true,
   smartDates: true,
+  savedSearches: [],
   outlineVisible: false,
   toolbar: 'simple',
   outlineSide: 'right',

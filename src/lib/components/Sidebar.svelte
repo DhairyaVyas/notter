@@ -263,6 +263,34 @@
       </li>
     </ul>
 
+    {#if store.settings?.savedSearches?.length}
+      <div class="section"><span>Saved Searches</span></div>
+      <ul role="tree" aria-label="Saved searches">
+        {#each store.settings.savedSearches as q (q)}
+          <li role="treeitem" aria-selected={store.query.trim() === q}>
+            <div
+              class="item"
+              class:active={store.query.trim() === q}
+              onclick={() => store.runSavedSearch(q)}
+              onkeydown={(e) => e.key === 'Enter' && store.runSavedSearch(q)}
+              oncontextmenu={(e) => {
+                e.preventDefault()
+                store.menu = { x: e.clientX, y: e.clientY, items: [{ label: 'Remove Saved Search', icon: 'trash', danger: true, action: () => void store.toggleSavedSearch(q) }] }
+              }}
+              role="button"
+              tabindex="0"
+              title="Search: {q}"
+            >
+              <span class="disclosure-space"></span>
+              <span class="icon"><Icon name="search" /></span>
+              <span class="label">{q}</span>
+              {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
     {#if favorites.length}
       <div class="section"><span>Favourites</span></div>
       <ul role="tree" aria-label="Favourite folders">

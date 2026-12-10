@@ -997,6 +997,22 @@ class Store {
     void this.runSearch(q)
   }
 
+  /** The search box's ☆: keeps the search in the sidebar, or takes it out again. */
+  async toggleSavedSearch(q: string): Promise<void> {
+    const query = q.trim()
+    if (!query) return
+    const saved = this.settings?.savedSearches ?? []
+    const next = saved.includes(query) ? saved.filter((s) => s !== query) : [...saved, query]
+    await this.updateSettings({ savedSearches: next })
+  }
+
+  /** A saved search in the sidebar: search every note for it. */
+  async runSavedSearch(q: string): Promise<void> {
+    if (this.view.kind !== 'all') await this.selectView({ kind: 'all' })
+    this.setQuery(q)
+    if (this.narrow) this.pane = 'list'
+  }
+
   /** The words of the search (without filters like in:Work), for highlighting. */
   searchText = $derived(parseQuery(this.query).text)
   recentSearches = $state<string[]>(loadRecent())

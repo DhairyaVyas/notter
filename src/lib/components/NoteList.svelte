@@ -318,6 +318,17 @@
       spellcheck="false"
       autocomplete="off"
     />
+    {#if store.query.trim()}
+      {@const saved = (store.settings?.savedSearches ?? []).includes(store.query.trim())}
+      <button
+        class="save-search"
+        class:saved
+        onclick={() => store.toggleSavedSearch(store.query)}
+        aria-label={saved ? 'Remove this saved search' : 'Save this search in the sidebar'}
+        title={saved ? 'Saved in the sidebar (click to remove)' : 'Save this search in the sidebar'}
+        aria-pressed={saved}
+      ><Icon name="star" size={15} /></button>
+    {/if}
     {#if store.query}
       <button class="clear" onclick={() => store.setQuery('')} aria-label="Clear search"><Icon name="x" size={14} /></button>
     {/if}
@@ -555,6 +566,24 @@
     display: none;
   }
 
+  .save-search {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .save-search.saved {
+    color: var(--accent);
+  }
+  .save-search.saved :global(svg) {
+    fill: currentColor;
+  }
   .clear {
     display: grid;
     place-items: center;

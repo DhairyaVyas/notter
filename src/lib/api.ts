@@ -53,6 +53,8 @@ export interface Settings {
   timeFormat: string
   weekStartsOn: 0 | 1
   snippets: Snippet[]
+  /** Searches kept in the sidebar (the ☆ in the search box). */
+  savedSearches: string[]
   aiAllowEdits: boolean
   showNotePath: boolean
   listFolderLabels: 'auto' | 'always' | 'never'

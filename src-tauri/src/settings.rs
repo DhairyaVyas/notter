@@ -58,6 +58,8 @@ pub struct Settings {
     pub week_starts_on: u8,
     /// User-made slash commands.
     pub snippets: Vec<Snippet>,
+    /// Searches kept in the sidebar (the ☆ in the search box).
+    pub saved_searches: Vec<String>,
     /// AI add-on: let AI apps create and edit notes (not just read).
     pub ai_allow_edits: bool,
     /// Folder path ("Work › Meetings") above the open note.
@@ -164,6 +166,7 @@ impl Default for Settings {
                 trigger: "meeting".into(),
                 text: "## Meeting – {date}\n\n**Attendees:** \n\n**Notes**\n\n- {cursor}\n\n**Action items**\n\n- [ ] ".into(),
             }],
+            saved_searches: Vec::new(),
             ai_allow_edits: false,
             show_note_path: true,
             list_folder_labels: "auto".into(),
