@@ -129,21 +129,44 @@ pub fn tick(md: &str, line: usize, text: &str, now: NaiveDateTime) -> Option<Str
     Some(out)
 }
 
+/// The to-dos of each note as last read, by note id, with what they were
+/// read from (its content hash, title and folder): see [`Library::todos_cached`].
+pub type TodoCache = std::collections::HashMap<String, (String, Vec<Todo>)>;
+
 impl Library {
     /// The open to-dos of every note (not locked, not in Recently Deleted),
     /// note by note in no special order.
     pub fn todos(&self) -> Result<Vec<Todo>> {
+        self.todos_cached(&mut TodoCache::new())
+    }
+
+    /// [`Library::todos`], reading again only the notes that changed since
+    /// `cache` was filled (the To-dos list is asked for after every change).
+    pub fn todos_cached(&self, cache: &mut TodoCache) -> Result<Vec<Todo>> {
         let notes: Vec<NoteMeta> = self
             .metas()
             .filter(|m| m.flags & HAS_TODO != 0 && m.deleted.is_none() && !m.locked)
             .cloned()
             .collect();
+        cache.retain(|id, _| notes.iter().any(|m| &m.id == id));
         let mut out = Vec::new();
         for m in notes {
+            let key = format!("{}|{}|{}", m.hash, m.title, m.folder);
+            if let Some((k, todos)) = cache.get(&m.id)
+                && *k == key
+            {
+                out.extend(todos.iter().cloned());
+                if out.len() >= MAX_TODOS {
+                    out.truncate(MAX_TODOS);
+                    return Ok(out);
+                }
+                continue;
+            }
             let Ok(doc) = self.read(&m.id) else { continue };
+            let mut mine = Vec::new();
             for item in open_items(&doc.body) {
                 let reminder = item.reminder.as_ref();
-                out.push(Todo {
+                mine.push(Todo {
                     id: m.id.clone(),
                     title: m.title.clone(),
                     folder: m.folder.clone(),
@@ -156,9 +179,12 @@ impl Library {
                         .map(|r| r.text())
                         .unwrap_or_default(),
                 });
-                if out.len() >= MAX_TODOS {
-                    return Ok(out);
-                }
+            }
+            out.extend(mine.iter().cloned());
+            cache.insert(m.id.clone(), (key, mine));
+            if out.len() >= MAX_TODOS {
+                out.truncate(MAX_TODOS);
+                return Ok(out);
             }
         }
         Ok(out)
@@ -277,5 +303,29 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn the_cache_reads_again_only_what_changed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut lib = Library::open_in_memory(tmp.path().join("notes")).unwrap();
+        let a = lib.create("", "# A\n\n- [ ] One\n").unwrap();
+        lib.create("", "# B\n\n- [ ] Two\n").unwrap();
+        let mut cache = TodoCache::new();
+        let texts = |v: Vec<Todo>| {
+            let mut t: Vec<String> = v.into_iter().map(|t| t.text).collect();
+            t.sort();
+            t
+        };
+        assert_eq!(texts(lib.todos_cached(&mut cache).unwrap()), ["One", "Two"]);
+        assert_eq!(cache.len(), 2);
+        lib.save_body(&a.id, "# A\n\n- [ ] One more\n").unwrap();
+        assert_eq!(
+            texts(lib.todos_cached(&mut cache).unwrap()),
+            ["One more", "Two"]
+        );
+        lib.save_body(&a.id, "# A\n\n- [x] One more\n").unwrap();
+        assert_eq!(texts(lib.todos_cached(&mut cache).unwrap()), ["Two"]);
+        assert_eq!(cache.len(), 1, "notes without to-dos leave the cache");
     }
 }

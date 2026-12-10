@@ -50,6 +50,8 @@ export interface ReminderLabel {
 
 /** NoteMeta.flags: has a reminder not ticked off. */
 const HAS_REMINDER = 32
+/** NoteMeta.flags: has a checklist (ticked or not). */
+const HAS_CHECKLIST = 1
 
 export interface MenuItem {
   label: string
@@ -552,6 +554,8 @@ class Store {
     this.notes = next
     // A reminder added, changed, ticked off or moved to Recently Deleted.
     if (((old?.flags ?? 0) | meta.flags) & HAS_REMINDER || untrack(() => this.reminderIds.has(meta.id))) this.refreshReminders()
+    // A checklist item added, changed or ticked, or its note moved (archived) or deleted.
+    if (((old?.flags ?? 0) | meta.flags) & HAS_CHECKLIST) this.refreshTodos()
   }
 
   private remove(id: string): void {
@@ -560,6 +564,7 @@ class Store {
   }
 
   private drop(id: string): void {
+    if ((this.notes.get(id)?.flags ?? 0) & HAS_CHECKLIST) this.refreshTodos()
     const next = new Map(this.notes)
     next.delete(id)
     this.notes = next
@@ -668,8 +673,19 @@ class Store {
   refreshReminders(delay = 600): void {
     clearTimeout(this.remindersTimer)
     this.remindersTimer = setTimeout(async () => {
-      const [list, todos] = await Promise.all([api.listReminders().catch(() => null), api.listTodos().catch(() => null)])
+      const list = await api.listReminders().catch(() => null)
       if (list) this.reminders = list
+    }, delay)
+    this.refreshTodos(delay)
+  }
+
+  private todosTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** Reloads the To-dos list a moment after a note with a checklist changes. */
+  refreshTodos(delay = 600): void {
+    clearTimeout(this.todosTimer)
+    this.todosTimer = setTimeout(async () => {
+      const todos = await api.listTodos().catch(() => null)
       if (todos) this.todos = todos
     }, delay)
   }
@@ -688,7 +704,7 @@ class Store {
       this.upsert(meta)
       this.externalChanges = { ids: new Set([meta.id]), seq: this.externalChanges.seq + 1 }
     }
-    this.refreshReminders(0)
+    this.refreshTodos(0)
     return meta !== null
   }
 
@@ -1353,7 +1369,17 @@ class Store {
             : `Password changed for ${r.reencrypted} note${r.reencrypted === 1 ? '' : 's'}.`
         }),
     })
-    if (ok) this.notify(result)
+    if (!ok) return
+    // Fingerprint unlock kept the old password: it's turned off, to be turned
+    // on again with the new one.
+    if (this.info?.platform === 'android') {
+      const bio = await api.biometricStatus().catch(() => null)
+      if (bio?.enabled) {
+        await api.biometricDisable().catch(() => {})
+        result += ' Fingerprint unlock was turned off: turn it on again in Settings → Locked Notes with the new password.'
+      }
+    }
+    this.notify(result)
   }
 
   async togglePin(id: string): Promise<void> {
@@ -1455,7 +1481,7 @@ class Store {
     const meta = await this.guard(api.moveNote(id, folder))
     if (!meta) return
     this.upsert(meta)
-    this.notify('Archived: it’s in the Archive folder, out of All Notes and the To-dos.')
+    this.notify('Archived: it’s in the Archive folder, out of All Notes and the To-dos (its reminders still go off).')
   }
 
   /** ••• → Move Out of Archive: back to Notes (the top level). */

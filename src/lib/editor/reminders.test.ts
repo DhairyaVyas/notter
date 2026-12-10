@@ -489,6 +489,44 @@ describe('/remind and /countdown', () => {
   })
 })
 
+describe('repeating to-dos are only moved on when ticked', () => {
+  const PAY = '- [x] Pay ⏰ 2026-12-01 10:00 🔁 every month'
+
+  it('not when a ticked one is moved on the board before an unticked one', async () => {
+    fixDate()
+    const { moveCard } = await import('../board')
+    const { editor } = mount(`# T\n\n## A\n\n${PAY}\n- [ ] Other\n\n## B\n\n- [ ] Foo\n`)
+    editor.replaceMarkdown(moveCard(editor.getMarkdown(), { column: 0, card: 0 }, { column: 1, card: 0 }))
+    expect(editor.getMarkdown()).toContain(`## B\n\n${PAY}\n- [ ] Foo`)
+  })
+
+  it('not when a ticked one is pasted before an unticked one', () => {
+    fixDate()
+    const { editor, view } = mount('- [ ] Foo\n- [ ] Bar\n')
+    const src = mount(`${PAY}\n`)
+    const item = src.view.state.doc.firstChild!.firstChild!
+    let bar = -1
+    view.state.doc.descendants((n, p) => {
+      if (n.type.name === 'taskItem' && n.textContent === 'Bar') bar = p
+    })
+    view.dispatch(view.state.tr.insert(bar, view.state.schema.nodeFromJSON(item.toJSON())))
+    expect(editor.getMarkdown()).toBe(`- [ ] Foo\n${PAY}\n- [ ] Bar\n`)
+  })
+
+  it('not when undo ticks it again', () => {
+    fixDate()
+    const { editor, view, tiptap } = mount(`${PAY}\n`)
+    let pos = -1
+    view.state.doc.descendants((n, p) => {
+      if (n.type.name === 'taskItem') pos = p
+    })
+    view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { checked: false }))
+    expect(editor.getMarkdown()).toBe('- [ ] Pay ⏰ 2026-12-01 10:00 🔁 every month\n')
+    tiptap.commands.undo()
+    expect(editor.getMarkdown()).toBe(`${PAY}\n`)
+  })
+})
+
 describe('replaceMarkdown (the board view)', () => {
   it('changes only what differs, as one undo step, and a ticked repeating to-do moves on', () => {
     fixDate()

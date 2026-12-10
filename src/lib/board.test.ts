@@ -48,6 +48,13 @@ describe('board view', () => {
     expect(moveCard(NOTE, { column: 5, card: 0 }, { column: 0, card: 0 })).toBe(NOTE)
   })
 
+  it('moves an item of several paragraphs whole', () => {
+    const md = '# T\n\n## A\n\n- [ ] Plan\n\n  Second paragraph\n\n  ```\n  code\n  ```\n- [ ] Next\n\n## B\n'
+    expect(parseBoard(md)[0].cards.map((c) => c.text)).toEqual(['Plan', 'Next'])
+    const moved = moveCard(md, { column: 0, card: 0 }, { column: 1, card: 0 })
+    expect(moved).toBe('# T\n\n## A\n\n- [ ] Next\n\n## B\n- [ ] Plan\n\n  Second paragraph\n\n  ```\n  code\n  ```\n')
+  })
+
   it('ticks cards and adds cards and columns', () => {
     expect(toggleCard(NOTE, 0, 0)).toContain('- [x] Write the post')
     expect(toggleCard(NOTE, 0, 1)).toContain('- [ ] Book the room')
@@ -60,6 +67,8 @@ describe('board view', () => {
     expect(makeBoard('# Trip\n\nPack:\n- [ ] Tickets\n- [x] Passport\n- [ ] Charger\n')).toBe(
       '# Trip\n\nPack:\n\n## To do\n- [ ] Tickets\n- [ ] Charger\n\n## Doing\n\n## Done\n- [x] Passport\n',
     )
+    // Blank lines inside a code block stay.
+    expect(makeBoard('# T\n\n```\nx\n\n\n\ny\n```\n- [ ] A\n')).toContain('```\nx\n\n\n\ny\n```')
     expect(parseBoard(makeBoard('# Empty\n')).map((c) => c.title)).toEqual(['To do', 'Doing', 'Done'])
   })
 })

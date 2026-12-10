@@ -935,6 +935,11 @@ impl Planner {
             .collect()
     }
 
+    /// Forgets the snoozed notifications (notifications were turned off).
+    pub fn clear_snoozed(&mut self) {
+        self.log.snoozed.clear();
+    }
+
     /// When the next snoozed notification comes back.
     pub fn next_snoozed(&self) -> Option<NaiveDateTime> {
         self.log

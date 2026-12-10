@@ -191,6 +191,8 @@ struct Outcome {
     alarms: Option<Vec<crate::reminders::Alarm>>,
     /// What the countdown and Today widgets show (JSON text, see reminders::agenda_json).
     agenda: Option<String>,
+    /// Reminder notifications are on (off: the phone forgets snoozed ones too).
+    reminders_on: bool,
 }
 
 fn not_run(why: impl Into<String>) -> Outcome {
@@ -313,6 +315,7 @@ fn finish(
             data_dir,
         )),
         agenda: Some(crate::reminders::agenda_json(lib)),
+        reminders_on: settings.reminder_notifications,
     }
 }
 
@@ -478,7 +481,7 @@ mod tests {
         let v = serde_json::to_value(not_run("Sync is off.")).unwrap();
         assert_eq!(
             v,
-            serde_json::json!({ "ran": false, "message": "Sync is off.", "widgets": null, "alarms": null, "agenda": null })
+            serde_json::json!({ "ran": false, "message": "Sync is off.", "widgets": null, "alarms": null, "agenda": null, "remindersOn": false })
         );
     }
 }

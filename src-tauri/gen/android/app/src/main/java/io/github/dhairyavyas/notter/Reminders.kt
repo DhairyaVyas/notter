@@ -108,6 +108,14 @@ object ReminderAlarms {
         }
     }
 
+    /** Reminder notifications were turned off: snoozed ones don't come back. */
+    @Synchronized
+    fun forgetSnoozed(context: Context) {
+        val keep = load(context).map { it.at }.toSet()
+        for (a in load(context, SNOOZED)) if (a.at !in keep) cancel(context, a.at)
+        save(context, emptyList(), SNOOZED)
+    }
+
     /** A snooze button: hides the notification and shows it again later. */
     @Synchronized
     fun snooze(context: Context, intent: Intent) {

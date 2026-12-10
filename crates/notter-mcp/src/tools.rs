@@ -898,7 +898,9 @@ fn set_marker(
         describe(when, now)
     );
     out.push_str(match (countdown, prefs.reminder_notifications, prefs.countdown_notifications) {
-        (false, true, _) if when.repeat.is_some() => " Notter will show a notification each time.",
+        (false, true, _) if when.repeat.is_some() => {
+            " Notter will show a notification each time (on a checklist line: once, and ticking it moves it to the next time)."
+        }
         (false, true, _) => " Notter will show a notification then.",
         (false, false, _) => {
             " Reminder notifications are turned off in Notter's settings, so it only shows in the note and in Reminders."

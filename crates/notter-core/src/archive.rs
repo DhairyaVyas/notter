@@ -37,11 +37,12 @@ pub fn export_zip(root: &Path, dest: &Path) -> Result<usize> {
 }
 
 /// Automatic backups (Settings → Backup): one zip a day, the newest
-/// [`KEEP_BACKUPS`] kept, named so they sort by date.
-pub const BACKUP_PREFIX: &str = "Notter backup ";
+/// [`KEEP_BACKUPS`] kept, named so they sort by date. Their own name, so a
+/// "Notter backup …" made by hand (Back Up All Notes) is never deleted.
+pub const BACKUP_PREFIX: &str = "Notter daily backup ";
 pub const KEEP_BACKUPS: usize = 10;
 
-/// "Notter backup 2026-12-09.zip".
+/// "Notter daily backup 2026-12-09.zip".
 pub fn backup_file_name(day: chrono::NaiveDate) -> String {
     format!("{BACKUP_PREFIX}{}.zip", day.format("%Y-%m-%d"))
 }
@@ -736,24 +737,34 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         // Twelve older backups and a file of the user's own.
         for d in 1..=12 {
-            fs::write(dir.join(format!("Notter backup 2026-11-{d:02}.zip")), "old").unwrap();
+            fs::write(
+                dir.join(format!("Notter daily backup 2026-11-{d:02}.zip")),
+                "old",
+            )
+            .unwrap();
         }
-        fs::write(dir.join("Notter backup notes.zip"), "mine").unwrap();
+        fs::write(dir.join("Notter daily backup notes.zip"), "mine").unwrap();
+        // A backup made by hand (Back Up All Notes) is never touched.
+        fs::write(dir.join("Notter backup 2026-01-01.zip"), "manual").unwrap();
         let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
         let (path, summary) = daily_backup(&root, &dir, day).unwrap();
-        assert_eq!(path.file_name().unwrap(), "Notter backup 2026-12-09.zip");
+        assert_eq!(
+            path.file_name().unwrap(),
+            "Notter daily backup 2026-12-09.zip"
+        );
         assert_eq!(summary.notes, 1);
         let mut names: Vec<String> = fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         names.sort();
-        assert_eq!(names.len(), 11);
-        assert_eq!(names[0], "Notter backup 2026-11-04.zip");
-        assert!(names.contains(&"Notter backup notes.zip".to_string()));
+        assert_eq!(names.len(), 12);
+        assert_eq!(names[0], "Notter backup 2026-01-01.zip");
+        assert_eq!(names[1], "Notter daily backup 2026-11-04.zip");
+        assert!(names.contains(&"Notter daily backup notes.zip".to_string()));
         // Again the same day: replaced, nothing else deleted.
         daily_backup(&root, &dir, day).unwrap();
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 11);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 12);
         assert!(daily_backup(&root, &tmp.path().join("gone"), day).is_err());
     }
 }

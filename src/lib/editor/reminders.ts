@@ -544,17 +544,24 @@ function repeatingTodos(): Plugin {
     key: new PluginKey('notterRepeatingTodos'),
     appendTransaction(transactions, oldState, newState) {
       if (!transactions.some((tr) => tr.docChanged)) return null
+      // Undo and redo put back what was there (also a ticked box): not a tick.
+      if (transactions.some((tr) => tr.getMeta('history$') || tr.getMeta('addToHistory') === false)) return null
       const now = new Date()
       let tr: Transaction | null = null
       newState.doc.descendants((node, pos) => {
         if (node.type.name !== 'taskItem') return true
         const line = node.firstChild
         if (node.attrs.checked !== true || !line?.isTextblock) return true
-        // Unticked before this change?
+        // The same item, unticked before this change? (Not one pasted, moved
+        // or written in its place: those map onto another item, or nowhere.)
         let oldPos = pos
-        for (let i = transactions.length - 1; i >= 0; i--) oldPos = transactions[i].mapping.invert().map(oldPos)
+        for (let i = transactions.length - 1; i >= 0; i--) {
+          const r = transactions[i].mapping.invert().mapResult(oldPos, -1)
+          if (r.deleted) return true
+          oldPos = r.pos
+        }
         const before = oldState.doc.nodeAt(oldPos)
-        if (before?.type.name !== 'taskItem' || before.attrs.checked !== false) return true
+        if (before?.type.name !== 'taskItem' || before.attrs.checked !== false || !before.content.eq(node.content)) return true
         const marks = scanWhen(blockText(line).text).filter((m) => m.kind === 'reminder' && m.repeat)
         if (!marks.length) return true
         tr ??= newState.tr

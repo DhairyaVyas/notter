@@ -23,7 +23,7 @@
   })
 
   $effect(() => {
-    store.refreshReminders(0)
+    store.refreshTodos(0)
   })
 
   const groups = $derived(

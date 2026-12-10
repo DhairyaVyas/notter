@@ -492,7 +492,13 @@ mod desktop {
             planner.skip(now);
             Vec::new()
         };
-        let again = planner.take_snoozed(now);
+        // Turned off meanwhile: snoozed ones don't come back either.
+        let again = if wanted.reminders {
+            planner.take_snoozed(now)
+        } else {
+            planner.clear_snoozed();
+            Vec::new()
+        };
         for a in &alerts {
             let (title, body) = notification_text(&a.title, &a.texts, a.due, a.missed);
             show(app, notification_id(&a.key()), &title, &body, &a.note);
@@ -601,9 +607,11 @@ mod android {
         let mut last: Option<Vec<Alarm>> = None;
         loop {
             let next = alarms(&app);
+            let enabled = Wanted::of(&app.state::<AppState>().settings()).reminders;
             send_agenda(&app).await;
             if last.as_ref() != Some(&next) {
-                let args = serde_json::json!({ "alarms": next });
+                // Turned off: the phone forgets snoozed ones too.
+                let args = serde_json::json!({ "alarms": next, "enabled": enabled });
                 match handle(&app)
                     .run_mobile_plugin_async::<serde_json::Value>("scheduleReminders", args)
                     .await

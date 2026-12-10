@@ -55,6 +55,13 @@ class ReminderAlarmArg {
 @InvokeArg
 class ScheduleRemindersArgs {
     var alarms: List<ReminderAlarmArg> = listOf()
+    /** Reminder notifications are on (off: snoozed ones are forgotten too). */
+    var enabled: Boolean = true
+}
+
+@InvokeArg
+class ChooseBackupFolderArgs {
+    var notes: String = ""
 }
 
 @InvokeArg
@@ -294,6 +301,7 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(ScheduleRemindersArgs::class.java)
         val alarms = args.alarms.map { ReminderAlarms.Alarm(it.id, it.at, it.title, it.body, it.note) }
         ReminderAlarms.replace(activity.applicationContext, alarms)
+        if (!args.enabled) ReminderAlarms.forgetSnoozed(activity.applicationContext)
         invoke.resolve()
     }
 
@@ -475,17 +483,28 @@ class NotterPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /** Settings → Backup: Android's folder picker. `{ name }`, or `{}` if cancelled. */
+    /**
+     * Settings → Backup: Android's folder picker. `{ name }`, or `{}` if
+     * cancelled; refused for a folder inside the notes folder (`notes`).
+     */
     @Command
     fun chooseBackupFolder(invoke: Invoke) {
+        backupNotes = invoke.parseArgs(ChooseBackupFolderArgs::class.java).notes
         startActivityForResult(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "chooseBackupFolderResult")
     }
+
+    private var backupNotes: String = ""
 
     @ActivityCallback
     fun chooseBackupFolderResult(invoke: Invoke, result: ActivityResult) {
         val tree = result.data?.data
         if (result.resultCode != Activity.RESULT_OK || tree == null) {
             invoke.resolve(JSObject())
+            return
+        }
+        val picked = AutoBackup.path(tree)
+        if (picked != null && backupNotes.isNotEmpty() && AutoBackup.inside(picked, backupNotes)) {
+            invoke.reject("Choose a folder outside the notes folder for the backups.")
             return
         }
         try {

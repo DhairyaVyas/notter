@@ -50,8 +50,21 @@ function cardsFrom(lines: string[], code: boolean[], from: number): { cards: Boa
       continue
     }
     let to = i + 1
-    // The lines indented under it belong to it.
-    while (to < lines.length && /^[ \t]+\S/.test(lines[to])) to++
+    // The lines indented under it belong to it, also after a blank line
+    // (an item of several paragraphs: "- item", "", "  more").
+    for (;;) {
+      if (to < lines.length && /^[ \t]+\S/.test(lines[to])) {
+        to++
+        continue
+      }
+      let k = to
+      while (k < lines.length && lines[k].trim() === '') k++
+      if (k > to && k < lines.length && /^[ \t]+\S/.test(lines[k])) {
+        to = k
+        continue
+      }
+      break
+    }
     cards.push({ from: i, to, text: m[2].trim(), checked: m[1] === undefined ? null : m[1] !== ' ' })
     i = to
   }
@@ -137,7 +150,9 @@ export function makeBoard(md: string): string {
     const taken = lines.splice(c.from, c.to - c.from)
     ;(c.checked ? done : open).unshift(...taken)
   }
-  const body = lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n+$/, '')
+  // (Blank lines left where the items were are fine: the editor tidies them,
+  // and blank lines inside code blocks must stay.)
+  const body = lines.join('\n').replace(/\n+$/, '')
   const column = (title: string, list: string[]) => `## ${title}\n${list.length ? `${list.join('\n')}\n` : ''}`
   return `${body}${body ? '\n\n' : ''}${column('To do', open)}\n${column('Doing', [])}\n${column('Done', done)}`
 }

@@ -368,7 +368,12 @@ pub async fn set_pinned(
 /// The To-dos list: the open to-dos of every note (notter_core::todos).
 #[tauri::command]
 pub async fn list_todos(state: State<'_, AppState>) -> CmdResult<Vec<notter_core::todos::Todo>> {
-    with_lib(&state, |l| l.todos())
+    // Each note's to-dos are kept until it changes (this is asked for after every change).
+    static CACHE: std::sync::Mutex<Option<notter_core::todos::TodoCache>> =
+        std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = cache.get_or_insert_with(Default::default);
+    with_lib(&state, |l| l.todos_cached(cache))
 }
 
 /// Ticks a to-do from the To-dos list: `[x]`, or a repeating reminder's next

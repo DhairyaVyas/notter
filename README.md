@@ -324,8 +324,9 @@ Download the file for your system from the **Releases** page of this repository.
   attachment, named like `Notter backup 2026-11-29.zip` (on Android it opens the share sheet). For one folder,
   right-click it → **Export Folder as Zip…** (it takes along the pictures and files its notes use).
 - **Back up every day:** **Settings → General → Backup → Back up every day**, then **Choose Folder…** (pick one
-  outside the notes folder, e.g. one your cloud drive copies). Once a day Notter saves `Notter backup YYYY-MM-DD.zip`
-  there and deletes the oldest beyond 10 (only its own backups; other files in the folder are left alone). On a
+  outside the notes folder, e.g. one your cloud drive copies). Once a day Notter saves `Notter daily backup YYYY-MM-DD.zip`
+  there and deletes the oldest of those beyond 10 (only its own daily backups: backups made with Back Up All Notes and
+  other files in the folder are left alone). On a
   computer it happens while Notter runs (also in the tray); on a phone when you open Notter. **Back Up Now** makes
   one right away; Settings shows when the last one was made, or what went wrong.
 - **Print a folder:** right-click a folder → **Print Folder or Save as PDF…**: every note in it (and its subfolders)

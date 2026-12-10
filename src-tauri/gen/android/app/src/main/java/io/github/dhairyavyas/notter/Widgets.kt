@@ -199,12 +199,19 @@ object NotterWidgets {
         if (today.isNotEmpty()) TodayWidget.update(context, manager, today)
     }
 
-    fun startOfToday(): Long = Calendar.getInstance().apply {
+    fun startOfToday(): Long = startOfDay(System.currentTimeMillis())
+
+    fun startOfDay(ms: Long): Long = Calendar.getInstance().apply {
+        timeInMillis = ms
         set(Calendar.HOUR_OF_DAY, 0)
         set(Calendar.MINUTE, 0)
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
     }.timeInMillis
+
+    /** Calendar days from today to the day of `ms` (a day with a clock change has 23 or 25 hours). */
+    fun daysFromToday(ms: Long): Int =
+        Math.round((startOfDay(ms) - startOfToday()).toDouble() / DateUtils.DAY_IN_MILLIS).toInt()
 
     /** "Fri 25 Dec, 18:00" (without the time when none was written). */
     fun dayAndTime(context: Context, e: Entry): String {
@@ -488,7 +495,7 @@ class CountdownWidget : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_cd_when, NotterWidgets.dayAndTime(context, e))
             val now = System.currentTimeMillis()
             val left = e.at - now
-            val days = ((startOfDay(e.at) - NotterWidgets.startOfToday()) / DAY).toInt()
+            val days = NotterWidgets.daysFromToday(e.at)
             when {
                 left <= 0 || (!e.timed && days == 0) -> views.setTextViewText(
                     R.id.widget_cd_big,
@@ -507,13 +514,6 @@ class CountdownWidget : AppWidgetProvider() {
             return views
         }
 
-        private fun startOfDay(ms: Long): Long = Calendar.getInstance().apply {
-            timeInMillis = ms
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
     }
 }
 
@@ -590,7 +590,7 @@ class TodayWidget : AppWidgetProvider() {
         /** "9:00", "Tomorrow 17:30", "Fri 9:00", "25 Dec 9:00". */
         private fun whenLabel(context: Context, e: NotterWidgets.Entry): String {
             val time = DateFormat.getTimeFormat(context).format(Date(e.at))
-            val days = ((e.at - NotterWidgets.startOfToday()) / DateUtils.DAY_IN_MILLIS).toInt()
+            val days = NotterWidgets.daysFromToday(e.at)
             val locale = Locale.getDefault()
             return when {
                 days == 0 -> time

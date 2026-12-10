@@ -1,5 +1,5 @@
 //! Automatic daily backups (Settings → Backup): once a day a zip of every
-//! note ("Notter backup 2026-12-09.zip", notter_core::archive::daily_backup)
+//! note ("Notter daily backup 2026-12-09.zip", notter_core::archive::daily_backup)
 //! in a folder the user picked, the newest 10 kept.
 //!
 //! * Desktop: while Notter runs (also in the tray), looked at every 30
@@ -98,6 +98,9 @@ fn today() -> NaiveDate {
 
 /// Makes today's backup if it's due (or `now`). Returns whether one ran.
 async fn run(app: &AppHandle, now: bool) -> Result<bool, String> {
+    // One at a time (Back Up Now while the daily one runs).
+    static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = RUNNING.lock().await;
     let state = app.state::<AppState>();
     if !now && !state.settings().auto_backup {
         return Ok(false);
@@ -274,8 +277,16 @@ pub async fn backup_choose_folder(
         struct Picked {
             name: Option<String>,
         }
+        // Never inside the notes folder (each day's zip would hold the ones before).
+        let notes = state
+            .library()?
+            .lock()
+            .map_err(|e| e.to_string())?
+            .root()
+            .to_string_lossy()
+            .into_owned();
         let picked: Picked = phone(&app)
-            .run_mobile_plugin_async("chooseBackupFolder", serde_json::json!({}))
+            .run_mobile_plugin_async("chooseBackupFolder", serde_json::json!({ "notes": notes }))
             .await
             .map_err(|e| e.to_string())?;
         if let Some(name) = picked.name {
@@ -313,7 +324,7 @@ mod tests {
             folder: Some(PathBuf::from("/backups")),
             last_day: Some("2026-12-09".into()),
             last: 5,
-            file: "Notter backup 2026-12-09.zip".into(),
+            file: "Notter daily backup 2026-12-09.zip".into(),
             ..Default::default()
         };
         save(&dir, &saved);

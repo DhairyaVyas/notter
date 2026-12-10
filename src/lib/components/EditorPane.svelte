@@ -13,7 +13,7 @@
   import { store, type MenuItem } from '../store.svelte'
   import BoardView from './BoardView.svelte'
   import IconPicker from './IconPicker.svelte'
-  import { leadingEmoji, withIcon } from '../noteIcon'
+  import { canHaveIcon, leadingEmoji, withIcon } from '../noteIcon'
   import Icon from './Icon.svelte'
   import Outline from './Outline.svelte'
   import Toolbar from './Toolbar.svelte'
@@ -846,7 +846,15 @@
           store.isArchived(meta)
             ? { label: 'Move Out of Archive', icon: 'restore', action: () => void store.unarchiveNote(id) }
             : { label: 'Archive', icon: 'download', action: () => void store.archiveNote(id) },
-          { label: leadingEmoji(meta.title) ? 'Change Icon…' : 'Icon…', icon: 'star', disabled: !editor || readOnly, action: () => (iconFor = id) },
+          {
+            label: leadingEmoji(meta.title) ? 'Change Icon…' : 'Icon…',
+            icon: 'star',
+            disabled: !editor || readOnly,
+            action: () =>
+              editor && canHaveIcon(editor.getMarkdown())
+                ? (iconFor = id)
+                : store.notify('A note that starts with a code block or a table can’t have an icon.'),
+          },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
           { label: 'Focus Mode', icon: 'eye', action: () => (store.focus = true) },
           { label: 'Word Count', icon: 'text', disabled: !editor, action: () => store.showWordCount() },
