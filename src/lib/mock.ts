@@ -20,10 +20,10 @@ import type {
   VersionReason,
   ZipSummary,
 } from './api'
-import type { Backlink, BackgroundSyncStatus, NotificationPermission, OutgoingLink, Reminder, TagCount } from './api'
+import type { Backlink, BackgroundSyncStatus, NotificationPermission, OutgoingLink, Reminder, TagCount, Todo } from './api'
 import { BREAK, isLinkableTitle, scanText, tagKey, titleKey as noteLinkKey, type TextLink } from './editor/linkscan'
 import { formatDate } from './editor/dateformat'
-import { DEFAULT_HOUR, nextTime, nextTimeAfter, parseDue, repeatText, scanWhen, type WhenMark } from './editor/whenscan'
+import { DEFAULT_HOUR, nextTime, nextTimeAfter, parseDue, reminderText, repeatText, scanWhen, type WhenMark } from './editor/whenscan'
 import { fileNameOf } from './csv'
 import { MIN_PASSWORD } from './locked'
 import { withoutImageSize } from './editor/markdown/imagesize'
@@ -924,6 +924,67 @@ function remindersBetween(from: Date, to: Date): Reminder[] {
   }
   return out.sort((x, y) => (x.due < y.due ? -1 : x.due > y.due ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
 }
+
+// ---- to-dos (notter-core's todos.rs) ---------------------------------------------
+
+const OPEN_ITEM = /^\s*(?:>\s*)*(?:[-*+]|\d{1,9}[.)])\s+\[ \]/
+
+/** The unticked checklist items of a body (not in code blocks): line, text, first reminder. */
+function openItems(body: string): { line: number; text: string; reminder: WhenMark | null }[] {
+  const out: { line: number; text: string; reminder: WhenMark | null }[] = []
+  let fence = false
+  body.split('\n').forEach((raw, line) => {
+    const t = raw.trimStart()
+    if (t.startsWith('```') || t.startsWith('~~~')) {
+      fence = !fence
+      return
+    }
+    if (fence || !OPEN_ITEM.test(raw)) return
+    const marks = scanWhen(raw)
+    let rest = raw
+    for (const m of [...marks].reverse()) rest = rest.slice(0, m.from) + rest.slice(m.to)
+    const text = strip(showLinks(rest)).replace(/\s+/g, ' ').trim()
+    out.push({ line, text, reminder: marks.find((m) => m.kind === 'reminder') ?? null })
+  })
+  return out
+}
+
+const todoHandlers: Record<string, (a: Args) => unknown> = {
+  list_todos: (): Todo[] =>
+    [...notes.values()]
+      .filter((m) => m.deleted == null && !m.locked)
+      .flatMap((m) =>
+        openItems(bodies.get(m.id) ?? '').map(({ line, text, reminder }) => ({
+          id: m.id,
+          title: m.title,
+          folder: m.folder,
+          line,
+          text,
+          due: reminder ? formatDate(reminder.date, 'YYYY-MM-DD HH:mm') : null,
+          timed: !!reminder?.timed,
+          repeat: reminder?.repeat ? repeatText(reminder.repeat) : '',
+        })),
+      ),
+  tick_todo: ({ id, line, text }): NoteMeta | null => {
+    const m = notes.get(String(id))
+    if (!m || m.locked || m.deleted != null) return null
+    const lines = (bodies.get(m.id) ?? '').split('\n')
+    const item = openItems(lines.join('\n')).find((i) => i.line === line)
+    if (!item || item.text !== text) return null
+    const raw = lines[item.line]
+    const r = item.reminder
+    if (r?.repeat) {
+      const now = new Date()
+      const next = nextTimeAfter(r.repeat, r.date, r.date > now ? r.date : now)
+      lines[item.line] = raw.slice(0, r.from) + reminderText(next, repeatText(r.repeat), r.timed) + raw.slice(r.to)
+    } else {
+      const at = raw.indexOf('[ ]')
+      lines[item.line] = raw.slice(0, at) + '[x]' + raw.slice(at + 3)
+    }
+    return handlers.save_note({ id: m.id, body: lines.join('\n') }, {}) as NoteMeta
+  },
+}
+Object.assign(handlers, todoHandlers)
 
 const reminderHandlers: Record<string, (a: Args) => unknown> = {
   list_reminders: (): Reminder[] =>

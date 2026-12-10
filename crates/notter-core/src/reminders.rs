@@ -565,7 +565,7 @@ fn line_bounds(md: &str, at: usize) -> (usize, usize) {
 }
 
 /// A line of Markdown as short plain text ([[links]] shown as their text).
-fn plain_line(line: &str) -> String {
+pub(crate) fn plain_line(line: &str) -> String {
     let plain = note::strip_line(&links::shown_text(line));
     let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.chars().count() <= MAX_TEXT {
@@ -578,7 +578,7 @@ fn plain_line(line: &str) -> String {
 
 /// Whether a line is a checklist item ("- [ ] …", also in quotes and
 /// numbered lists), and whether its box is ticked.
-fn checkbox(line: &str) -> (bool, bool) {
+pub(crate) fn checkbox(line: &str) -> (bool, bool) {
     let t = links::strip_quote(line);
     if !links::is_list_item(t) {
         return (false, false);

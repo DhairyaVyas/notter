@@ -365,6 +365,26 @@ pub async fn set_pinned(
     mutate(&state, |l| l.set_pinned(&id, pinned))
 }
 
+/// The To-dos list: the open to-dos of every note (notter_core::todos).
+#[tauri::command]
+pub async fn list_todos(state: State<'_, AppState>) -> CmdResult<Vec<notter_core::todos::Todo>> {
+    with_lib(&state, |l| l.todos())
+}
+
+/// Ticks a to-do from the To-dos list: `[x]`, or a repeating reminder's next
+/// time. None when that line changed in the meantime (nothing saved).
+#[tauri::command]
+pub async fn tick_todo(
+    state: State<'_, AppState>,
+    id: String,
+    line: usize,
+    text: String,
+) -> CmdResult<Option<NoteMeta>> {
+    mutate(&state, |l| {
+        l.tick_todo(&id, line, &text, chrono::Local::now().naive_local())
+    })
+}
+
 #[tauri::command]
 pub async fn set_note_math(
     state: State<'_, AppState>,

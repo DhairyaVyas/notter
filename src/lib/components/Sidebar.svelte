@@ -6,6 +6,8 @@
   import Icon from './Icon.svelte'
   import SyncStatus from './SyncStatus.svelte'
   import { hiddenBy } from '../hiddenFolders'
+  import { inFolder, templatesFolder } from '../templates'
+  import { groupTodos } from '../todos'
 
   const EXPANDED_KEY = 'notter.expandedFolders'
   let expanded = $state<Set<string>>(load())
@@ -31,6 +33,12 @@
       /* storage unavailable: fine */
     }
   }
+
+  // To-dos due today or overdue (the badge).
+  const todosDue = $derived.by(() => {
+    const g = groupTodos(store.todos, new Date(), (folder) => inFolder(folder, templatesFolder(store.settings)) || hiddenBy(store.hiddenFolders, folder) !== null)
+    return g.overdue.length + g.today.length
+  })
 
   function isActive(view: View): boolean {
     const v = store.view
@@ -217,6 +225,23 @@
           <span class="icon"><Icon name="alarm" /></span>
           <span class="label">Reminders</span>
           <span class="badge" title="Upcoming">{store.upcomingReminders || ''}</span>
+          {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
+        </div>
+      </li>
+      <li role="treeitem" aria-selected={isActive({ kind: 'todos' })}>
+        <div
+          class="item"
+          class:active={isActive({ kind: 'todos' })}
+          onclick={() => store.selectView({ kind: 'todos' })}
+          onkeydown={(e) => e.key === 'Enter' && store.selectView({ kind: 'todos' })}
+          role="button"
+          tabindex="0"
+          title="Every note's checklist items you haven't ticked"
+        >
+          <span class="disclosure-space"></span>
+          <span class="icon"><Icon name="checklist" /></span>
+          <span class="label">To-dos</span>
+          <span class="badge" title="Due today or overdue">{todosDue || ''}</span>
           {#if store.narrow}<span class="chev"><Icon name="chevron-right" size={16} /></span>{/if}
         </div>
       </li>

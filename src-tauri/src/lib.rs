@@ -253,6 +253,8 @@ pub fn run() {
             notewindows::open_note_window,
             reminders::list_reminders,
             reminders::calendar_reminders,
+            commands::list_todos,
+            commands::tick_todo,
             reminders::reminder_permission,
             background_sync::background_sync_status,
             background_sync::allow_background_sync,

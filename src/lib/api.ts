@@ -322,6 +322,23 @@ export interface Reminder {
   todo: boolean
 }
 
+/** An unticked checklist item of a note (the To-dos list). */
+export interface Todo {
+  /** The note's id. */
+  id: string
+  title: string
+  folder: string
+  /** Its line in the note's body (from 0). */
+  line: number
+  /** As plain text, without its reminder. */
+  text: string
+  /** When the reminder on its line goes off ("2026-12-01 09:00"), if it has one. */
+  due: string | null
+  timed: boolean
+  /** Its reminder's repeat rule ("every week"), or "". */
+  repeat: string
+}
+
 /** Whether reminders can pop up on this device. */
 export interface NotificationPermission {
   /** Always true on desktop (the system settings can still turn them off). */
@@ -603,6 +620,10 @@ export const api = {
   listReminders: () => call<Reminder[]>('list_reminders'),
   /** The Calendar: reminders and countdowns from `from` to `to` ("2026-12-01 00:00"), each time of a repeating one. */
   calendarReminders: (from: string, to: string) => call<Reminder[]>('calendar_reminders', { from, to }),
+  /** The To-dos list: every note's open to-dos. */
+  listTodos: () => call<Todo[]>('list_todos'),
+  /** Ticks a to-do from the list ([x], or a repeating reminder's next time); null when that line changed meanwhile. */
+  tickTodo: (id: string, line: number, text: string) => call<NoteMeta | null>('tick_todo', { id, line, text }),
   /** Android: `request` asks for the notification permission (Android 13+) if it isn't granted. */
   reminderPermission: (request = false) => call<NotificationPermission>('reminder_permission', { request }),
   /** Android: opens the system's notification settings for Notter. */

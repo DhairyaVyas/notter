@@ -31,6 +31,7 @@ pub mod reminders;
 pub mod semantic;
 #[cfg(feature = "sync")]
 pub mod sync;
+pub mod todos;
 
 pub use history::HistoryStore;
 pub use index::SearchHit;

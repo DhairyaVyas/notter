@@ -9,6 +9,7 @@ import {
   type LockStatus,
   type NoteMeta,
   type Reminder,
+  type Todo,
   type ScanProgress,
   type SearchHit,
   type Settings,
@@ -33,6 +34,8 @@ export type View =
   | { kind: 'reminders' }
   /** A month with the reminders, countdowns and daily notes of each day (CalendarView). */
   | { kind: 'calendar' }
+  /** Every note's open to-dos (TodosView). */
+  | { kind: 'todos' }
 
 export type ListItem =
   | { kind: 'header'; key: string; label: string }
@@ -141,8 +144,8 @@ function inView(m: NoteMeta, view: View, tagged?: Set<string>, reminded?: Set<st
   if (m.deleted != null) return false
   if (view.kind === 'tag') return tagged?.has(m.id) ?? false
   if (view.kind === 'reminders') return reminded?.has(m.id) ?? false
-  // The Calendar searches like All Notes.
-  if (view.kind === 'all' || view.kind === 'calendar') return !hidden?.size || !hiddenBy(hidden, m.folder)
+  // The Calendar and To-dos search like All Notes.
+  if (view.kind === 'all' || view.kind === 'calendar' || view.kind === 'todos') return !hidden?.size || !hiddenBy(hidden, m.folder)
   return m.folder === view.path
 }
 
@@ -156,6 +159,7 @@ export function viewTitle(view: View): string {
   if (view.kind === 'tag') return `#${view.tag}`
   if (view.kind === 'reminders') return 'Reminders'
   if (view.kind === 'calendar') return 'Calendar'
+  if (view.kind === 'todos') return 'To-dos'
   return folderName(view.path)
 }
 
@@ -234,6 +238,8 @@ class Store {
   tagIds = $state.raw<Set<string>>(new Set())
   /** Reminders not ticked off, soonest first (the Reminders list). */
   reminders = $state.raw<Reminder[]>([])
+  /** Every note's open to-dos (the To-dos list), read again a moment after notes change. */
+  todos = $state.raw<Todo[]>([])
   /** Notes with a reminder not ticked off. */
   reminderIds = $derived(new Set(this.reminders.map((r) => r.id)))
   /** The time, updated every minute (reminders going from upcoming to overdue). */
@@ -333,8 +339,8 @@ class Store {
       return out
     }
     if (view.kind === 'reminders') return this.reminderItems()
-    // CalendarView shows the month instead (search results above work as usual).
-    if (view.kind === 'calendar') return out
+    // CalendarView and TodosView show theirs instead (search results above work as usual).
+    if (view.kind === 'calendar' || view.kind === 'todos') return out
     const list = [...this.notes.values()].filter((m) => inView(m, view, this.tagIds, undefined, this.hiddenFolders))
     const sortBy = this.settings?.sortBy ?? 'updated'
     const sign = this.settings?.sortReverse ? -1 : 1
@@ -654,13 +660,32 @@ class Store {
     this.refreshReminders(delay)
   }
 
-  /** Reloads the reminders a moment after notes change. */
+  /** Reloads the reminders (and to-dos) a moment after notes change. */
   refreshReminders(delay = 600): void {
     clearTimeout(this.remindersTimer)
     this.remindersTimer = setTimeout(async () => {
-      const list = await api.listReminders().catch(() => null)
+      const [list, todos] = await Promise.all([api.listReminders().catch(() => null), api.listTodos().catch(() => null)])
       if (list) this.reminders = list
+      if (todos) this.todos = todos
     }, delay)
+  }
+
+  /**
+   * Ticks a to-do from the To-dos list (a repeating one moves to its next
+   * time). The open note is saved first, and shows the change after.
+   */
+  async tickTodo(t: Todo): Promise<boolean> {
+    await this.flushEditor?.()
+    const meta = await this.guard(api.tickTodo(t.id, t.line, t.text))
+    if (meta === undefined) return false
+    if (meta === null) {
+      this.notify('That to-do changed meanwhile. The list is up to date now.')
+    } else {
+      this.upsert(meta)
+      this.externalChanges = { ids: new Set([meta.id]), seq: this.externalChanges.seq + 1 }
+    }
+    this.refreshReminders(0)
+    return meta !== null
   }
 
   /** A reminder notification was clicked (or tapped): open its note. */
@@ -737,7 +762,7 @@ class Store {
     const meta = await this.guard(api.createNote(folder, `# ${title}\n\n`))
     if (!meta) return
     this.upsert(meta)
-    if (this.view.kind === 'trash' || this.view.kind === 'tag' || this.view.kind === 'reminders' || this.view.kind === 'calendar') this.view = { kind: 'all' }
+    if (this.view.kind === 'trash' || this.view.kind === 'tag' || this.view.kind === 'reminders' || this.view.kind === 'calendar' || this.view.kind === 'todos') this.view = { kind: 'all' }
     await this.selectNote(meta.id)
   }
 
@@ -1066,7 +1091,7 @@ class Store {
     const template = folderTemplate(this.notes, this.settings, folder)
     if (template) return this.newNoteFromTemplate(template.id, folder)
     await this.leaveCurrentNote()
-    if (this.view.kind === 'trash' || this.view.kind === 'tag' || this.view.kind === 'reminders' || this.view.kind === 'calendar') this.view = { kind: 'all' }
+    if (this.view.kind === 'trash' || this.view.kind === 'tag' || this.view.kind === 'reminders' || this.view.kind === 'calendar' || this.view.kind === 'todos') this.view = { kind: 'all' }
     if (this.query) this.setQuery('')
     const meta = await this.guard(api.createNote(folder, ''))
     if (!meta) return
