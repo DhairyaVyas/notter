@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Settings > Sync: "Allow background sync" asks Android to stop holding the sync job back. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Fingerprint unlock for locked notes (Biometric.kt). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Sync while Notter is closed (BackgroundSync.kt): Android runs the job only
          when the phone is online, which needs this (granted at install). -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

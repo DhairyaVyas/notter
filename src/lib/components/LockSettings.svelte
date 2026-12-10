@@ -16,7 +16,13 @@
       .lockStatus()
       .then((s) => (store.lockStatus = s))
       .catch(() => {})
-    if (store.info?.platform === 'android') void api.biometricStatus().then((b) => (bio = b)).catch(() => {})
+    if (store.info?.platform !== 'android') return
+    const check = () => void api.biometricStatus().then((b) => (bio = b)).catch(() => {})
+    check()
+    // Back from Android's settings (a fingerprint added or removed).
+    const onVisible = () => document.visibilityState === 'visible' && check()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
   })
 
   async function bioToggle(on: boolean) {
