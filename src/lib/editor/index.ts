@@ -46,6 +46,8 @@ import { addCursor, MultiCursor, selectAllMatches, selectNextMatch } from './mul
 import { createNoteLinks, type NoteLinkOptions } from './notelinks'
 import { extractOutline, headingDOM, sameOutline, scrollToTop, type OutlineItem } from './outline'
 import { createReminders } from './reminders'
+import { dayFirst } from './smartdates'
+import { createSmartDates } from './smartdates-ext'
 import { progressiveSelectAll, type SelectAllMode } from './selectall'
 import { createSlash, DEFAULT_SLASH_OPTIONS, type SlashOptions } from './slash'
 import type { TemplateCaret } from './template'
@@ -294,6 +296,7 @@ const normalizeSlashOptions = (o: Partial<SlashOptions> | undefined): SlashOptio
   timeFormat: o?.timeFormat?.trim() || DEFAULT_SLASH_OPTIONS.timeFormat,
   snippets: Array.isArray(o?.snippets) ? o.snippets : [],
   weekStartsOn: o?.weekStartsOn === 0 ? 0 : 1,
+  smartDates: o?.smartDates !== false,
 })
 
 export function createEditor(opts: EditorOptions): NotterEditor {
@@ -308,6 +311,13 @@ export function createEditor(opts: EditorOptions): NotterEditor {
   const reminders = createReminders({
     options: () => ({ weekStartsOn: slashOptions.weekStartsOn, timeFormat: slashOptions.timeFormat }),
     onReminderSet: () => opts.onReminderSet?.(),
+  })
+
+  const smartDates = createSmartDates({
+    enabled: () => slashOptions.smartDates !== false,
+    dayFirst: () => dayFirst(slashOptions.dateFormat),
+    timeFormat: () => slashOptions.timeFormat,
+    pick: (kind, from, to, date, timed, anchor) => reminders.openReplacing(kind, from, to, date, timed, anchor),
   })
 
   const emoji = createEmoji()
@@ -376,6 +386,7 @@ export function createEditor(opts: EditorOptions): NotterEditor {
       noteLinks.extension,
       folding,
       reminders.extension,
+      smartDates.extension,
       MoveLines,
       MultiCursor,
       createLinkTitles({ enabled: () => linkTitlesOn, fetchTitle: opts.linkTitle }),
@@ -696,14 +707,19 @@ export function createEditor(opts: EditorOptions): NotterEditor {
         emoji.close()
         closePopup()
         reminders.close()
+        smartDates.close()
       }
       if (editor.isEditable !== on) editor.setEditable(on, false)
     },
     setSlashOptions: (o) => {
-      const timeFormat = slashOptions.timeFormat
+      const before = slashOptions
       slashOptions = normalizeSlashOptions(o)
       // Reminder chips show the time in the chosen format.
-      if (slashOptions.timeFormat !== timeFormat) reminders.refresh()
+      if (slashOptions.timeFormat !== before.timeFormat) reminders.refresh()
+      // Smart dates: on or off, and 03/04 read as the dates are written.
+      if (slashOptions.smartDates !== before.smartDates || dayFirst(slashOptions.dateFormat) !== dayFirst(before.dateFormat)) {
+        smartDates.refresh()
+      }
     },
     setLinkOptions: (o) => {
       linkOptions = { ...linkOptions, ...o }

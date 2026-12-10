@@ -58,6 +58,7 @@ const settings: Settings = {
   groupByDate: true,
   selectAll: 'progressive',
   linkTitles: true,
+  smartDates: true,
   outlineVisible: false,
   toolbar: 'simple',
   outlineSide: 'right',

@@ -41,6 +41,9 @@ pub struct Settings {
     pub select_all: String,
     /// A web address pasted on its own becomes a link showing the page's title.
     pub link_titles: bool,
+    /// Dates written in words or numbers get an underline that turns them
+    /// into reminders, countdowns or "days since" (the editor's smart dates).
+    pub smart_dates: bool,
     /// Heading outline next to the note.
     pub outline_visible: bool,
     /// Formatting bar: "simple" (list types and inserting behind one button
@@ -150,6 +153,7 @@ impl Default for Settings {
             folder_colors: Default::default(),
             select_all: "progressive".into(),
             link_titles: true,
+            smart_dates: true,
             outline_visible: false,
             toolbar: "simple".into(),
             outline_side: "right".into(),

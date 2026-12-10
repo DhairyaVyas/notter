@@ -396,6 +396,7 @@
     timeFormat: store.settings?.timeFormat ?? 'HH:mm',
     weekStartsOn: store.settings?.weekStartsOn ?? 1,
     snippets: $state.snapshot(store.settings?.snippets ?? []),
+    smartDates: store.settings?.smartDates ?? true,
   })
   const selectAllMode = $derived(store.settings?.selectAll ?? 'progressive')
   const linkTitlesOn = $derived(store.settings?.linkTitles ?? true)

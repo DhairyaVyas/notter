@@ -359,6 +359,11 @@
             <span>Show page titles for pasted links</span>
           </label>
           <p class="muted">Paste a web address and the link shows the page's name (Google Maps links show the place, like “📍 Oludeniz Beach”). Undo{isPhone ? '' : ` (${isMac ? '⌘Z' : 'Ctrl+Z'})`} brings the address back.</p>
+          <label class="toggle">
+            <input type="checkbox" checked={s.smartDates ?? true} onchange={(e) => store.updateSettings({ smartDates: e.currentTarget.checked })} />
+            <span>Smart dates</span>
+          </label>
+          <p class="muted">Dates you write, like “25 Dec 5pm”, “next Friday” or “25/12/2026”, get a dotted underline. {isPhone ? 'Tap' : 'Click'} one to turn it into a reminder, a countdown or a “days since” counter.</p>
         </section>
 
         <section>

@@ -166,3 +166,42 @@
     padding: 9px 16px;
   }
 }
+
+/* Smart dates (smartdates-ext.ts): dates written in words, a faint dotted
+   underline; a click shows a small menu. */
+.notter-editor .notter-smartdate {
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.notter-smartdate-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 5px;
+}
+.notter-smartdate-head {
+  padding: 4px 9px 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.notter-smartdate-choice {
+  padding: 7px 9px;
+  border-radius: 7px;
+  text-align: left;
+  font-size: 14px;
+  white-space: pre;
+}
+@media (hover: hover) {
+  .notter-smartdate-choice:hover {
+    background: var(--hover, rgba(127, 127, 127, 0.12));
+  }
+}
+@media (pointer: coarse) {
+  .notter-smartdate-choice {
+    padding: 11px 12px;
+  }
+}

@@ -204,7 +204,7 @@ function allDecorations(state: EditorState, host: ReminderHost, now: Date): When
 }
 
 /** Ranges of the new document touched by the transaction (null: anything may have changed). */
-function changedRanges(tr: Transaction): [number, number][] | null {
+export function changedRanges(tr: Transaction): [number, number][] | null {
   const ranges: [number, number][] = []
   for (let i = 0; i < tr.steps.length; i++) {
     const step = tr.steps[i] as unknown as { from?: unknown; to?: unknown; pos?: unknown }
@@ -348,6 +348,19 @@ class WhenPicker {
       hour = DEFAULT_HOUR
     }
     this.open({ kind, repeat: '', range: null, doc: view.state.doc, selection: view.state.selection, chip: null }, initial, hour, 0, false)
+  }
+
+  /**
+   * A smart date (smartdates-ext.ts): the picker for `kind` at that date, to
+   * replace `from`..`to` (the date as written) with the pill's text.
+   */
+  openReplacing(kind: WhenKind, from: number, to: number, date: Date, timed: boolean, anchor: HTMLElement) {
+    const view = this.view
+    if (!view || view.isDestroyed || !view.editable) return
+    const hour = timed ? date.getHours() : kind === 'reminder' ? DEFAULT_HOUR : 0
+    const minute = timed ? date.getMinutes() : 0
+    const target = { kind, repeat: '', range: { from, to }, doc: view.state.doc, selection: view.state.selection, chip: anchor }
+    this.open(target, date, hour, minute, false)
   }
 
   /** A click on a chip: change the marker whose widget is at `pos`. */
@@ -565,6 +578,8 @@ export interface Reminders {
   extension: Extension
   /** Opens the picker to insert a reminder, countdown or counter at the caret (/remind, /countdown, /since). */
   open(kind: WhenKind): void
+  /** Opens the picker for `kind` at a date written in the note (`from`..`to`), to replace it. */
+  openReplacing(kind: WhenKind, from: number, to: number, date: Date, timed: boolean, anchor: HTMLElement): void
   /** Redraws the chips (e.g. after the time format changed). */
   refresh(): void
   /** Closes the picker. */
@@ -587,6 +602,7 @@ export function createReminders(host: ReminderHost): Reminders {
   return {
     extension,
     open: (kind) => picker.openNew(kind),
+    openReplacing: (kind, from, to, date, timed, anchor) => picker.openReplacing(kind, from, to, date, timed, anchor),
     refresh: () => {
       const view = editor?.view
       if (view && !view.isDestroyed) view.dispatch(view.state.tr.setMeta(remindersKey, { refresh: true }).setMeta('addToHistory', false))

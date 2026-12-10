@@ -41,6 +41,8 @@ export interface SlashOptions {
   snippets: Snippet[]
   /** 0 = Sunday, 1 = Monday (date picker). */
   weekStartsOn: 0 | 1
+  /** Dates written in words or numbers get an underline that turns them into pills (smartdates-ext.ts). */
+  smartDates?: boolean
 }
 
 export const DEFAULT_SLASH_OPTIONS: SlashOptions = {
@@ -48,6 +50,7 @@ export const DEFAULT_SLASH_OPTIONS: SlashOptions = {
   timeFormat: DEFAULT_TIME_FORMAT,
   snippets: [],
   weekStartsOn: 1,
+  smartDates: true,
 }
 
 export type SlashGroup = 'Text' | 'Lists' | 'Insert' | 'Table' | 'Date & time' | 'Snippets'

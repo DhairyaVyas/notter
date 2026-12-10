@@ -43,6 +43,8 @@ export interface Settings {
   selectAll: 'progressive' | 'all'
   /** A web address pasted on its own becomes a link showing the page's title. */
   linkTitles: boolean
+  /** Dates written in words or numbers can be turned into reminders, countdowns or "days since". */
+  smartDates: boolean
   outlineVisible: boolean
   /** Formatting bar: list types and inserting grouped behind one button each ('simple'), or every button. */
   toolbar: 'simple' | 'full'
