@@ -11,16 +11,19 @@
   let bioBusy = $state(false)
   let bioErr = $state<string | null>(null)
 
+  const checkBio = () => {
+    if (store.info?.platform === 'android') void api.biometricStatus().then((b) => (bio = b)).catch(() => {})
+  }
+
   onMount(() => {
     void api
       .lockStatus()
       .then((s) => (store.lockStatus = s))
       .catch(() => {})
     if (store.info?.platform !== 'android') return
-    const check = () => void api.biometricStatus().then((b) => (bio = b)).catch(() => {})
-    check()
+    checkBio()
     // Back from Android's settings (a fingerprint added or removed).
-    const onVisible = () => document.visibilityState === 'visible' && check()
+    const onVisible = () => document.visibilityState === 'visible' && checkBio()
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
   })
@@ -89,7 +92,11 @@
     {/if}
     <div class="row">
       {#if st.unlocked}<button class="secondary small" onclick={() => store.lockNow()}>Lock Now</button>{/if}
-      <button class="secondary small" onclick={() => store.changeLockPassword()}>Change Password…</button>
+      <button class="secondary small" onclick={async () => {
+          await store.changeLockPassword()
+          // It turns fingerprint unlock off (that kept the old password).
+          checkBio()
+        }}>Change Password…</button>
     </div>
     {#if bio?.available || bio?.enabled}
       <label class="toggle">
