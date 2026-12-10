@@ -128,13 +128,18 @@ export function placePopupAt(el: HTMLElement, rect: { left: number; top: number;
   const viewWidth = document.documentElement.clientWidth || window.innerWidth
 
   el.style.maxHeight = ''
+  el.style.overflowY = ''
   const height = el.offsetHeight
   const below = viewBottom - rect.bottom - gap - margin
   const above = rect.top - viewTop - gap - margin
   const placeBelow = height <= below || below >= above
   const room = Math.max(placeBelow ? below : above, 96)
   const shown = shrink ? Math.min(height, room) : height
-  if (shrink && height > room) el.style.maxHeight = `${room}px`
+  if (shrink && height > room) {
+    el.style.maxHeight = `${room}px`
+    // Also popups that otherwise let things stick out (the date picker).
+    el.style.overflowY = 'auto'
+  }
 
   const top = placeBelow ? rect.bottom + gap : rect.top - gap - shown
   const left = Math.max(margin, Math.min(rect.left - 10, viewWidth - el.offsetWidth - margin))

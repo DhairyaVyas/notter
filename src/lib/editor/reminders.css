@@ -122,6 +122,14 @@
   justify-content: space-between;
   gap: 6px;
 }
+/* A reminder's picker scrolls when the room is short: Set stays in view. */
+.notter-date-picker .notter-date-foot.has-actions {
+  position: sticky;
+  bottom: -10px;
+  margin: 6px -10px -10px;
+  padding: 6px 10px 10px;
+  background: var(--surface);
+}
 .notter-date-set,
 .notter-date-remove {
   padding: 5px 14px;

@@ -512,8 +512,10 @@ class WhenPicker {
     const view = this.view
     const t = this.target
     if (!view || view.isDestroyed || !this.picker || !t) return
-    if (t.chip?.isConnected) placePopupAt(this.picker.el, t.chip.getBoundingClientRect(), false)
-    else placePopup(this.picker.el, view, t.range?.from ?? t.selection.from, false)
+    // At most as tall as the room there (a phone's keyboard may take half the
+    // screen): it scrolls, with its buttons kept in view (reminders.css).
+    if (t.chip?.isConnected) placePopupAt(this.picker.el, t.chip.getBoundingClientRect(), true)
+    else placePopup(this.picker.el, view, t.range?.from ?? t.selection.from, true)
   }
 }
 
