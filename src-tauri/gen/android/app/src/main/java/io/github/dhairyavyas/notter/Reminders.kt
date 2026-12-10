@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.text.format.DateFormat
 import android.text.format.DateUtils
@@ -15,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
 import java.util.Date
 
 /**
@@ -28,6 +30,9 @@ import java.util.Date
  * while the phone was off are shown then (if at most a day old). Reminders the
  * phone got by sync only after their time are shown as soon as they arrive. Tapping a
  * notification opens Notter at its note (MainActivity -> offer -> takeTapped).
+ * Its buttons snooze it (10 min, 1 hour, tomorrow at 9:00): kept apart from
+ * the alarms the app hands over (which replace each other), until it pops up
+ * again.
  *
  * Exact alarms: Android 13+ grants USE_EXACT_ALARM when the app is installed
  * (a reminder app is what it's for); Android 12 grants SCHEDULE_EXACT_ALARM.
@@ -38,12 +43,21 @@ object ReminderAlarms {
 
     private const val PREFS = "notter_reminders"
     private const val KEY = "alarms"
+    private const val SNOOZED = "snoozed"
     private const val CHANNEL = "reminders"
     const val ACTION_FIRE = "io.github.dhairyavyas.notter.REMINDER_DUE"
+    const val ACTION_SNOOZE = "io.github.dhairyavyas.notter.SNOOZE_REMINDER"
     private const val ACTION_OPEN = "io.github.dhairyavyas.notter.OPEN_REMINDER"
     const val EXTRA_AT = "at"
     private const val EXTRA_NOTE = "notterNote"
+    private const val EXTRA_ID = "notterId"
+    private const val EXTRA_TITLE = "notterTitle"
+    private const val EXTRA_BODY = "notterBody"
+    const val EXTRA_CHOICE = "notterChoice"
     private const val MISSED_MS = 24L * 60 * 60 * 1000
+
+    /** The notification's buttons: (choice, label), as on computers (notter_core::reminders::SNOOZE_CHOICES). */
+    private val SNOOZE_CHOICES = listOf("snooze-10" to "10 min", "snooze-60" to "1 hour", "snooze-tomorrow" to "Tomorrow")
 
     /** The note of a tapped notification, until the app takes it. */
     private var tapped: String? = null
@@ -57,7 +71,7 @@ object ReminderAlarms {
     fun replace(context: Context, alarms: List<Alarm>) {
         val now = System.currentTimeMillis()
         val (past, future) = alarms.partition { it.at <= now }
-        val keep = future.map { it.at }.toSet()
+        val keep = future.map { it.at }.toSet() + load(context, SNOOZED).map { it.at }
         for (old in load(context)) {
             if (old.at !in keep) cancel(context, old.at)
         }
@@ -66,22 +80,58 @@ object ReminderAlarms {
         for (a in past) if (now - a.at <= MISSED_MS) show(context, a)
     }
 
-    /** An alarm went off: shows the reminders due at `at`. */
+    /** An alarm went off: shows the reminders (and snoozed ones) due at `at`. */
     @Synchronized
     fun fire(context: Context, at: Long) {
-        val (due, rest) = load(context).partition { it.at == at }
-        save(context, rest)
-        for (a in due) show(context, a)
+        for (key in listOf(KEY, SNOOZED)) {
+            val (due, rest) = load(context, key).partition { it.at == at }
+            save(context, rest, key)
+            for (a in due) show(context, a)
+        }
     }
 
     /** After a restart: arms the alarms again and shows the ones missed meanwhile. */
     @Synchronized
     fun restore(context: Context) {
         val now = System.currentTimeMillis()
-        val (past, future) = load(context).partition { it.at <= now }
-        save(context, future)
-        for (a in past) if (now - a.at <= MISSED_MS) show(context, a)
-        for (at in future.map { it.at }.toSet()) arm(context, at)
+        for (key in listOf(KEY, SNOOZED)) {
+            val (past, future) = load(context, key).partition { it.at <= now }
+            save(context, future, key)
+            for (a in past) if (now - a.at <= MISSED_MS) show(context, a)
+            for (at in future.map { it.at }.toSet()) arm(context, at)
+        }
+    }
+
+    /** A snooze button: hides the notification and shows it again later. */
+    @Synchronized
+    fun snooze(context: Context, intent: Intent) {
+        val id = intent.getIntExtra(EXTRA_ID, 0)
+        val title = Intents.string(intent, EXTRA_TITLE) ?: return
+        val body = Intents.string(intent, EXTRA_BODY) ?: return
+        val note = Intents.string(intent, EXTRA_NOTE) ?: return
+        val at = snoozeUntil(Intents.string(intent, EXTRA_CHOICE) ?: return, System.currentTimeMillis()) ?: return
+        NotificationManagerCompat.from(context).cancel(id)
+        val snoozed = load(context, SNOOZED).filterNot { it.id == id } + Alarm(id, at, title, body, note)
+        save(context, snoozed, SNOOZED)
+        arm(context, at)
+    }
+
+    /** When a notification snoozed at `now` comes back: in 10 minutes, an hour, or tomorrow at 9:00. */
+    fun snoozeUntil(choice: String, now: Long): Long? {
+        val minute = now - now % 60_000L
+        return when (choice) {
+            "snooze-10" -> minute + 10 * 60_000L
+            "snooze-60" -> minute + 60 * 60_000L
+            "snooze-tomorrow" -> Calendar.getInstance().apply {
+                timeInMillis = now
+                add(Calendar.DAY_OF_YEAR, 1)
+                set(Calendar.HOUR_OF_DAY, 9)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            else -> null
+        }
     }
 
     /**
@@ -106,8 +156,8 @@ object ReminderAlarms {
 
     // ---- storage ----
 
-    private fun load(context: Context): List<Alarm> {
-        val text = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return emptyList()
+    private fun load(context: Context, key: String = KEY): List<Alarm> {
+        val text = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null) ?: return emptyList()
         return try {
             val list = JSONArray(text)
             (0 until list.length()).map { i ->
@@ -119,7 +169,7 @@ object ReminderAlarms {
         }
     }
 
-    private fun save(context: Context, alarms: List<Alarm>) {
+    private fun save(context: Context, alarms: List<Alarm>, key: String = KEY) {
         val list = JSONArray()
         for (a in alarms) {
             list.put(
@@ -131,7 +181,7 @@ object ReminderAlarms {
                     .put("note", a.note),
             )
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, list.toString()).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(key, list.toString()).apply()
     }
 
     // ---- alarms ----
@@ -200,7 +250,7 @@ object ReminderAlarms {
             .setShowWhen(true)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .build()
-        val notification = NotificationCompat.Builder(context, CHANNEL)
+        val builder = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_reminder)
             .setContentTitle(a.title)
             .setContentText(a.body)
@@ -213,7 +263,21 @@ object ReminderAlarms {
             .setPublicVersion(onLockScreen)
             .setAutoCancel(true)
             .setContentIntent(tap)
-            .build()
+        for ((choice, label) in SNOOZE_CHOICES) {
+            // One PendingIntent per notification and button (told apart by the data).
+            val snooze = Intent(context, ReminderReceiver::class.java).apply {
+                action = ACTION_SNOOZE
+                data = Uri.parse("notter-snooze://${a.id}/$choice")
+                putExtra(EXTRA_ID, a.id)
+                putExtra(EXTRA_TITLE, a.title)
+                putExtra(EXTRA_BODY, a.body)
+                putExtra(EXTRA_NOTE, a.note)
+                putExtra(EXTRA_CHOICE, choice)
+            }
+            val pi = PendingIntent.getBroadcast(context, 0, snooze, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            builder.addAction(0, label, pi)
+        }
+        val notification = builder.build()
         try {
             nm.notify(a.id, notification)
         } catch (e: SecurityException) {
@@ -242,6 +306,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 val at = try { intent.getLongExtra(ReminderAlarms.EXTRA_AT, 0L) } catch (e: Exception) { 0L }
                 ReminderAlarms.fire(app, at)
             }
+            ReminderAlarms.ACTION_SNOOZE -> ReminderAlarms.snooze(app, intent)
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 ReminderAlarms.restore(app)
                 try {

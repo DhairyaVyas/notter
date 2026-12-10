@@ -104,6 +104,10 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | A reminder that reaches a device after its time (the phone synced late, the computer was asleep) still pops up once, marked "Missed", if it's at most a day old | 0.6.3 | ✅ | ✅ | ✅ | ✅ |
 | Settings → Sync shows when the phone last synced in the background, and **Allow Background Sync** stops Android holding it back to save battery | 0.6.3 | — | — | — | ✅ |
 | Live countdowns: pick a day **and a time** like a reminder; the pill ticks every second (**⏳ Fri 25 Dec, 18:00 · 16d 4h 23m 10s**) | 0.6.3 | ✅ | ✅ | ✅ | ✅ |
+| Repeating reminders (daily, weekdays, weekly, monthly, yearly; a repeating to-do moves to its next time when ticked) | 0.7 | ✅ | ✅ | ✅ | ✅ |
+| Snooze a reminder from its notification (10 min, 1 hour, tomorrow) | 0.7 | ✅ while the notification is on screen | ✅ under Options | ✅ (if the desktop shows buttons) | ✅ |
+| Countdowns notify when they reach zero (can be turned off) | 0.7 | ✅ | ✅ | ✅ | ✅ |
+| "Days since" counters (`/since`, `⏱ 2026-01-01` shows "since 1 Jan · 342 days") | 0.7 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -310,13 +314,23 @@ Download the file for your system from the **Releases** page of this repository.
   on its own page.
 - **Word count:** ••• → **Word Count** shows words, characters, paragraphs and reading time for the note, and for the
   selected text when there is some. Chinese and Japanese characters count as one word each.
-### Reminders and countdowns
+### Reminders, countdowns and "days since"
 - **Set a reminder:** type `/remind` in a note, pick the day and the time (click a time, use − / +, or type it, e.g.
   `1730`), then **Set**. The note gets a line like `⏰ 2026-12-01 09:00`, shown as a chip **⏰ Tue 1 Dec, 9:00**
   (red once it's overdue). You can also type that text yourself (24-hour time; without a time it's 9:00).
   Click (or tap) the chip to change the time or **Remove** it.
 - **To-dos:** put the reminder on a checklist item (`- [ ] Call the dentist ⏰ 2026-12-01 09:00`); ticking the box
   turns the reminder off.
+- **Repeating reminders:** in the picker, choose **Repeat**: Daily, Weekdays (Monday to Friday), Weekly, Monthly or
+  Yearly. The note gets `⏰ 2026-12-01 08:00 🔁 every day` (you can also type `every 2 weeks`, `every 3 months` …),
+  shown as **⏰ Wed 2 Dec, 8:00 🔁 daily**.
+  - On a plain line it goes off every time, and the chip shows the next time.
+  - On a checklist item it's a to-do: it goes off at the time written (red once overdue), and ticking the box moves
+    it to the next time and unticks it (Ctrl+Z undoes both). "Every month" on the 31st goes off on the last day of
+    shorter months.
+- **Snooze:** a notification's **10 min**, **1 hour** and **Tomorrow** (9:00) buttons hide it and show it again
+  then, on that device only (the note doesn't change). On Windows the buttons work while the notification is on
+  screen, not from the notification centre; on a Mac they're under **Options**.
 - **Notifications:** the note's title and the reminder's line pop up at that time.
   - Windows, Mac, Linux: while Notter is running, also when it's only in the tray / menu bar (closing the window
     keeps it running; turn on **Open Notter when you sign in** in Settings → General so it's always there).
@@ -336,8 +350,12 @@ Download the file for your system from the **Releases** page of this repository.
 - **Countdowns:** type `/countdown`, pick the day and the time (like a reminder), then **Set**. The note gets
   `⏳ 2026-12-25 18:00`, shown as **⏳ Fri 25 Dec, 18:00 · 16d 4h 23m 10s**, counting down every second (bold in
   the last day). At zero it says "now", then "12 min ago", "3 days ago". Click the pill to change or remove it.
-  A countdown never notifies (add a reminder for that). `⏳ 2026-12-25` without a time counts to the start of
-  that day. Devices still on Notter 0.6.2 or older show the pill counting days, with the time as plain text after it.
+  When it reaches zero a notification pops up (like a reminder; turn that off in Settings → General → Reminders →
+  **Notify when a countdown reaches zero**). `⏳ 2026-12-25` without a time counts to the start of that day and
+  notifies at 9:00 that day. Devices still on Notter 0.6.2 or older show the pill counting days, with the time as
+  plain text after it.
+- **Days since:** type `/since` and pick a day: `⏱ 2026-01-01` shows as **⏱ since 1 Jan · 342 days** (e.g.
+  `No sugar ⏱ 2026-11-01`). It updates at midnight and never notifies.
 
 ### Version history
 Every note keeps earlier versions: ••• → **Version History…** shows them with a preview; **Restore** puts one back
