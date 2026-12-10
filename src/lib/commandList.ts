@@ -66,6 +66,17 @@ export function buildCommands(): Command[] {
     { id: 'from-template', group: 'Notes', label: 'New Note from Template…', keywords: 'templates', run: () => templateMenuCentered() },
     { id: 'new-folder', group: 'Notes', label: 'New Folder', keys: 'Mod+Shift+N', run: () => void store.newFolder(store.view.kind === 'folder' ? store.view.path : '') },
     { id: 'search', group: 'Notes', label: 'Search All Notes', keys: 'Mod+Shift+F', run: () => void store.searchAllNotes() },
+    {
+      id: 'switch',
+      group: 'Notes',
+      label: 'Go to Note…',
+      keys: 'Mod+K',
+      keywords: 'quick switcher open jump find title',
+      run: () => {
+        store.paletteNotes = true
+        store.paletteOpen = true
+      },
+    },
     { id: 'find', group: 'Notes', label: 'Find in Note', keys: 'Mod+F', run: onNote(() => { store.findOpen = true; store.replaceOpen = false }) },
     { id: 'replace', group: 'Notes', label: 'Find and Replace', keys: mac ? 'Mod+Alt+F' : 'Mod+H', keywords: 'replace all change substitute rename text word', run: editor(() => { store.findOpen = true; store.replaceOpen = true }) },
     ...(live
@@ -105,6 +116,14 @@ export function buildCommands(): Command[] {
     { id: 'settings', group: 'Go', label: 'Settings', keys: 'Mod+,', keywords: 'preferences options', run: () => store.openSettings() },
     // View
     { id: 'outline', group: 'View', label: s?.outlineVisible ? 'Hide Outline' : 'Show Outline', keys: 'Mod+Shift+O', keywords: 'headings index contents toc', run: () => void store.updateSettings({ outlineVisible: !s?.outlineVisible }) },
+    {
+      id: 'focus',
+      group: 'View',
+      label: store.focus ? 'Leave Focus Mode' : 'Focus Mode',
+      keys: 'F11',
+      keywords: 'distraction free zen full screen writing',
+      run: note ? () => (store.focus = !store.focus) : undefined,
+    },
     { id: 'sidebar', group: 'View', label: s?.sidebarCollapsed ? 'Show Folders' : 'Hide Folders', keywords: 'sidebar', run: () => void store.updateSettings({ sidebarCollapsed: !s?.sidebarCollapsed }) },
     { id: 'list', group: 'View', label: s?.listCollapsed ? 'Show Note List' : 'Hide Note List', run: () => void store.updateSettings({ listCollapsed: !s?.listCollapsed }) },
     { id: 'sort-updated', group: 'View', label: 'Sort by Date Edited', keywords: 'modified order', run: () => void store.updateSettings({ sortBy: 'updated' }) },

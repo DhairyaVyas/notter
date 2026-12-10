@@ -51,7 +51,7 @@
   if (isTauri) void import('@tauri-apps/api/core').then((m) => (convertFileSrc = m.convertFileSrc))
 
   const meta = $derived(store.selected)
-  const showOutline = $derived(!!store.settings?.outlineVisible && !store.narrow && !!meta)
+  const showOutline = $derived(!!store.settings?.outlineVisible && !store.narrow && !!meta && !store.focus)
   const outlineLeft = $derived(store.settings?.outlineSide === 'left')
   const readOnly = $derived(meta?.deleted != null)
   const mathOn = $derived(!!store.settings?.mathEnabled && meta?.math !== false)
@@ -796,6 +796,7 @@
             ? { label: 'Remove Lock', icon: 'unlock', action: () => void store.removeLock(id) }
             : { label: 'Lock Note', icon: 'lock', action: () => void store.lockNote(id) },
           { label: 'Find in Note', icon: 'find', action: () => (store.findOpen = true) },
+          { label: 'Focus Mode', icon: 'eye', action: () => (store.focus = true) },
           { label: 'Word Count', icon: 'text', disabled: !editor, action: () => store.showWordCount() },
           ...(meta.deleted == null && !readOnly
             ? [{ label: boardOn ? 'Show as Note' : 'Show as Board', icon: boardOn ? 'list' : 'table', disabled: !editor, action: () => toggleBoard(id) }]
@@ -879,7 +880,12 @@
 </script>
 
 <section class="editor-pane" aria-label="Note">
-  <header class="bar">
+  {#if store.focus}
+    <button class="leave-focus" onclick={() => (store.focus = false)} title="Leave focus mode{store.narrow ? '' : ' (F11)'}">
+      <Icon name="eye-off" size={15} /> Leave Focus
+    </button>
+  {/if}
+  <header class="bar" class:hidden={store.focus}>
     {#if store.solo}
       <!-- A note in its own window: there's no note list here. -->
     {:else if store.narrow}
@@ -999,7 +1005,9 @@
   <div class="editor-body" class:outline-left={outlineLeft}>
   {#if showOutline && lockedId !== meta?.id}<Outline {editor} {scroller} />{/if}
   <div class="scroller" bind:this={scroller}>
-    {#if meta}
+    {#if meta && store.focus}
+      <div class="focus-space" aria-hidden="true"></div>
+    {:else if meta}
       <div class="date">
         {#if store.settings?.showNotePath ?? true}
           <nav class="crumbs" aria-label="Folder">
@@ -1042,7 +1050,7 @@
     {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="host" class:hidden={!meta || lockedId === meta.id || (boardOn && !readOnly)} bind:this={host} oncontextmenu={editorMenu}></div>
-    {#if meta && backlinks.length && lockedId !== meta.id && !(boardOn && !readOnly)}
+    {#if meta && backlinks.length && lockedId !== meta.id && !(boardOn && !readOnly) && !store.focus}
       <section class="backlinks" aria-label="Linked from">
         <h3><Icon name="link" size={14} /> Linked from {backlinks.length} note{backlinks.length === 1 ? '' : 's'}</h3>
         {#each backlinks as b (b.id)}
@@ -1068,7 +1076,7 @@
     />
   {/if}
 
-  {#if meta && !readOnly && store.narrow && lockedId !== meta.id && !boardOn}
+  {#if meta && !readOnly && store.narrow && lockedId !== meta.id && !boardOn && !store.focus}
     <!-- On phones the formatting bar sits at the bottom, just above the keyboard. -->
     <div class="bottom-bar">
       <Toolbar {editor} {active} onlink={addLink} onimage={pickImage} onfile={() => void pickFile()} onsketch={() => void openSketch(null)} compact={true} />
@@ -1078,6 +1086,7 @@
 
 <style>
   .editor-pane {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -1085,6 +1094,36 @@
     min-width: 0;
   }
 
+  .bar.hidden {
+    display: none;
+  }
+  .focus-space {
+    height: 9vh;
+  }
+  .leave-focus {
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    opacity: 0.35;
+    transition: opacity 150ms ease;
+  }
+  .leave-focus:hover,
+  .leave-focus:focus-visible {
+    opacity: 1;
+    background: var(--hover, rgba(127, 127, 127, 0.1));
+  }
   .bar {
     display: flex;
     align-items: center;

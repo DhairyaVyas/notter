@@ -240,6 +240,10 @@ class Store {
   reminders = $state.raw<Reminder[]>([])
   /** Every note's open to-dos (the To-dos list), read again a moment after notes change. */
   todos = $state.raw<Todo[]>([])
+  /** Ctrl/⌘+K: the command list showing only notes (a quick switcher). */
+  paletteNotes = $state(false)
+  /** Focus mode (F11, ••• → Focus Mode): only the open note's text. */
+  focus = $state(false)
   /** Notes with a reminder not ticked off. */
   reminderIds = $derived(new Set(this.reminders.map((r) => r.id)))
   /** The time, updated every minute (reminders going from upcoming to overdue). */

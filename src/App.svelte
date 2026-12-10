@@ -303,6 +303,11 @@
       void (back ? store.goBack() : store.goForward())
       return
     }
+    if (e.key === 'F11' && !mod && !e.altKey && !e.shiftKey && !store.solo) {
+      e.preventDefault()
+      if (store.selectedId || store.focus) store.focus = !store.focus
+      return
+    }
     if (!mod) return
     const key = e.key.toLowerCase()
     if (!e.altKey && (key === '=' || key === '+' || key === '-' || (key === '0' && !e.shiftKey))) {
@@ -313,7 +318,17 @@
     if (key === '/' || e.code === 'Slash') {
       e.preventDefault()
       store.menu = null
+      store.paletteNotes = false
       store.paletteOpen = !store.paletteOpen
+      return
+    }
+    // Ctrl/⌘+K: go to a note by its title (Ctrl+P prints).
+    if (key === 'k' && !e.shiftKey && !e.altKey) {
+      e.preventDefault()
+      store.menu = null
+      const open = store.paletteOpen && store.paletteNotes
+      store.paletteNotes = true
+      store.paletteOpen = !open
       return
     }
     if (store.settingsOpen || store.paletteOpen) return
@@ -359,6 +374,10 @@
 
   const sidebarHidden = $derived(!!store.settings?.sidebarCollapsed)
   const listHidden = $derived(!!store.settings?.listCollapsed)
+  // Focus mode ends when no note is open.
+  $effect(() => {
+    if (!store.selectedId && store.focus) store.focus = false
+  })
 
   // Column widths: dragged by their right edges, saved in settings. The note
   // always keeps at least EDITOR_MIN pixels, so a small window caps the columns.
@@ -417,16 +436,16 @@
 {:else}
   <div
     class="shell"
-    class:no-sidebar={sidebarHidden}
-    class:no-list={listHidden}
+    class:no-sidebar={sidebarHidden || store.focus}
+    class:no-list={listHidden || store.focus}
     class:resizing={dragging.sidebar !== undefined || dragging.list !== undefined}
-    style:--sidebar-w={sidebarHidden ? null : `${sidebarW}px`}
-    style:--list-w={listHidden ? null : `${listW}px`}
+    style:--sidebar-w={sidebarHidden || store.focus ? null : `${sidebarW}px`}
+    style:--list-w={listHidden || store.focus ? null : `${listW}px`}
   >
-    <div class="col sidebar-col" inert={sidebarHidden}><Sidebar /></div>
-    <div class="col list-col" inert={listHidden}><NoteList /></div>
+    <div class="col sidebar-col" inert={sidebarHidden || store.focus}><Sidebar /></div>
+    <div class="col list-col" inert={listHidden || store.focus}><NoteList /></div>
     <div class="col editor-col"><EditorPane />{#if store.multi.size > 1}<BulkPanel />{/if}</div>
-    {#if !sidebarHidden}
+    {#if !sidebarHidden && !store.focus}
       <ColumnResizer
         value={sidebarW}
         min={SIDEBAR.min}
@@ -438,7 +457,7 @@
         oncommit={(w) => saveWidth('sidebar', w)}
       />
     {/if}
-    {#if !listHidden}
+    {#if !listHidden && !store.focus}
       <ColumnResizer
         value={listW}
         min={LIST.min}

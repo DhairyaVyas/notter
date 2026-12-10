@@ -22,6 +22,8 @@
   let listEl: HTMLDivElement | undefined = $state()
   // Snapshot of the commands when the list opens (they depend on the open note).
   const commands: Command[] = buildCommands()
+  /** Ctrl/⌘+K: notes only (recently edited first), no commands. */
+  const notesOnly = store.paletteNotes
 
   /** Phones: no keyboard shortcuts to show (only what to type, like "/date"), and
    *  the keyboard opens only when the search box is tapped. */
@@ -40,6 +42,22 @@
   const rows = $derived.by((): Row[] => {
     const terms = fold(query).split(/\s+/).filter(Boolean)
     const out: Row[] = []
+    if (notesOnly) {
+      const found = [...store.notes.values()]
+        .filter((m) => m.deleted == null && (!terms.length || matches(m.title || 'New Note', terms)))
+        .sort((a, b) => b.updated - a.updated)
+        .slice(0, 50)
+      for (const m of found) {
+        out.push({
+          key: `note-${m.id}`,
+          label: m.title || 'New Note',
+          group: terms.length ? 'Notes' : 'Recent Notes',
+          hint: m.folder ? folderName(m.folder) : 'Notes',
+          run: () => void store.selectNote(m.id),
+        })
+      }
+      return out
+    }
     // Notes by title first when typing.
     if (terms.length) {
       let n = 0
@@ -107,14 +125,14 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="scrim" onclick={close}></div>
-<div class="palette" role="dialog" aria-modal="true" aria-label="Commands and shortcuts">
+<div class="palette" role="dialog" aria-modal="true" aria-label={notesOnly ? 'Go to note' : 'Commands and shortcuts'}>
   <div class="search">
     <Icon name="command" size={17} />
     <input
       bind:this={input}
       bind:value={query}
       onkeydown={key}
-      placeholder={phone ? 'Search commands and note titles' : 'Search commands, shortcuts and note titles'}
+      placeholder={notesOnly ? 'Go to note…' : phone ? 'Search commands and note titles' : 'Search commands, shortcuts and note titles'}
       aria-label="Search commands"
       role="combobox"
       aria-expanded="true"
