@@ -101,9 +101,9 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Simpler formatting bar: the list types behind one button, tables / links / pictures / files / sketches behind **+** (Settings → Editor → Formatting bar → **Every button** brings the old bar back) | 0.6.2 | ✅ | ✅ | ✅ | ✅ |
 | Claude (AI add-on) sets real reminders and countdowns (date pills that notify), knows every **/** command's format, lists reminders, moves and pins notes | 0.6.2 | ✅ | ✅ | ✅ | — |
 | Security fixes from a fourth review: crafted notes can't freeze Notter, updates must be signed for their version, Android Share can't be tricked into copying a locked note, and more (see the release notes) | 0.6.2 | ✅ | ✅ | ✅ | ✅ |
-| A reminder that reaches a device after its time (the phone synced late, the computer was asleep) still pops up once, marked "Missed", if it's at most a day old | 0.6.3 | ✅ | ✅ | ✅ | ✅ |
-| Settings → Sync shows when the phone last synced in the background, and **Allow Background Sync** stops Android holding it back to save battery | 0.6.3 | — | — | — | ✅ |
-| Live countdowns: pick a day **and a time** like a reminder; the pill ticks every second (**⏳ Fri 25 Dec, 18:00 · 16d 4h 23m 10s**) | 0.6.3 | ✅ | ✅ | ✅ | ✅ |
+| A reminder that reaches a device after its time (the phone synced late, the computer was asleep) still pops up once, marked "Missed", if it's at most a day old | 0.7 | ✅ | ✅ | ✅ | ✅ |
+| Settings → Sync shows when the phone last synced in the background, and **Allow Background Sync** stops Android holding it back to save battery | 0.7 | — | — | — | ✅ |
+| Live countdowns: pick a day **and a time** like a reminder; the pill ticks every second (**⏳ Fri 25 Dec, 18:00 · 16d 4h 23m 10s**) | 0.7 | ✅ | ✅ | ✅ | ✅ |
 | Repeating reminders (daily, weekdays, weekly, monthly, yearly; a repeating to-do moves to its next time when ticked) | 0.7 | ✅ | ✅ | ✅ | ✅ |
 | Snooze a reminder from its notification (10 min, 1 hour, tomorrow) | 0.7 | ✅ while the notification is on screen | ✅ under Options | ✅ (if the desktop shows buttons) | ✅ |
 | Countdowns notify when they reach zero (can be turned off) | 0.7 | ✅ | ✅ | ✅ | ✅ |
@@ -541,7 +541,7 @@ notes unprotected over the internet.
   your other devices arrive without opening the app. Android picks the exact times and may wait longer to save
   battery. After **Force stop** in Android's settings it stops until you open Notter again. If such a sync
   would delete many notes, it waits and asks the next time you open Notter.
-  **Settings → Sync → While Notter is closed** shows when it last ran and what it did (since 0.6.3). If it says
+  **Settings → Sync → While Notter is closed** shows when it last ran and what it did (since 0.7). If it says
   Android may hold it back, tap **Allow Background Sync** and then **Allow**: Android then lets it run on time.
   (Same as setting Notter's battery use to **Unrestricted** in Android's Settings → Apps → Notter → Battery.)
 - Works fully offline: changes wait and sync later.
