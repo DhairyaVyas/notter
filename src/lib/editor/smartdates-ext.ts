@@ -115,7 +115,8 @@ class SmartDateMenu {
   update(view: EditorView, prev: EditorState) {
     if (!this.el || !this.range) return
     const { from } = view.state.selection
-    if (view.state.doc !== prev.doc || from < this.range.from || from > this.range.to) this.close()
+    // (A phone's keyboard may hand the same word back when the date is tapped: not an edit.)
+    if (!view.state.doc.eq(prev.doc) || from < this.range.from || from > this.range.to) this.close()
   }
 
   close() {
@@ -172,19 +173,7 @@ export function createSmartDates(host: SmartDateHost): SmartDates {
     },
     props: {
       decorations: (state) => key.getState(state),
-      handleClick(v, pos, event) {
-        const target = event.target instanceof Element ? event.target.closest<HTMLElement>('.notter-smartdate') : null
-        if (!target || !v.editable) return false
-        const $pos = v.state.doc.resolve(pos)
-        const block = $pos.parent
-        if (!block.isTextblock) return false
-        const start = pos - $pos.parentOffset
-        // Worked out again now ("tomorrow" may have changed since it was drawn).
-        const found = datesIn(block, host.dayFirst()).find((d) => d.from <= $pos.parentOffset && $pos.parentOffset <= d.to)
-        if (!found) return false
-        menu.open(v, start + found.from, start + found.to, found, target)
-        return false
-      },
+
       handleKeyDown(_v, event) {
         if (event.key === 'Escape' && menu.isOpen) {
           menu.close()
@@ -193,6 +182,26 @@ export function createSmartDates(host: SmartDateHost): SmartDates {
         return false
       },
       handleDOMEvents: {
+        // The DOM's click (ProseMirror's handleClick isn't called for taps on Android).
+        click(v, event) {
+          const target = event.target instanceof Element ? event.target.closest<HTMLElement>('.notter-smartdate') : null
+          if (!target || !v.editable) return false
+          let pos: number
+          try {
+            pos = v.posAtDOM(target, 0)
+          } catch {
+            return false
+          }
+          const $pos = v.state.doc.resolve(pos)
+          const block = $pos.parent
+          if (!block.isTextblock) return false
+          const start = pos - $pos.parentOffset
+          // Worked out again now ("tomorrow" may have changed since it was drawn).
+          const found = datesIn(block, host.dayFirst()).find((d) => d.from <= $pos.parentOffset && $pos.parentOffset < d.to)
+          if (!found) return false
+          menu.open(v, start + found.from, start + found.to, found, target)
+          return false
+        },
         blur: () => {
           menu.close()
           return false

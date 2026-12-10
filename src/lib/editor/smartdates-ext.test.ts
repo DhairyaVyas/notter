@@ -27,13 +27,11 @@ const click = (el: Element | null) => {
   el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
 }
 
-/** A click on the underlined date containing `text`, as ProseMirror reports it. */
+/** A click on the underlined date containing `text` (the caret goes there too, like a tap). */
 function clickDate(view: EditorView, text: string) {
   select(view, text, { collapse: true })
-  const pos = view.state.selection.from + 1
   const span = [...document.querySelectorAll('.notter-smartdate')].find((e) => e.textContent!.includes(text))!
-  const event = { target: span } as unknown as MouseEvent
-  view.someProp('handleClick', (f) => f(view, pos, event))
+  span.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
 }
 
 describe('smart dates', () => {
