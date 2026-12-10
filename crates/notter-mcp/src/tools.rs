@@ -199,12 +199,12 @@ pub fn definitions(allow_edits: bool) -> Vec<Value> {
             json!({
                 "name": "add_countdown",
                 "title": "Add countdown",
-                "description": format!("Add a countdown to a day, the way Notter's /countdown does: a pill that says \"in 17 days\", then \"today\" (no notification; use set_reminder for that). Either a new line (`text`) or on an existing line (`line`). Today is {today}."),
+                "description": format!("Add a countdown to a day (and optionally a time), the way Notter's /countdown does: a pill with the date that counts down live (\"16d 4h 23m 10s\"); no notification (use set_reminder for that). Either a new line (`text`) or on an existing line (`line`). Today is {today}."),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "note": note_arg,
-                        "date": { "type": "string", "description": "The day, e.g. \"2026-12-25\"." },
+                        "date": { "type": "string", "description": "The day, e.g. \"2026-12-25\", or the day and time (24-hour, local), e.g. \"2026-12-25 18:00\". A day alone counts down to its start (00:00)." },
                         "text": { "type": "string", "description": "What it counts down to, as a new line (e.g. \"Christmas\")." },
                         "line": { "type": "string", "description": "Instead of `text`: part of an existing line to put it on, copied exactly from read_note." },
                         "remove": { "type": "string", "description": "With `line`: text on that line the countdown replaces (a date written in words)." },
@@ -803,9 +803,6 @@ fn set_marker(
     let m = resolve_for_edit(lib, req_str(args, "note")?)?;
     let mut when = parse_when(req_str(args, if countdown { "date" } else { "when" })?)?;
     when.countdown = countdown;
-    if countdown {
-        when.time = None;
-    }
     let now = Local::now().naive_local();
     if !countdown && when.due() < now - chrono::Duration::minutes(1) {
         return Err(format!(

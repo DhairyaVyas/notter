@@ -7,7 +7,7 @@ import type { EditorView } from '@tiptap/pm/view'
 import { formatDate } from './dateformat'
 import { markdownRoundTrip as rt, type EditorOptions } from './index'
 import { BREAK } from './linkscan'
-import { countdownLabel, reminderLabel, reminderText, scanWhen, shortTimeFormat } from './reminders'
+import { countdownDay, countdownLabel, countdownLeft, countdownText, reminderLabel, reminderText, scanWhen, shortTimeFormat } from './reminders'
 import { typedTime } from './slash-ui'
 import { flush, key, mount, select, stubLayout, typeText, unmountAll } from './test-utils'
 
@@ -43,7 +43,9 @@ describe('scanning text', () => {
     expect(found('⏰2026-12-01 9:05')).toEqual(['reminder 2026-12-01 09:05 "⏰2026-12-01 9:05"'])
     expect(found('⏰\uFE0F 2026-12-01 18:30')).toEqual(['reminder 2026-12-01 18:30 "⏰\uFE0F 2026-12-01 18:30"'])
     expect(found('Bins ⏰ 2026-12-01')).toEqual(['reminder 2026-12-01 09:00 (no time) "⏰ 2026-12-01"'])
-    expect(found('⏳ 2026-12-25 18:00')).toEqual(['countdown 2026-12-25 00:00 (no time) "⏳ 2026-12-25"'])
+    // Countdowns read a time like reminders.
+    expect(found('⏳ 2026-12-25 18:00')).toEqual(['countdown 2026-12-25 18:00 "⏳ 2026-12-25 18:00"'])
+    expect(found('⏳2026-12-25 9:60')).toEqual(['countdown 2026-12-25 00:00 (no time) "⏳2026-12-25"'])
     expect(found('(⏰ 2026-12-01 09:00), then ⏳ 2027-01-01.')).toEqual([
       'reminder 2026-12-01 09:00 "⏰ 2026-12-01 09:00"',
       'countdown 2027-01-01 00:00 (no time) "⏳ 2027-01-01"',
@@ -67,12 +69,24 @@ describe('scanning text', () => {
     expect(reminderLabel(new Date(2027, 0, 4, 17, 30), NOW)).toBe('Mon 4 Jan 2027, 17:30')
     expect(reminderLabel(new Date(2026, 11, 1, 21, 0), NOW, 'h:mm A')).toBe('Tue 1 Dec, 9:00 PM')
     expect(shortTimeFormat('HH:mm:ss')).toBe('H:mm')
-    expect(countdownLabel(new Date(2026, 11, 25), NOW)).toBe('25 Dec · in 27 days')
-    expect(countdownLabel(new Date(2026, 10, 28), NOW)).toBe('28 Nov · today')
-    expect(countdownLabel(new Date(2026, 10, 29), NOW)).toBe('29 Nov · tomorrow')
-    expect(countdownLabel(new Date(2026, 10, 27), NOW)).toBe('27 Nov · yesterday')
-    expect(countdownLabel(new Date(2026, 10, 25), NOW)).toBe('25 Nov · 3 days ago')
-    expect(countdownLabel(new Date(2027, 5, 1), NOW)).toBe('1 Jun 2027 · in 185 days')
+    expect(countdownText(new Date(2026, 11, 25, 18, 0))).toBe('⏳ 2026-12-25 18:00')
+    expect(countdownLabel(new Date(2026, 11, 25, 18, 0), true, NOW)).toBe('Fri 25 Dec, 18:00 · 27d 3h 55m 0s')
+    expect(countdownLabel(new Date(2026, 11, 25, 18, 0), true, NOW, 'h:mm A')).toBe('Fri 25 Dec, 6:00 PM · 27d 3h 55m 0s')
+    expect(countdownLabel(new Date(2026, 11, 25), false, NOW)).toBe('Fri 25 Dec · 26d 9h 55m 0s')
+    expect(countdownDay(new Date(2027, 5, 1), false, NOW)).toBe('Tue 1 Jun 2027')
+    // Time left, ticking, then how long ago.
+    const after = (ms: number) => countdownLeft(new Date(NOW.getTime() + ms), NOW)
+    expect(after((4 * 3600 + 5) * 1000)).toBe('4h 0m 5s')
+    expect(after(61_000)).toBe('1m 1s')
+    expect(after(42_000)).toBe('42s')
+    expect(after(500)).toBe('1s')
+    expect(after(0)).toBe('now')
+    expect(after(-59_000)).toBe('now')
+    expect(after(-12 * 60_000)).toBe('12 min ago')
+    expect(after(-5 * 3600_000)).toBe('5 h ago')
+    expect(countdownLeft(new Date(2026, 10, 27, 20, 0), NOW)).toBe('18 h ago')
+    expect(countdownLeft(new Date(2026, 10, 27), NOW)).toBe('yesterday')
+    expect(countdownLeft(new Date(2026, 10, 25), NOW)).toBe('3 days ago')
   })
 
   it('reads typed times', () => {
@@ -93,6 +107,7 @@ describe('Markdown round trip', () => {
       'Call the dentist ⏰ 2026-12-01 09:00\n',
       '- [ ] Pay rent ⏰ 2026-12-01 9:00\n- [x] Done ⏰ 2026-11-01\n',
       '# Trip ⏳ 2026-12-25\n',
+      'Flight ⏳ 2026-12-25 18:00 home\n',
       '| Task | When |\n| --- | --- |\n| Bins | ⏰ 2026-12-01 07:00 |\n',
     ]) {
       expect(rt(md)).toBe(md)
@@ -113,8 +128,8 @@ describe('chips', () => {
       '⏰ Tue 1 Dec, 9:00',
       '⏰ Sat 28 Nov, 9:00',
       '⏰ Fri 20 Nov, 10:00',
-      '⏳ 25 Dec · in 27 days',
-      '⏳ 20 Nov · 8 days ago',
+      '⏳ Fri 25 Dec · 26d 9h 55m 0s',
+      '⏳ Fri 20 Nov · 8 days ago',
     ])
     expect(chips().map((c) => c.className.replace(/notter-when-?|ProseMirror-widget/g, '').replace(/\s+/g, ' ').trim())).toEqual([
       'reminder',
@@ -164,15 +179,36 @@ describe('chips', () => {
 
   it('turn overdue when the time comes, without an edit', () => {
     fixDate(new Date(2026, 11, 1, 8, 59, 50), ['setInterval', 'clearInterval'])
-    const { onChange } = mount('Dentist ⏰ 2026-12-01 09:00\n\nTrip ⏳ 2026-12-02\n')
+    const { onChange } = mount('Dentist ⏰ 2026-12-01 09:00\n')
     expect(chips()[0].classList.contains('is-overdue')).toBe(false)
-    vi.advanceTimersByTime(30_000)
+    vi.advanceTimersByTime(11_000)
     expect(chips()[0].classList.contains('is-overdue')).toBe(true)
-    expect(chipTexts()[1]).toBe('⏳ 2 Dec · tomorrow')
-    // After midnight.
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('count down every second, then say how long ago', () => {
+    fixDate(new Date(2026, 11, 1, 8, 59, 50), ['setInterval', 'clearInterval'])
+    const { onChange } = mount('Launch ⏳ 2026-12-01 09:00\n\nTrip ⏳ 2026-12-03\n')
+    const classes = () => chips().map((c) => c.className.replace(/notter-when-?|ProseMirror-widget/g, '').replace(/\s+/g, ' ').trim())
+    expect(chipTexts()).toEqual(['⏳ Tue 1 Dec, 9:00 · 10s', '⏳ Thu 3 Dec · 1d 15h 0m 10s'])
+    // Under a day to go: bold.
+    expect(classes()).toEqual(['countdown is-soon', 'countdown'])
+    expect(chips()[0].title).toBe('Countdown to Tuesday 1 December 2026 at 9:00 · click to change')
+    const first = chips()[0]
+    vi.advanceTimersByTime(3000)
+    expect(chipTexts()[0]).toBe('⏳ Tue 1 Dec, 9:00 · 7s')
+    // Only the time left changed (the chip wasn't drawn again).
+    expect(chips()[0]).toBe(first)
+    vi.advanceTimersByTime(8000)
+    expect(chipTexts()[0]).toBe('⏳ Tue 1 Dec, 9:00 · now')
+    expect(classes()[0]).toBe('countdown is-past')
+    vi.advanceTimersByTime(12 * 60_000)
+    expect(chipTexts()[0]).toBe('⏳ Tue 1 Dec, 9:00 · 12 min ago')
+    // The other one gets under a day.
     vi.setSystemTime(new Date(2026, 11, 2, 0, 0, 5))
-    vi.advanceTimersByTime(30_000)
-    expect(chipTexts()[1]).toBe('⏳ 2 Dec · today')
+    vi.advanceTimersByTime(1000)
+    expect(chipTexts()[1]).toBe('⏳ Thu 3 Dec · 23h 59m 54s')
+    expect(classes()[1]).toBe('countdown is-soon')
     expect(onChange).not.toHaveBeenCalled()
   })
 
@@ -199,17 +235,22 @@ describe('chips', () => {
     expect(chipTexts()).toEqual(['⏰ Thu 3 Dec, 18:15'])
   })
 
-  it('can be removed from the picker, and countdowns changed with one click', () => {
+  it('can be removed from the picker, and countdowns changed like reminders', () => {
     fixDate()
     const { editor } = mount('Bins ⏰ 2026-12-01 07:00 today\n\nTrip ⏳ 2026-12-25\n')
     click(chips()[0])
     click(picker()!.querySelector('.notter-date-remove'))
     expect(editor.getMarkdown()).toBe('Bins today\n\nTrip ⏳ 2026-12-25\n')
     click(chips()[0])
-    expect(picker()!.querySelector('.notter-date-time')).toBeNull()
+    // Written without a time: it counts to the start of the day.
+    expect(picker()!.querySelector('.notter-date-time-value')!.textContent).toBe('0:00')
     click(picker()!.querySelector('[data-date="2026-12-24"]'))
+    expect(picker()).not.toBeNull()
+    click(picker()!.querySelector('[data-time="18:00"]'))
+    click(picker()!.querySelector('.notter-date-set'))
     expect(picker()).toBeNull()
-    expect(editor.getMarkdown()).toBe('Bins today\n\nTrip ⏳ 2026-12-24\n')
+    expect(editor.getMarkdown()).toBe('Bins today\n\nTrip ⏳ 2026-12-24 18:00\n')
+    expect(chipTexts()).toEqual(['⏳ Thu 24 Dec, 18:00 · 26d 3h 55m 0s'])
   })
 
   it('close the picker on Escape, a click elsewhere or an edit', async () => {
@@ -295,17 +336,20 @@ describe('/remind and /countdown', () => {
     expect(editor.getMarkdown()).toBe('Call the dentist ⏰ 2026-12-01 09:00\n')
   })
 
-  it('/countdown picks a day with one click', async () => {
+  it('/countdown picks a day and a time, like /remind', async () => {
     fixDate()
     const onReminderSet = vi.fn()
     const { view, editor } = onNewLine({ onReminderSet })
     typeText(view, 'Holiday ')
     await slash(view, '/countdown')
     expect(picker()!.getAttribute('aria-label')).toBe('Count down to')
-    expect(picker()!.querySelector('.notter-date-time')).toBeNull()
+    expect(picker()!.querySelector('.notter-date-time-value')!.textContent).toBe('15:00')
     click(picker()!.querySelector('.notter-date-nav[aria-label="Next month"]'))
     click(picker()!.querySelector('[data-date="2026-12-25"]'))
-    expect(editor.getMarkdown()).toBe('Title\n\nHoliday ⏳ 2026-12-25\n')
+    click(picker()!.querySelector('[data-time="18:00"]'))
+    click(picker()!.querySelector('.notter-date-set'))
+    expect(editor.getMarkdown()).toBe('Title\n\nHoliday ⏳ 2026-12-25 18:00\n')
+    // Countdowns never notify, so no notification permission is asked for.
     expect(onReminderSet).not.toHaveBeenCalled()
   })
 

@@ -1082,7 +1082,7 @@ add('Work/Meetings', '# Standup notes\n\nFollow-up from [[Weekly sync]]; see [[P
   }
   add(
     'Personal',
-    `# Errands\n\n- [ ] Call the dentist \u23F0 ${day(1, 9)}\n- [ ] Renew the passport \u23F0 ${day(10, 17, 30)}\n- [ ] Water the plants \u23F0 ${day(-1, 8)}\n- [x] Pay rent \u23F0 ${day(-3, 10)}\n\nHoliday \u23F3 ${day(26, 0).slice(0, 10)}\n`,
+    `# Errands\n\n- [ ] Call the dentist \u23F0 ${day(1, 9)}\n- [ ] Renew the passport \u23F0 ${day(10, 17, 30)}\n- [ ] Water the plants \u23F0 ${day(-1, 8)}\n- [x] Pay rent \u23F0 ${day(-3, 10)}\n\nHoliday \u23F3 ${day(26, 0).slice(0, 10)}\n\nFlight home \u23F3 ${day(3, 18, 45)}\n`,
     0.5,
   )
 }

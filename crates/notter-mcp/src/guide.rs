@@ -133,7 +133,8 @@ removing those three kinds of lines (/removecolumns).\n\
 off at 09:00), which Notter shows as a date pill, keeps up to date (\"Tomorrow, 14:30\") and notifies at that \
 time. On a checklist line, ticking the box marks it done. Never write a reminder's date in words: it would be \
 plain text, with no pill and no notification.\n\
-- /countdown: use the add_countdown tool. It writes `⏳ 2026-12-25`, shown as a pill \"in 17 days\".\n\
+- /countdown: use the add_countdown tool. It writes `⏳ 2026-12-25 18:00` (or `⏳ 2026-12-25`: to the start \
+of the day), shown as a pill with the date that counts down live (\"16d 4h 23m 10s\"). It never notifies.\n\
 - To see reminders already set: list_reminders.\n\n\
 ## Math, formulas and diagrams\n\
 - Math notes: a line ending in `=` shows its answer: `rent = 1450`, `food = 600`, then `rent + food =`. Units \

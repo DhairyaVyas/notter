@@ -14,9 +14,10 @@ const MAX_TEXT: usize = 200;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct When {
     pub date: NaiveDate,
-    /// `None`: Notter's default hour (9:00). Countdowns have none.
+    /// `None`: Notter's default hour (9:00), or a countdown to the start of
+    /// the day.
     pub time: Option<NaiveTime>,
-    /// A countdown (`⏳`, "in 26 days") instead of a reminder.
+    /// A countdown (`⏳`, a live "16d 4h 23m 10s") instead of a reminder.
     pub countdown: bool,
 }
 
@@ -31,13 +32,13 @@ impl When {
         self.date.and_time(self.time.unwrap_or(default))
     }
 
-    /// The marker as Notter writes it: `⏰ 2026-12-09 12:00`, `⏰ 2026-12-09`
-    /// or `⏳ 2026-12-25`.
+    /// The marker as Notter writes it: `⏰ 2026-12-09 12:00`, `⏰ 2026-12-09`,
+    /// `⏳ 2026-12-25 18:00` or `⏳ 2026-12-25`.
     pub fn marker(self) -> String {
-        match (self.countdown, self.time) {
-            (true, _) => format!("{COUNTDOWN} {}", self.date.format("%Y-%m-%d")),
-            (false, Some(_)) => format!("{REMINDER} {}", self.due().format(DUE_FORMAT)),
-            (false, None) => format!("{REMINDER} {}", self.date.format("%Y-%m-%d")),
+        let symbol = if self.countdown { COUNTDOWN } else { REMINDER };
+        match self.time {
+            Some(_) => format!("{symbol} {}", self.due().format(DUE_FORMAT)),
+            None => format!("{symbol} {}", self.date.format("%Y-%m-%d")),
         }
     }
 
@@ -313,7 +314,15 @@ pub fn describe(when: When, now: NaiveDateTime) -> String {
             d if d < 0 => format!("{} days ago", -d),
             d => format!("in {d} days"),
         };
-        return format!("{} ({rel})", when.date.format("%a %-d %b %Y"));
+        let at = match when.time {
+            Some(t) => format!(
+                "{}, {}",
+                when.date.format("%a %-d %b %Y"),
+                t.format("%H:%M")
+            ),
+            None => when.date.format("%a %-d %b %Y").to_string(),
+        };
+        return format!("{at} ({rel})");
     }
     let mut out = due.format("%a %-d %b %Y, %H:%M").to_string();
     if when.time.is_none() {
@@ -470,10 +479,7 @@ mod tests {
             let e = with_reminder(
                 NOTE,
                 when("2026-12-09"),
-                &Place::Line {
-                    find,
-                    remove: None,
-                },
+                &Place::Line { find, remove: None },
             )
             .unwrap_err();
             assert!(e.contains(says), "{find}: {e}");
@@ -526,6 +532,17 @@ mod tests {
             .and_hms_opt(14, 42, 0)
             .unwrap();
         assert_eq!(describe(day, now), "Fri 25 Dec 2026 (in 17 days)");
+        // With a time, like a reminder's.
+        let mut evening = when("2026-12-25 6 pm");
+        evening.countdown = true;
+        assert_eq!(evening.marker(), "⏳ 2026-12-25 18:00");
+        let (body, _) = with_reminder("# Plans\n", evening, &place).unwrap();
+        assert_eq!(body, "# Plans\n\nChristmas ⏳ 2026-12-25 18:00\n");
+        assert_eq!(reminders::scan(&body)[0].due(), evening.due());
+        assert_eq!(
+            describe(evening, now),
+            "Fri 25 Dec 2026, 18:00 (in 17 days)"
+        );
     }
 
     #[test]

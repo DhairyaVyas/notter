@@ -52,17 +52,17 @@
   color: var(--text-muted);
   text-decoration: line-through;
 }
-/* A countdown to a day that has passed. */
+/* A countdown that has reached zero. */
 .notter-editor .notter-when.is-past {
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--border);
   color: var(--text-muted);
 }
-.notter-editor .notter-when-countdown.is-today {
+.notter-editor .notter-when-countdown.is-soon {
   font-weight: 700;
 }
 
-/* The date picker's time row (reminders). */
+/* The date picker's time row (reminders and countdowns). */
 .notter-date-time {
   margin-top: 8px;
   padding-top: 8px;

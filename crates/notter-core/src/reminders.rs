@@ -1,4 +1,4 @@
-//! Reminders (`⏰ 2026-12-01 09:00`) and countdowns (`⏳ 2026-12-25`).
+//! Reminders (`⏰ 2026-12-01 09:00`) and countdowns (`⏳ 2026-12-25 18:00`).
 //!
 //! Both are plain text in the note, so they sync like any other text and stay
 //! readable in other apps:
@@ -6,8 +6,9 @@
 //! * `⏰ 2026-12-01 09:00` anywhere on a line: a reminder at that local date
 //!   and time (24-hour clock, `9:00` works too). Without a time
 //!   (`⏰ 2026-12-01`) it goes off at 09:00 ([`DEFAULT_HOUR`]).
-//! * `⏳ 2026-12-25`: a countdown to that day. Only the editor shows it ("in 26
-//!   days"); it never notifies.
+//! * `⏳ 2026-12-25 18:00`: a countdown to that moment, the time read like a
+//!   reminder's; without one (`⏳ 2026-12-25`) to the start of the day. Only
+//!   the editor shows it (a live "16d 4h 23m 10s"); it never notifies.
 //!
 //! Spaces between the symbol and the date are optional, and the emoji
 //! variation selector some keyboards add after the symbol (U+FE0F) is
@@ -74,7 +75,7 @@ pub struct Marker {
     /// Byte range from the symbol to the end of the date (or time).
     pub range: Range<usize>,
     pub date: NaiveDate,
-    /// The time written after the date (reminders only).
+    /// The time written after the date.
     pub time: Option<NaiveTime>,
 }
 
@@ -186,7 +187,7 @@ fn parse_marker(md: &str, i: usize, end: usize) -> Option<Marker> {
         return None;
     }
     let mut time = None;
-    if kind == Kind::Reminder {
+    {
         // " 9:00" / " 09:00" (at least one space after the date).
         let mut t = k;
         while t < end && matches!(b[t], b' ' | b'\t') {
@@ -612,10 +613,18 @@ mod tests {
         let r = &extract("Bins ⏰ 2026-12-01")[0];
         assert_eq!((r.due.as_str(), r.timed), ("2026-12-01 09:00", false));
         assert!(extract("⏰ 2026-12-01 07:15")[0].timed);
-        // A countdown ignores a time after it.
+        // A countdown reads a time like a reminder.
         assert_eq!(
             found("⏳ 2026-12-25 18:00"),
-            [(Kind::Countdown, "2026-12-25 00:00".into(), "⏳ 2026-12-25")]
+            [(
+                Kind::Countdown,
+                "2026-12-25 18:00".into(),
+                "⏳ 2026-12-25 18:00"
+            )]
+        );
+        assert_eq!(
+            found("⏳2026-12-25 9:05:30"),
+            [(Kind::Countdown, "2026-12-25 00:00".into(), "⏳2026-12-25")]
         );
         // Punctuation right after is fine.
         assert_eq!(dues("(⏰ 2026-12-01 09:00), then"), ["2026-12-01 09:00"]);
@@ -792,7 +801,10 @@ mod tests {
         assert!(again.take(&list, now).is_empty());
         // Closed for days: only the last 24 hours count.
         let later = at("2026-12-05 12:00:00");
-        assert_eq!(Planner::new(log, later).window_start(later), at("2026-12-04 12:00:00"));
+        assert_eq!(
+            Planner::new(log, later).window_start(later),
+            at("2026-12-04 12:00:00")
+        );
     }
 
     #[test]
@@ -852,7 +864,10 @@ mod tests {
         assert!(p.take(&list, at("2026-12-01 11:00:00")).is_empty());
         // The clock going back doesn't bring old ones back.
         p.skip(at("2026-12-01 05:00:00"));
-        assert_eq!(p.window_start(at("2026-12-01 05:00:00")), at("2026-12-01 10:00:00"));
+        assert_eq!(
+            p.window_start(at("2026-12-01 05:00:00")),
+            at("2026-12-01 10:00:00")
+        );
     }
 
     #[test]
@@ -862,7 +877,10 @@ mod tests {
             ..Default::default()
         };
         let now = at("2026-12-01 12:00:00");
-        assert_eq!(Planner::new(log, now).window_start(now), at("2026-12-01 08:00:00"));
+        assert_eq!(
+            Planner::new(log, now).window_start(now),
+            at("2026-12-01 08:00:00")
+        );
     }
 
     #[test]

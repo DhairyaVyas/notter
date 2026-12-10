@@ -103,6 +103,7 @@ The full product spec is in [docs/SPEC.md](docs/SPEC.md). Speed measurements are
 | Security fixes from a fourth review: crafted notes can't freeze Notter, updates must be signed for their version, Android Share can't be tricked into copying a locked note, and more (see the release notes) | 0.6.2 | ✅ | ✅ | ✅ | ✅ |
 | A reminder that reaches a device after its time (the phone synced late, the computer was asleep) still pops up once, marked "Missed", if it's at most a day old | 0.6.3 | ✅ | ✅ | ✅ | ✅ |
 | Settings → Sync shows when the phone last synced in the background, and **Allow Background Sync** stops Android holding it back to save battery | 0.6.3 | — | — | — | ✅ |
+| Live countdowns: pick a day **and a time** like a reminder; the pill ticks every second (**⏳ Fri 25 Dec, 18:00 · 16d 4h 23m 10s**) | 0.6.3 | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -332,8 +333,11 @@ Download the file for your system from the **Releases** page of this repository.
     "Missed", if it's at most a day old. A reminder written with a time that has already passed never pops up.
 - **Reminders list:** **Reminders** in the sidebar lists the notes with reminders, soonest first (overdue ones at
   the top); the number is how many are still to come. Search with `has:reminder`.
-- **Countdowns:** type `/countdown` and pick a day: `⏳ 2026-12-25` shows as **⏳ 25 Dec · in 26 days** (then "today",
-  "3 days ago").
+- **Countdowns:** type `/countdown`, pick the day and the time (like a reminder), then **Set**. The note gets
+  `⏳ 2026-12-25 18:00`, shown as **⏳ Fri 25 Dec, 18:00 · 16d 4h 23m 10s**, counting down every second (bold in
+  the last day). At zero it says "now", then "12 min ago", "3 days ago". Click the pill to change or remove it.
+  A countdown never notifies (add a reminder for that). `⏳ 2026-12-25` without a time counts to the start of
+  that day. Devices still on Notter 0.6.2 or older show the pill counting days, with the time as plain text after it.
 
 ### Version history
 Every note keeps earlier versions: ••• → **Version History…** shows them with a preview; **Restore** puts one back

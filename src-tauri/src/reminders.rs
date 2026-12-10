@@ -636,7 +636,8 @@ mod tests {
         let folder = dir.join("notes");
         std::fs::create_dir_all(&folder).unwrap();
         for (file, changed, body) in notes {
-            let ms = epoch_ms(NaiveDateTime::parse_from_str(changed, "%Y-%m-%d %H:%M:%S").unwrap()).unwrap();
+            let ms = epoch_ms(NaiveDateTime::parse_from_str(changed, "%Y-%m-%d %H:%M:%S").unwrap())
+                .unwrap();
             let t = notter_core::note::format_time(ms);
             let text = format!("---\nid: {file}\ncreated: {t}\nupdated: {t}\n---\n{body}\n");
             std::fs::write(folder.join(format!("{file}.md")), text).unwrap();
@@ -651,28 +652,53 @@ mod tests {
         let (dir, lib) = library(
             "late",
             &[
-                ("cpo", "2026-12-01 13:10:00", "# CPO\n- [ ] Review the plan ⏰ 2026-12-01 14:00"),
-                ("past", "2026-12-01 14:20:00", "# Log\n- [ ] Written late ⏰ 2026-12-01 14:00"),
-                ("soon", "2026-12-01 13:00:00", "# Later\n- [ ] Call ⏰ 2026-12-01 18:00"),
-                ("done", "2026-12-01 13:00:00", "# Done\n- [x] Ticked ⏰ 2026-12-01 14:00"),
+                (
+                    "cpo",
+                    "2026-12-01 13:10:00",
+                    "# CPO\n- [ ] Review the plan ⏰ 2026-12-01 14:00",
+                ),
+                (
+                    "past",
+                    "2026-12-01 14:20:00",
+                    "# Log\n- [ ] Written late ⏰ 2026-12-01 14:00",
+                ),
+                (
+                    "soon",
+                    "2026-12-01 13:00:00",
+                    "# Later\n- [ ] Call ⏰ 2026-12-01 18:00",
+                ),
+                (
+                    "done",
+                    "2026-12-01 13:00:00",
+                    "# Done\n- [x] Ticked ⏰ 2026-12-01 14:00",
+                ),
             ],
         );
         // The phone has been looking since noon; at 14:30 sync brought these.
         let mut planner = Planner::new(NotifyLog::default(), at("2026-12-01 12:00"));
         let now = at("2026-12-01 14:30");
         let alarms = plan_alarms(true, &lib, &mut planner, now);
-        let got: Vec<(&str, &str)> = alarms.iter().map(|a| (a.note.as_str(), a.body.as_str())).collect();
+        let got: Vec<(&str, &str)> = alarms
+            .iter()
+            .map(|a| (a.note.as_str(), a.body.as_str()))
+            .collect();
         assert_eq!(
             got,
             [
-                ("cpo", "Review the plan\nMissed: it was due Tue 1 Dec, 14:00"),
+                (
+                    "cpo",
+                    "Review the plan\nMissed: it was due Tue 1 Dec, 14:00"
+                ),
                 ("soon", "Call"),
             ]
         );
         assert_eq!(alarms[0].at, epoch_ms(at("2026-12-01 14:00")).unwrap());
         // Handed over once: next time only the one coming up.
         let again = plan_alarms(true, &lib, &mut planner, at("2026-12-01 14:31"));
-        assert_eq!(again.iter().map(|a| a.note.as_str()).collect::<Vec<_>>(), ["soon"]);
+        assert_eq!(
+            again.iter().map(|a| a.note.as_str()).collect::<Vec<_>>(),
+            ["soon"]
+        );
         // 18:00 came and the phone's alarm showed it: not again as missed.
         assert!(plan_alarms(true, &lib, &mut planner, at("2026-12-01 18:05")).is_empty());
         // Notifications off: nothing, and nothing from meanwhile later.

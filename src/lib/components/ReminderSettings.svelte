@@ -37,7 +37,7 @@
   <h3>Reminders</h3>
   <p class="muted">
     Type <b>/remind</b> in a note (or write <b>⏰ 2026-12-01 09:00</b>) to be reminded then. On a checklist item, ticking
-    the box turns the reminder off. <b>/countdown</b> (<b>⏳ 2026-12-25</b>) shows how many days are left. Notes with
+    the box turns the reminder off. <b>/countdown</b> (<b>⏳ 2026-12-25 18:00</b>) shows the time left, ticking every second. Notes with
     reminders are listed under Reminders in the sidebar.
   </p>
   <label class="toggle">

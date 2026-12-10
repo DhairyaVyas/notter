@@ -1,15 +1,17 @@
-// Reminders (⏰ 2026-12-01 09:00) and countdowns (⏳ 2026-12-25) in the editor.
+// Reminders (⏰ 2026-12-01 09:00) and countdowns (⏳ 2026-12-25 18:00) in the editor.
 // The syntax (the same as the Rust core's) is in whenscan.ts; nothing counts
 // in code or in the text of Markdown links, and a reminder on a checklist
 // item is done once the box is ticked.
 //
 // Shown with decorations only, so the note keeps exactly the text above.
 // Away from the caret the text is hidden and a chip shows it readably
-// ("⏰ Tue 1 Dec, 9:00", "⏳ 25 Dec · in 26 days"); with the caret next to it
-// the text shows, to edit by hand. Clicking (or tapping) a chip opens the
-// date picker to change it. /remind and /countdown (slash.ts) open the picker
-// to insert one at the caret. Chips are redrawn when a reminder becomes
-// overdue and after midnight.
+// ("⏰ Tue 1 Dec, 9:00", "⏳ Fri 25 Dec, 18:00 · 16d 4h 23m 10s"); with the
+// caret next to it the text shows, to edit by hand. Clicking (or tapping) a
+// chip opens the date and time picker to change it. /remind and /countdown
+// (slash.ts) open the picker to insert one at the caret. A countdown's time
+// left ticks every second (only that text changes); chips are redrawn when a
+// reminder becomes overdue, a countdown gets under a day or reaches zero, and
+// after midnight.
 
 import './reminders.css'
 import { Extension, type Editor } from '@tiptap/core'
@@ -23,9 +25,9 @@ import {
   COUNTDOWN,
   DEFAULT_HOUR,
   REMINDER,
-  countdownLabel,
+  countdownDay,
+  countdownLeft,
   countdownText,
-  daysBetween,
   reminderLabel,
   reminderText,
   scanWhen,
@@ -79,6 +81,7 @@ function blockDecorations(
     let label: string
     let state = ''
     let title: string
+    let at: number | undefined
     if (m.kind === 'reminder') {
       label = `${REMINDER} ${reminderLabel(m.date, now, timeFormat)}`
       const when = formatDate(m.date, `dddd D MMMM YYYY [at] ${shortTimeFormat(timeFormat)}`)
@@ -93,10 +96,14 @@ function blockDecorations(
         next.at = Math.min(next.at, m.date.getTime())
       }
     } else {
-      label = `${COUNTDOWN} ${countdownLabel(m.date, now)}`
-      const n = daysBetween(now, m.date)
-      state = n < 0 ? 'is-past' : n === 0 ? 'is-today' : ''
-      title = `Countdown to ${formatDate(m.date, 'dddd D MMMM YYYY')}`
+      at = m.date.getTime()
+      label = `${COUNTDOWN} ${countdownDay(m.date, m.timed, now, timeFormat)}`
+      const left = at - now.getTime()
+      state = left <= 0 ? 'is-past' : left <= DAY ? 'is-soon' : ''
+      if (left > DAY) next.at = Math.min(next.at, at - DAY)
+      if (left > 0) next.at = Math.min(next.at, at)
+      const day = formatDate(m.date, 'dddd D MMMM YYYY')
+      title = `Countdown to ${m.timed ? `${day} at ${formatDate(m.date, shortTimeFormat(timeFormat))}` : day}`
     }
     const kind = m.kind
     const from = start + m.from
@@ -106,8 +113,8 @@ function blockDecorations(
     out.push(
       Decoration.widget(
         from,
-        (view, getPos) => chip(view, getPos, { kind, label, state, title }),
-        { key: `when|${kind}|${label}|${state}`, ignoreSelection: true, whenChip: true, side: -1 },
+        (view, getPos) => chip(view, getPos, { kind, label, state, title, at }),
+        { key: `when|${kind}|${label}|${state}|${at ?? ''}`, ignoreSelection: true, whenChip: true, side: -1 },
       ),
     )
   }
@@ -117,9 +124,24 @@ function blockDecorations(
 interface ChipInfo {
   kind: WhenKind
   label: string
-  /** is-overdue, is-done, is-past, is-today or "". */
+  /** is-overdue, is-done (reminders), is-soon, is-past (countdowns) or "". */
   state: string
   title: string
+  /** A countdown's moment (ms): the time left after the label, ticking. */
+  at?: number
+}
+
+const DAY = 86_400_000
+/** The ticking part of a countdown chip. */
+const LEFT_CLASS = 'notter-when-left'
+
+/** Sets each countdown chip's time left (each second). */
+function tick(chips: HTMLCollectionOf<Element>, now: Date) {
+  for (const el of chips) {
+    const at = Number((el as HTMLElement).dataset.at)
+    const text = countdownLeft(new Date(at), now)
+    if (el.textContent !== text) el.textContent = text
+  }
 }
 
 /** The chip shown instead of the text. A click opens the picker (see WhenPicker). */
@@ -130,6 +152,13 @@ function chip(view: EditorView, getPos: () => number | undefined, info: ChipInfo
   el.setAttribute('role', 'button')
   el.title = view.editable ? `${info.title} · click to change` : info.title
   el.textContent = info.label
+  if (info.at !== undefined) {
+    const left = document.createElement('span')
+    left.className = LEFT_CLASS
+    left.dataset.at = String(info.at)
+    left.textContent = countdownLeft(new Date(info.at), new Date())
+    el.append(' · ', left)
+  }
   // Keep the caret (and, on a phone, the keyboard) where it is.
   el.addEventListener('mousedown', (event) => event.preventDefault())
   el.addEventListener('click', (event) => {
@@ -232,14 +261,17 @@ function decorationsPlugin(host: ReminderHost, picker: WhenPicker): Plugin<WhenS
     view: (view) => {
       pickers.set(view, picker)
       picker.attach(view)
-      // Redraw when a reminder goes off or the day changes (checked twice a
-      // minute; timers in hidden tabs may run late, that's fine).
+      // Each second: countdowns tick, and the chips are redrawn when a
+      // reminder goes off, a countdown gets close or ends, or the day changes.
+      // (Timers in hidden windows may run late or pause; that's fine.)
+      const left = view.dom.getElementsByClassName(LEFT_CLASS)
       const check = () => {
-        if (view.isDestroyed) return
+        if (view.isDestroyed || document.visibilityState === 'hidden') return
         const st = remindersKey.getState(view.state)
         if (st && Date.now() >= st.next) view.dispatch(view.state.tr.setMeta(remindersKey, { refresh: true }).setMeta('addToHistory', false))
+        if (left.length) tick(left, new Date())
       }
-      const timer = setInterval(check, 30_000)
+      const timer = setInterval(check, 1000)
       const onVisible = () => document.visibilityState === 'visible' && check()
       document.addEventListener('visibilitychange', onVisible)
       return {
@@ -268,7 +300,7 @@ interface Target {
   chip: HTMLElement | null
 }
 
-/** The date (and time) picker for reminders and countdowns. */
+/** The date and time picker for reminders and countdowns. */
 class WhenPicker {
   private view: EditorView | null = null
   private picker: DatePicker | null = null
@@ -288,7 +320,7 @@ class WhenPicker {
     const now = new Date()
     let initial = now
     let hour = now.getHours() + 1
-    if (kind === 'reminder' && hour > 23) {
+    if (hour > 23) {
       initial = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
       hour = DEFAULT_HOUR
     }
@@ -330,7 +362,7 @@ class WhenPicker {
       weekStartsOn,
       initial,
       label: target.kind === 'reminder' ? 'Remind me on' : 'Count down to',
-      time: target.kind === 'reminder' ? { hour, minute, format: shortTimeFormat(timeFormat) } : undefined,
+      time: { hour, minute, format: shortTimeFormat(timeFormat) },
       onPick: (date) => this.write(date),
       onRemove: existing ? () => this.remove() : undefined,
       onCancel: () => this.close(),
